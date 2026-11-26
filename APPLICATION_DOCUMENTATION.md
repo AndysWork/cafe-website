@@ -13,6 +13,7 @@
 > - Grouped multi-role navbar: Home stays visible; permitted links appear once under Dashboards, Operations, Staff, and My Account. Empty groups are hidden. Staff/admin navigation uses the drawer below 1400px and compact desktop spacing at wider sizes, reserving room for Order Now, cart, notifications and profile. Guest/customer-only navigation retains its 1024px mobile breakpoint. Profile hover follows the same role-aware breakpoint; drawer menus remain tap/click controlled.
 > - Dine-in QR/waiter order rounds, KOT workflow, item-level kitchen tracking, cashier settlement, reporting, and audit timeline
 > - App orders mapped into Web Sales always expose `orderAt` as normalized IST wall-clock time through `OrderDateHelper.ToIstCreatedAt`. This preserves legacy IST timestamps and converts marked or inferred UTC timestamps once, keeping dashboard daily totals aligned with IST order-date filters without changing stored orders, prices or payments.
+> - Request logging distinguishes cancellation signalled by the invocation token from unexpected failures. Client/host cancellation is logged at Information and rethrown; unexpected cancellations and other exceptions remain Error logs. The Functions host may still report a cancelled invocation as failed.
 
 ---
 
@@ -106,8 +107,8 @@
 #### Pricing Tools
 | # | Feature | Description |
 |---|---------|-------------|
-| 22 | **Price Forecasting** | Project future menu prices based on ingredient cost trends, making cost, packaging, and overhead allocation |
-| 23 | **Price Calculator** | Calculate recommended prices per item using recipe costs, overhead allocation, and desired profit margins |
+| 22 | **Pricing review** | Review outlet-specific legacy prices and publish Cafe and Aggregator prices from a saved draft |
+| 23 | **Price Calculator** | Calculate recommended prices per item using recipe costs, overhead allocation, and a markup on making cost |
 | 24 | **KPT Analysis** | Kitchen Preparation Time analysis from online delivery data for operational efficiency |
 | 25 | **Discount Mapping** | Map and manage discount coupons from delivery platforms with activation/deactivation |
 | 26 | **Overhead Costs** | Define hourly/daily/monthly overhead costs (rent, utilities, etc.) auto-allocated to menu pricing |
@@ -363,6 +364,64 @@ Dine-in orders have zero platform charge, including generic order creation, Admi
 4. **Define Recipe** → Tools → Price Calculator → Select menu item → Add ingredients with quantities → Save recipe
 5. **Auto Reorder Setup** → Operations → Auto Reorder → Items below reorder level auto-generate purchase orders
 6. **Review Alerts** → Inventory → "Alerts" tab → Resolve low stock / expiring alerts
+
+The Price Calculator uses a reference Opex per item for the previous closed IST month:
+selected values from the outlet's monthly Operational Expenses (staff salaries,
+rent, electricity, gas, water, internet/CCTV, promotions and EMI) divided by sold item
+quantities. It counts served/delivered non-refunded app orders, recorded aggregator sales
+and separately recorded offline sales; web sales derived from app orders are not counted
+again. Per category, a zero actual is treated as missing and replaced with the recorded
+expected amount; this also applies to genuine zero expenses. If the monthly record does not
+exist, or an expected category is missing, the application's default expected amounts are
+used instead. The pricing estimate details show each source. Missing item quantities prevent calculation. This reference does not change the
+recipe's existing making cost or automatically publish prices. Check source coverage and
+expense assumptions before relying on it.
+
+The calculator's scaling preview multiplies per-item ingredient quantities and ingredient
+cost by a whole-number target without changing the saved recipe. Preparation instructions,
+notes and optional manual nutrition values are saved with the recipe. Nutrition values are
+per serving and are not calculated or verified from ingredient data.
+Ingredient lines with a recorded price unit can be edited directly; the calculator
+recalculates their cost using compatible measurement units. For older lines without a
+known price unit, remove and add the ingredient again rather than assuming a unit.
+When adding an ingredient, select its price unit independently of the recipe quantity
+unit. Changing the price unit clears the price so it can be entered for that unit; it
+does not change the stored ingredient price. Weight, volume and pieces cannot be
+converted between each other without additional measurements.
+
+For an existing menu item, select its outlet and review the current legacy prices before
+entering both a Cafe Price and an Aggregator Price. Save a pricing draft, then explicitly
+confirm publication. Saving a recipe or a draft does not publish prices. Once published,
+Cafe Price applies to website and cafe channels; Aggregator Price is an internal reference
+only and does not change Zomato or Swiggy prices. If prices change while a draft is being
+reviewed, reload and review them again. The Zomato Items table displays current aggregator
+references only for unambiguous exact item-name matches; they are not historical prices or
+payouts. The calculator's profit estimate excludes recipe overheads, packaging, taxes and
+other unrecorded costs and is not realized profit. The forecast editor has been removed;
+previously stored forecasts are retained.
+
+The combined Zomato and Swiggy section uses a global percentage deduction from Recipe
+Settings. Set it explicitly (zero is valid) to estimate payout. Previous per-recipe
+percentages and fixed deductions remain stored but are not used in estimates; differing
+platform-specific values are shown for review. Save Recipe does not publish either price.
+Estimated payout is Aggregator Price less the percentage deduction. Estimated profit additionally
+subtracts food cost and the selected monthly Opex reference. Aggregator food cost, Opex,
+and profit margin percentages use positive estimated payout as their denominator; they
+are unavailable when payout is zero or negative. The aggregator target selling price
+is rounded up to the next paisa and targets profit as a percentage of payout, and is
+unavailable when required settings or monthly Opex are missing. Estimates exclude costs
+not entered and are not actual settlements.
+Recipe Settings stores separate Cafe and Aggregator target margins, the shared
+aggregator deduction, and food cost and Opex warning thresholds globally for all
+outlets. Values can be left unconfigured. Earlier per-recipe target margins remain stored
+but are not used; configure global margins explicitly. Warnings compare food cost
+(ingredients, wastage and oil) or monthly Opex per item against Cafe selling price or
+estimated aggregator payout respectively; they do not block pricing publication.
+Changing settings does not change published prices.
+The Overhead Costs and Frozen Items management tabs are hidden; existing records and
+the recipe calculator's use of them remain unchanged. The preparation, overhead, oil
+and markup settings section is also hidden, not removed: existing or default values still
+affect making cost and the suggested price, but cannot be edited from this screen.
 
 #### Analytics & Reporting
 1. **Dashboard** → View revenue trends, order volume, popular items, peak hours

@@ -32,7 +32,7 @@ public class DatabaseBackupFunction
         "OnlineExpenseTypes", "CashReconciliations", "OnlineSales",
         "OperationalExpenses", "PlatformCharges", "PriceForecasts",
         "DiscountCoupons", "Ingredients", "Recipes", "IngredientPriceHistory",
-        "PriceUpdateSettings", "Inventory", "InventoryTransactions",
+        "PriceUpdateSettings", "RecipeSettings", "Inventory", "InventoryTransactions",
         "StockAlerts", "OverheadCosts", "FrozenItems", "Outlets",
         "Staff", "BonusConfigurations", "StaffPerformanceRecords",
         "DailyPerformanceEntries"

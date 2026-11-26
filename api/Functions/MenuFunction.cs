@@ -305,6 +305,13 @@ public class MenuFunction
             var (item, validationError) = await ValidationHelper.ValidateBody<CafeMenuItem>(req);
             if (validationError != null) return validationError;
 
+            if (item.CafePrice.HasValue)
+            {
+                var badRequest = req.CreateResponse(HttpStatusCode.BadRequest);
+                await badRequest.WriteAsJsonAsync(new { error = "Publish Cafe Price through the pricing draft workflow." });
+                return badRequest;
+            }
+
             // Get or validate outlet ID
             var (hasAccess, outletId, accessError) = await OutletHelper.ValidateOutletAccess(req, _auth, _mongo);
             if (!hasAccess)
@@ -411,6 +418,16 @@ public class MenuFunction
                 item.WebPrice = item.ShopSellingPrice;
             }
 
+            var existing = await _mongo.GetMenuItemAsync(id, item.OutletId);
+            if (existing?.CafePrice is decimal cafePrice &&
+                (item.ShopSellingPrice != cafePrice || item.WebPrice != cafePrice ||
+                 item.DineInPrice != cafePrice || item.OnlinePrice != cafePrice))
+            {
+                var conflict = req.CreateResponse(HttpStatusCode.Conflict);
+                await conflict.WriteAsJsonAsync(new { error = "Change this item's prices using the recipe pricing draft and publish workflow." });
+                return conflict;
+            }
+
             // Validate CategoryId exists
             if (!string.IsNullOrEmpty(item.CategoryId))
             {
@@ -448,9 +465,9 @@ public class MenuFunction
             
             if (!success)
             {
-                var notFound = req.CreateResponse(HttpStatusCode.NotFound);
-                await notFound.WriteAsJsonAsync(new { error = "Menu item not found" });
-                return notFound;
+                var failed = req.CreateResponse(existing == null ? HttpStatusCode.NotFound : HttpStatusCode.Conflict);
+                await failed.WriteAsJsonAsync(new { error = existing == null ? "Menu item not found" : "Menu pricing changed. Reload and review before editing." });
+                return failed;
             }
 
             var res = req.CreateResponse(HttpStatusCode.OK);

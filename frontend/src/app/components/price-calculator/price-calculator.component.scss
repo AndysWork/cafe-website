@@ -1,8 +1,71 @@
 .price-calculator-container {
-  padding: 2rem;
-  background: linear-gradient(135deg, #f8fafc 0%, #e0f2fe 100%);
+  padding: 1rem;
+  background: #f5f5fb;
   min-height: 100vh;
   overflow-x: hidden;
+
+  .recipe-extra-card {
+    margin: 0 0 1rem;
+    padding: 1rem;
+    border: 1px solid #e4d7cc;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 3px 12px rgba(80, 45, 28, .07);
+    color: #382820;
+
+    h3 { margin: 0 0 .5rem; color: #a63d11; }
+    p { margin: .5rem 0; font-size: .85rem; color: #66564d; }
+    label { display: block; font-weight: 600; }
+  }
+
+  .scaling-controls, .recipe-detail-tabs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .75rem;
+    margin: .75rem 0;
+  }
+
+  .base-yield, .scaled-preview {
+    padding: .6rem .8rem;
+    border-radius: 8px;
+    background: #fff1df;
+  }
+
+  .scaling-controls input, .nutrition-grid input {
+    width: 100%;
+    padding: .45rem;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+  }
+
+  .scaling-controls input { width: 5rem; }
+
+  .scaled-preview {
+    margin-top: .75rem;
+    > div { display: flex; justify-content: space-between; gap: 1rem; margin-top: .35rem; }
+  }
+
+  .recipe-detail-tabs {
+    border-bottom: 1px solid #e2e8f0;
+    button {
+      padding: .55rem;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: #475569;
+      cursor: pointer;
+    }
+    button.selected { color: #b83c0a; border-bottom-color: #e85d17; font-weight: 700; }
+  }
+
+  .nutrition-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: .75rem;
+    label { font-size: .85rem; }
+    input { margin-top: .3rem; }
+  }
 
   // ===== HEADER =====
   .calculator-header {
@@ -1347,12 +1410,12 @@
       box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
     }
 
-    &:hover:not(:disabled):not(:read-only) {
+    &:hover:not(:disabled):not(input:read-only):not(textarea:read-only) {
       border-color: #cbd5e1;
     }
 
     &:disabled,
-    &:read-only {
+    &:read-only:not(select) {
       background-color: #f1f5f9;
       color: #94a3b8;
       cursor: not-allowed;
@@ -3986,6 +4049,536 @@
 
           strong {
             color: #7C3AED;
+          }
+        }
+
+        // Calculator styles must not inherit the upload modal's selector.
+        @at-root .price-calculator-container {
+          .calculator-header {
+            background: #fff;
+            color: #521d11;
+            border: 1px solid #e6e1eb;
+            box-shadow: 0 2px 8px rgba(63, 45, 80, .08);
+            padding: .7rem 1rem;
+            margin-bottom: .75rem;
+            gap: .75rem;
+            .header-left { gap: .75rem; }
+            .header-left .header-icon { font-size: 1.6rem; }
+            .header-left .header-text h1 { font-size: 1.2rem; margin-bottom: .15rem; }
+            .header-left .header-text p { font-size: .75rem; }
+            .header-right-actions { gap: .4rem; }
+            .header-right-actions .recipe-header-action,
+            .header-right-actions .btn-header-recipe-upload {
+              padding: .45rem .7rem;
+              border: 1px solid #d5ccdf;
+              border-radius: 6px;
+              background: #fff;
+              color: #482b25;
+              box-shadow: none;
+              font-size: .8rem;
+              font-weight: 600;
+              cursor: pointer;
+            }
+            .header-right-actions .recipe-header-save {
+              border-color: #e85a0a;
+              background: #e85a0a;
+              color: #fff;
+            }
+            .header-right-actions .btn-header-recipe-upload:hover,
+            .header-right-actions .recipe-header-action:hover {
+              transform: none;
+              box-shadow: none;
+              border-color: #ea580c;
+            }
+            .header-right-actions .btn-header-recipe-upload span { font-size: .85rem; }
+            .header-right-actions .header-outlet-badge {
+              background: #fff2e5;
+              border-color: #fed7aa;
+              color: #78350f;
+              .outlet-name strong { color: #78350f; }
+            }
+          }
+
+          .tab-navigation {
+            gap: .35rem;
+            padding: .4rem;
+            margin-bottom: .75rem;
+            box-shadow: 0 2px 8px rgba(63, 45, 80, .08);
+            .tab-btn {
+              padding: .55rem .6rem;
+              border: 1px solid transparent;
+              border-radius: 6px;
+              background: #f8f7fb;
+              color: #514257;
+              font-size: .8rem;
+              .tab-icon { font-size: 1rem; }
+              &:hover { background: #fff1e5; color: #9a3412; }
+              &.active { background: #fff1e5; border-color: #fed7aa; color: #9a3412; box-shadow: none; }
+            }
+          }
+
+          .calculator-header {
+            background: #f4fbff;
+            border-color: #d3ecf8;
+            color: #10233a;
+            .header-left .header-text h1 { color: #101c34; }
+            .header-right-actions .recipe-header-new { background: #0095d0; border-color: #0095d0; color: white; }
+            .header-right-actions .recipe-header-save { background: #d7f411; border-color: #bedc00; color: #10233a; }
+            .header-right-actions .header-outlet-badge { background: #e7f8ff; border-color: #c4e7f5; color: #164772; .outlet-name strong { color: #164772; } }
+          }
+          .tab-navigation .tab-btn {
+            background: #f3fbff;
+            color: #164772;
+            &:hover, &.active { background: #e7f8b9; border-color: #cbe576; color: #294d03; }
+          }
+          .recipe-settings {
+            padding: 1rem;
+            border: 1px solid #b9def3;
+            border-radius: 10px;
+            background: #fff;
+            h2 { color: #075986; }
+            .recipe-settings-grid {
+              display: grid;
+              grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+              gap: 1rem;
+              label { color: #164772; font-weight: 600; }
+              input { display: block; width: 100%; box-sizing: border-box; margin-top: .35rem; padding: .6rem; border: 1px solid #c7d7e3; border-radius: 5px; }
+            }
+            .recipe-settings-save { margin-top: 1rem; padding: .6rem 1rem; border: 0; border-radius: 5px; background: #008cca; color: #fff; cursor: pointer; }
+            .recipe-settings-save:disabled { opacity: .5; cursor: not-allowed; }
+          }
+          .calculator-workspace {
+            .legacy-pricing-warning {
+              padding: .45rem .7rem;
+              margin: 0 0 .75rem;
+              border: 1px solid #f59e0b;
+              border-radius: 8px;
+              background: #fffbeb;
+              color: #78350f;
+              font-size: .78rem;
+            }
+
+            .recipe-steps {
+              display: flex;
+              flex-wrap: wrap;
+              gap: .5rem;
+              margin: 0 0 .75rem;
+              background: #eaf8ff;
+              border-radius: 8px;
+              padding: .2rem;
+              button {
+                flex: 1 1 12rem;
+                display: flex;
+                align-items: center;
+                gap: .5rem;
+                border: 0;
+                border-radius: 7px;
+                background: transparent;
+                color: #18395b;
+                padding: .5rem;
+                font-weight: 600;
+                text-align: left;
+                cursor: pointer;
+                span {
+                  display: inline-grid;
+                  place-items: center;
+                  width: 1.65rem;
+                  height: 1.65rem;
+                  border-radius: 50%;
+                  background: #9bdff6;
+                  color: #0c4871;
+                }
+                &.step-highlight { background: #e1f86b; span { background: #008fc4; color: white; } }
+                &:hover { background: #d7f1fc; }
+              }
+            }
+
+            .calculator-grid {
+              grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
+              align-items: start;
+              gap: .8rem;
+            }
+            .recipe-identity-card, .recipe-editor-card, .pricing-card {
+              scroll-margin-top: 9rem;
+            }
+
+            .recipe-builder-panel, .cost-breakdown-panel {
+              border: 1px solid #e2dce8;
+              border-radius: 12px;
+              box-shadow: 0 3px 12px rgba(46, 34, 65, .08);
+              .panel-header {
+                padding: .8rem 1rem;
+                background: #fff0df;
+                border-bottom: 1px solid #f5dec7;
+                gap: .5rem;
+                flex-wrap: wrap;
+                h2 { font-size: 1.1rem; color: #6b2413; }
+              }
+            }
+
+            .recipe-builder-panel {
+              display: flex;
+              flex-direction: column;
+              .panel-header { order: 0; }
+              .recipe-identity { order: 1; }
+              .dietary-section { order: 2; }
+              .image-section { order: 3; }
+              .ingredients-list { order: 4; }
+              .ingredient-add { order: 5; }
+              .scaling-card { order: 6; }
+              .details-card { order: 7; }
+              .advanced-costs { order: 8; }
+              .form-section { padding: .85rem 1rem; }
+              .form-section h3 { font-size: 1rem; color: #9a3412; }
+              .add-ingredient-form { padding: .75rem; border: 1px solid #e7e1df; background: #faf9fc; }
+              .form-row { grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: .5rem; }
+              .form-group.form-group-small { max-width: none; }
+              .recipe-extra-card { margin: .5rem 1rem; }
+              .image-section {
+                summary { color: #9a3412; font-weight: 700; cursor: pointer; }
+                &[open] summary { margin-bottom: .6rem; }
+              }
+              .ingredients-total { margin-top: .6rem; }
+              .btn-add { background: #ea580c; }
+            }
+
+            .ingredients-list {
+              padding: .85rem 1rem;
+              border-top: 1px solid #e5e7eb;
+              h3 { color: #9a3412; margin: 0 0 .65rem; font-size: 1rem; }
+              h3 span { color: #64748b; font-size: .8rem; }
+            }
+
+            .ingredient-table-scroll { position: relative; overflow-x: auto; }
+            .ingredient-table {
+              width: 100%;
+              border-collapse: collapse;
+              font-size: .8rem;
+              th { background: #f5f0ec; text-align: left; }
+              th, td { padding: .35rem; border-bottom: 1px solid #e5e7eb; }
+              td small { display: block; min-width: 8rem; color: #9a3412; }
+              input, select {
+                box-sizing: border-box;
+                width: 4.5rem;
+                padding: .3rem;
+                border: 1px solid #cbd5e1;
+                border-radius: 5px;
+                background: white;
+              }
+              input:disabled, select:disabled { background: #f1f5f9; color: #475569; }
+              .price-input { display: flex; align-items: center; white-space: nowrap; gap: .2rem; }
+              .ingredient-remove { border: 0; background: transparent; color: #b91c1c; font-size: 1.35rem; cursor: pointer; }
+            }
+
+            .advanced-costs {
+              margin: .5rem 1rem 1rem;
+              border: 1px solid #e4d7cc;
+              border-radius: 8px;
+              > summary { padding: .75rem; color: #9a3412; font-weight: 700; cursor: pointer; }
+            }
+
+            .cost-overview {
+              display: flex;
+              align-items: center;
+              flex-wrap: wrap;
+              gap: 1rem;
+              padding: 1rem;
+            }
+            .pricing-card {
+              margin: .75rem 1rem;
+              padding: .85rem;
+              border: 1px solid #e1d5ed;
+              border-radius: 10px;
+              background: #faf8fd;
+              h3 { margin: 0 0 .6rem; color: #60218b; font-size: 1rem; }
+              p { margin: .5rem 0; color: #51475d; font-size: .8rem; }
+              summary { cursor: pointer; font-weight: 600; }
+              .pricing-review { padding: .5rem; border-radius: 6px; background: #fff3dc; color: #78350f; }
+            }
+            .pricing-legacy {
+              display: grid;
+              grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+              gap: .3rem .8rem;
+              margin: .5rem 0;
+              div { display: flex; justify-content: space-between; gap: .5rem; font-size: .8rem; }
+              dd { margin: 0; font-weight: 600; }
+            }
+            .pricing-inputs {
+              display: grid;
+              grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+              gap: .75rem;
+              margin: .75rem 0;
+              label { font-size: .85rem; font-weight: 600; }
+              input { display: block; box-sizing: border-box; width: 100%; margin-top: .3rem; padding: .5rem; border: 1px solid #cbd5e1; border-radius: 6px; }
+            }
+            .pricing-metrics {
+              padding: .5rem .7rem;
+              border-radius: 6px;
+              background: white;
+              div { display: flex; justify-content: space-between; gap: .5rem; padding: .25rem 0; font-size: .8rem; }
+            }
+            .platform-estimates {
+              margin-top: 1rem;
+              padding-top: .75rem;
+              border-top: 1px solid #e1d5ed;
+              h4 { margin: .5rem 0; color: #71320d; }
+              p { font-size: .8rem; }
+            }
+            .platform-estimate { margin-top: .75rem; }
+            .pricing-actions {
+              display: flex;
+              gap: .5rem;
+              flex-wrap: wrap;
+              button { padding: .55rem .75rem; border: 1px solid #ea580c; border-radius: 6px; background: #ea580c; color: white; font-weight: 600; cursor: pointer; }
+              button:disabled { opacity: .5; cursor: not-allowed; }
+            }
+            .breakdown-content {
+              padding: .5rem 1rem 1rem;
+              > summary { padding: .5rem; color: #9a3412; font-weight: 700; cursor: pointer; }
+            }
+            .cost-overview-rows {
+              flex: 1 1 13rem;
+              > div { display: flex; justify-content: space-between; gap: .75rem; padding: .3rem 0; font-size: .85rem; }
+              .cost-overview-total { padding: .5rem; border-radius: 6px; background: #fff0df; color: #7c2d12; }
+            }
+            .cost-chart-wrap { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+            .cost-chart {
+              width: 7rem;
+              height: 7rem;
+              border-radius: 50%;
+              display: grid;
+              place-items: center;
+              > div {
+                width: 5rem;
+                height: 5rem;
+                border-radius: 50%;
+                background: white;
+                display: grid;
+                place-content: center;
+                text-align: center;
+                font-size: .85rem;
+                span { font-size: .7rem; }
+              }
+            }
+            .cost-chart-legend {
+              list-style: none;
+              padding: 0;
+              margin: 0;
+              font-size: .75rem;
+              li { margin: .3rem 0; }
+              li::before { content: ''; display: inline-block; width: .55rem; height: .55rem; border-radius: 2px; margin-right: .4rem; background: #f97316; }
+              li:nth-child(2)::before { background: #d946ef; }
+              li:nth-child(3)::before { background: #22c55e; }
+              li:nth-child(4)::before { background: #7c3aed; }
+            }
+            .sr-only { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+
+            .calculator-grid { grid-template-columns: minmax(0, .98fr) minmax(0, 1.02fr); gap: .65rem; }
+            .recipe-builder-panel, .cost-breakdown-panel {
+              background: transparent;
+              border: 0;
+              border-radius: 0;
+              box-shadow: none;
+              overflow: visible;
+            }
+            .recipe-builder-panel {
+              gap: .6rem;
+              .recipe-identity-card, .recipe-editor-card, .scaling-card {
+                background: #fff;
+                border: 1px solid #b9def3;
+                border-radius: 10px;
+                box-shadow: 0 2px 6px rgba(37, 104, 144, .1);
+                min-width: 0;
+              }
+              .recipe-identity-card {
+                order: 0;
+                display: grid;
+                grid-template-columns: 76px minmax(0, 1fr) minmax(140px, .42fr);
+                align-items: start;
+                gap: .25rem .65rem;
+                padding: .6rem;
+                .form-section { padding: .15rem; border: 0; }
+                .recipe-image {
+                  width: 76px;
+                  height: 76px;
+                  display: grid;
+                  place-items: center;
+                  border-radius: 8px;
+                  background: #e6f4fb;
+                  font-size: 2rem;
+                  overflow: hidden;
+                  img { width: 100%; height: 100%; object-fit: cover; }
+                }
+                .recipe-identity { min-width: 0; }
+                .dietary-section {
+                  min-width: 0;
+                  .form-select { padding-left: .55rem; padding-right: 1.75rem; background-position: right .55rem center; }
+                }
+                .image-section { grid-column: 1 / -1; }
+                .image-section summary { color: #075986; font-size: .8rem; cursor: pointer; }
+                .image-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; margin-top: .5rem; }
+                .image-actions input { max-width: 100%; }
+                .form-hint { font-size: .72rem; }
+              }
+              .recipe-editor-card { order: 1; overflow: hidden; }
+              .scaling-card { order: 2; margin: 0; background: #f3fbff; }
+              .recipe-detail-tabs {
+                margin: 0;
+                gap: 0;
+                background: #e5f5ff;
+                border-bottom: 1px solid #b9def3;
+                button { flex: 1 1 auto; color: #174875; font-weight: 600; padding: .6rem .45rem; }
+                button.selected { background: #d7f411; color: #10233a; border-bottom-color: #8cb800; }
+              }
+              .form-section.ingredient-add { padding: .6rem; border: 0; }
+              .ingredient-add h3 { color: #075986; }
+              .add-ingredient-form { padding: .5rem; border: 1px solid #d5e5ee; background: #f7fbfe; }
+              .btn-add { background: #d3ef05; color: #10233a; }
+              .ingredients-list { padding: .4rem .6rem .65rem; border: 0; }
+              .ingredients-list h3 { color: #164772; }
+              .details-card { border: 0; box-shadow: none; margin: 0; }
+            }
+            .ingredient-table th { background: #e9f8ae; }
+            .cost-breakdown-panel {
+              display: flex;
+              flex-direction: column;
+              gap: .6rem;
+              .cost-summary-card, .pricing-card, .profitability-card, .breakdown-content {
+                margin: 0;
+                border: 1px solid #b9def3;
+                border-radius: 10px;
+                background: white;
+                box-shadow: 0 2px 6px rgba(37, 104, 144, .1);
+                min-width: 0;
+              }
+              .cost-summary-card { padding: .35rem; }
+              .cost-summary-card .panel-header {
+                padding: .55rem .7rem;
+                border: 1px solid #b9e5fb;
+                border-radius: 7px;
+                background: #d9f3ff;
+                h2 { color: #075986; font-size: 1rem; }
+              }
+              .cost-summary-card > .form-hint, .cost-empty { display: block; margin: .5rem; font-size: .75rem; }
+              .cost-overview { padding: .5rem; gap: .5rem; }
+              .cost-overview-rows > div { padding: .23rem 0; font-size: .78rem; }
+              .cost-overview-total { background: #fff0cf; color: #7c2d12; }
+              .cost-chart { width: 6rem; height: 6rem; > div { width: 4.2rem; height: 4.2rem; } }
+              .cost-chart-legend li::before { background: #009af1; }
+              .cost-chart-legend li:nth-child(2)::before { background: #ffc900; }
+              .cost-chart-legend li:nth-child(3)::before { background: #ff7b13; }
+              .cost-chart-legend li:nth-child(4)::before { background: #8744ef; }
+              .pricing-card { padding: .35rem; }
+              .pricing-heading {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                flex-wrap: wrap;
+                gap: .5rem;
+                background: #d9f3ff;
+                border: 1px solid #b9e5fb;
+                border-radius: 7px;
+                padding: .45rem .65rem;
+                h3 { margin: 0; color: #075986; }
+                label { color: #164772; font-size: .72rem; font-weight: 600; }
+                input { width: 4.5rem; margin-left: .3rem; }
+              }
+              .pricing-targets {
+                display: flex;
+                align-items: center;
+                flex-wrap: wrap;
+                gap: .45rem;
+                color: #164772;
+                font-size: .68rem;
+                strong { color: #10233a; }
+                button { padding: .3rem .5rem; border: 1px solid #b2cfe0; border-radius: 5px; background: white; color: #164772; font-weight: 600; cursor: pointer; }
+              }
+              .shared-aggregator-price { padding: .5rem; }
+              .shared-aggregator-price label, .platform-estimate label { font-size: .72rem; font-weight: 600; color: #24374a; }
+              .shared-aggregator-price input, .pricing-heading input, .platform-estimate input {
+                box-sizing: border-box;
+                padding: .35rem;
+                border: 1px solid #c7d7e3;
+                border-radius: 5px;
+                background: #fff;
+              }
+              .shared-aggregator-price input { width: 8rem; }
+              .platform-estimates {
+                margin: 0;
+                padding: .25rem;
+                border: 0;
+              }
+              .pricing-platform-grid {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: .4rem;
+              }
+              .platform-estimate {
+                margin: 0;
+                padding: .35rem;
+                border: 1px solid #dce8ee;
+                border-radius: 7px;
+                background: #f8fbfd;
+                min-width: 0;
+                h4 { padding: .45rem .6rem; margin: 0 0 .45rem; border-radius: 6px 6px 0 0; background: #0097d4; color: white; font-size: .9rem; }
+                input { display: block; width: 100%; margin-top: .2rem; }
+                p { overflow-wrap: anywhere; }
+                .selling-price-label { display: block; padding: 0 .3rem; }
+                .selling-price-input {
+                  display: flex; align-items: center; justify-content: center; gap: .1rem;
+                  margin-top: .25rem; padding: .15rem .4rem; border: 1px solid #c7d7e3;
+                  border-radius: 5px; background: white; font-size: .9rem; font-weight: 700;
+                  input { width: 8ch; max-width: 80%; margin: 0; padding: .15rem 0; border: 0; color: #152034; text-align: left; font-size: .9rem; font-weight: 700; }
+                  &:focus-within { outline: 2px solid #008cca; outline-offset: 1px; }
+                }
+                .pricing-metrics { margin-top: .55rem; padding: .2rem .3rem; background: transparent; }
+                .pricing-metrics > div { align-items: center; flex-wrap: wrap; font-size: .72rem; }
+                .metric-badge { padding: .12rem .35rem; border-radius: 4px; }
+                .food-badge { background: #c4f3fc; color: #075969; }
+                .profit-badge { background: #cff7d2; color: #13711d; }
+                .profit-badge.negative { background: #fee2e2; color: #991b1b; }
+                .metric-unavailable { color: #64748b; }
+                p.threshold-warning { color: #a63d09; font-weight: 600; }
+              }
+              .zomato-estimate h4 { background: #df1730; }
+              .swiggy-estimate h4 { background: #ff7412; }
+              .aggregator-estimate h4 { background: #df1730; }
+              .platform-inputs {
+                padding: .45rem .3rem 0;
+                .deduction-reference { font-size: .72rem; font-weight: 600; color: #24374a; }
+                .deduction-reference button { display: block; width: 100%; margin-top: .2rem; padding: .35rem; border: 1px solid #c7d7e3; border-radius: 5px; background: #fff; color: #075986; text-align: left; cursor: pointer; }
+              }
+              .pricing-explanation { margin: .5rem; font-size: .75rem; color: #164772; }
+              .pricing-card > p { margin: .5rem; }
+              .pricing-actions { padding: .4rem; button { border-color: #008cca; background: #008cca; } }
+              .profitability-card { padding: .35rem; }
+              .profitability-card h3 {
+                padding: .55rem .65rem; margin: 0; color: #405d00;
+                background: #e9fac4; border-radius: 7px; font-size: 1rem;
+              }
+              .profitability-grid {
+                display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; padding: .5rem;
+                > div { display: flex; flex-direction: column; justify-content: center; gap: .35rem; min-width: 0; padding: .5rem; text-align: center; background: #f8fbf8; border: 1px solid #dfebe1; border-radius: 6px; font-size: .7rem; }
+                strong { color: #147221; font-size: .95rem; overflow-wrap: anywhere; }
+              }
+              .profitability-card p { margin: .3rem .5rem; font-size: .72rem; color: #53665b; }
+            }
+            .scaling-card {
+              background: #f3fbff;
+              h3 { color: #075986; }
+              .base-yield, .scaled-preview { background: #fffbdc; color: #263d4f; }
+            }
+            @media (max-width: 760px) {
+              .calculator-grid { grid-template-columns: minmax(0, 1fr); }
+            }
+            @media (max-width: 500px) {
+              .recipe-builder-panel .recipe-identity-card {
+                grid-template-columns: 76px minmax(0, 1fr);
+                .dietary-section { grid-column: 2; }
+              }
+              .cost-breakdown-panel .pricing-platform-grid { grid-template-columns: minmax(0, 1fr); }
+              .cost-breakdown-panel .profitability-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            }
           }
         }
       }

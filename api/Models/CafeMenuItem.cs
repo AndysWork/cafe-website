@@ -2,6 +2,7 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using Cafe.Api.Services;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace Cafe.Api.Models;
 
@@ -53,6 +54,20 @@ public class CafeMenuItem : ISoftDeletable
     
     [Range(0, 100000, ErrorMessage = "Dine-in price must be between 0 and 100,000")]
     public decimal DineInPrice { get; set; }
+
+    [BsonElement("cafePrice")]
+    [BsonIgnoreIfNull]
+    public decimal? CafePrice { get; set; }
+
+    [BsonElement("aggregatorPrice")]
+    [BsonIgnoreIfNull]
+    [JsonIgnore]
+    public decimal? AggregatorPrice { get; set; }
+
+    [BsonElement("pricingDraft")]
+    [BsonIgnoreIfNull]
+    [JsonIgnore]
+    public MenuPricingDraft? PricingDraft { get; set; }
     
     // Future pricing for planning
     [BsonElement("futureShopPrice")]
@@ -99,6 +114,53 @@ public class CafeMenuItem : ISoftDeletable
     public DateTime? DeletedAt { get; set; }
     public string? DeletedBy { get; set; }
 }
+
+public class MenuPricingSnapshot
+{
+    public decimal ShopSellingPrice { get; set; }
+    public decimal WebPrice { get; set; }
+    public decimal DineInPrice { get; set; }
+    public decimal OnlinePrice { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public decimal? CafePrice { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public decimal? AggregatorPrice { get; set; }
+}
+
+public class MenuPricingDraft
+{
+    public string Version { get; set; } = string.Empty;
+    public decimal CafePrice { get; set; }
+    public decimal AggregatorPrice { get; set; }
+    public MenuPricingSnapshot Snapshot { get; set; } = new();
+}
+
+public class MenuPricingState
+{
+    public string MenuItemId { get; set; } = string.Empty;
+    public string MenuItemName { get; set; } = string.Empty;
+    public MenuPricingSnapshot Current { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public MenuPricingDraft? Draft { get; set; }
+}
+
+public class SaveMenuPricingDraftRequest
+{
+    public decimal? CafePrice { get; set; }
+    public decimal? AggregatorPrice { get; set; }
+    public string? ExpectedDraftVersion { get; set; }
+    public MenuPricingSnapshot? ExpectedCurrent { get; set; }
+}
+
+public class PublishMenuPricingRequest
+{
+    public string? DraftVersion { get; set; }
+}
+
+public record AggregatorPriceReference(
+    string MenuItemId,
+    string MenuItemName,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] decimal? AggregatorPrice);
 
 public class MenuItemVariant
 {

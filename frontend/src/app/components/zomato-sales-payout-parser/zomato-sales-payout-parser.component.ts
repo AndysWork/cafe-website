@@ -12,6 +12,8 @@ import { UIStore } from '../../store/ui.store';
 import { Subscription } from 'rxjs';
 import { KitchenPerformanceComponent } from './kitchen-performance.component';
 import { previousKitchenPeriod } from './kitchen-performance';
+import { AggregatorPriceReference, MenuService } from '../../services/menu.service';
+import { OutletService } from '../../services/outlet.service';
 
 export type ParserTab = 'overview' | 'orders' | 'items' | 'settlement' | 'reconciliation' | 'ratings' | 'kitchen' | 'snapshots';
 
@@ -70,6 +72,8 @@ const TREND_PAD_BOTTOM = 28;
 export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
   private insightsService = inject(ZomatoSalesPayoutInsightsService);
   private uiStore = inject(UIStore);
+  private menuService = inject(MenuService);
+  private outletService = inject(OutletService);
 
   readonly tabs: { id: ParserTab; label: string; icon: string }[] = [
     { id: 'overview', label: 'Overview', icon: 'fa-chart-pie' },
@@ -120,6 +124,10 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
   private kitchenComparisonResolved = false;
   private kitchenRequest?: Subscription;
   private kitchenComparisonRequest?: Subscription;
+  private outletSubscription?: Subscription;
+  private aggregatorReferenceRequest?: Subscription;
+  aggregatorReferences: AggregatorPriceReference[] = [];
+  aggregatorReferencesError = '';
   @ViewChild('desktopUploads') private desktopUploads?: ElementRef<HTMLElement>;
 
   insights: ZomatoSalesPayoutInsights | null = null;
@@ -151,11 +159,38 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.loadSnapshots();
+    this.outletSubscription = this.outletService.selectedOutlet$.subscribe(() => this.loadAggregatorReferences());
   }
 
   ngOnDestroy(): void {
     this.kitchenRequest?.unsubscribe();
     this.kitchenComparisonRequest?.unsubscribe();
+    this.outletSubscription?.unsubscribe();
+    this.aggregatorReferenceRequest?.unsubscribe();
+  }
+
+  loadAggregatorReferences(): void {
+    this.aggregatorReferenceRequest?.unsubscribe();
+    this.aggregatorReferences = [];
+    this.aggregatorReferencesError = '';
+    const outletId = this.outletService.getSelectedOutletId();
+    if (!outletId) {
+      this.aggregatorReferencesError = 'Select an outlet to see aggregator price references.';
+      return;
+    }
+    this.aggregatorReferenceRequest = this.menuService.getAggregatorPriceReferences(outletId).subscribe({
+      next: references => this.aggregatorReferences = references,
+      error: error => {
+        console.error('Unable to load aggregator price references', error);
+        this.aggregatorReferencesError = 'Unable to load aggregator price references.';
+      }
+    });
+  }
+
+  getAggregatorPriceReference(itemName: string): number | null {
+    const name = itemName.trim().toLowerCase();
+    const matches = this.aggregatorReferences.filter(item => item.menuItemName.trim().toLowerCase() === name);
+    return matches.length === 1 ? matches[0].aggregatorPrice : null;
   }
 
   // ---------- File handling ----------

@@ -88,6 +88,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
     private readonly IMongoCollection<DiscountCoupon> _discountCoupons;
     private readonly IMongoCollection<Ingredient> _ingredients;
     private readonly IMongoCollection<MenuItemRecipe> _recipes;
+    private readonly IMongoCollection<RecipeSettings> _recipeSettings;
     private readonly IMongoCollection<IngredientPriceHistory> _priceHistory;
     private readonly IMongoCollection<PriceUpdateSettings> _priceSettings;
     private readonly IMongoCollection<Inventory> _inventory;
@@ -218,6 +219,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
         _recipes = db.GetCollection<MenuItemRecipe>("Recipes");
         _priceHistory = db.GetCollection<IngredientPriceHistory>("IngredientPriceHistory");
         _priceSettings = db.GetCollection<PriceUpdateSettings>("PriceUpdateSettings");
+        _recipeSettings = db.GetCollection<RecipeSettings>("RecipeSettings");
         _inventory = db.GetCollection<Inventory>("Inventory");
         _inventoryCategories = db.GetCollection<InventoryCategory>("InventoryCategories");
         _inventoryTransactions = db.GetCollection<InventoryTransaction>("InventoryTransactions");
@@ -368,6 +370,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
 
         foreach (var item in menuItems)
         {
+            if (item.CafePrice.HasValue) continue;
             if (!string.IsNullOrEmpty(item.Id) && latestForecasts.TryGetValue(item.Id, out var forecast))
             {
                 // Only override the stored value when the forecast actually has a non-zero future price
@@ -469,7 +472,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
         // Populate future prices from latest active price forecast
         if (menuItem != null)
         {
-            var latestForecast = await GetLatestActivePriceForecastByMenuItemAsync(id);
+            var latestForecast = menuItem.CafePrice.HasValue ? null : await GetLatestActivePriceForecastByMenuItemAsync(id);
             if (latestForecast != null)
             {
                 menuItem.FutureShopPrice = latestForecast.FutureShopPrice;
@@ -477,8 +480,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
                 menuItem.FutureWebPrice = latestForecast.FutureWebPrice;
             }
 
-            if (menuItem.WebPrice <= 0)
-                menuItem.WebPrice = menuItem.ShopSellingPrice;
+            EnsureWebPrices(new List<CafeMenuItem> { menuItem });
         }
         
         return menuItem;
@@ -488,9 +490,105 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
     {
         foreach (var item in menuItems)
         {
-            if (item.WebPrice <= 0)
+            if (item.CafePrice.HasValue)
+            {
+                item.ShopSellingPrice = item.CafePrice.Value;
+                item.WebPrice = item.CafePrice.Value;
+                item.DineInPrice = item.CafePrice.Value;
+                item.OnlinePrice = item.CafePrice.Value;
+            }
+            else if (item.WebPrice <= 0)
                 item.WebPrice = item.ShopSellingPrice;
         }
+    }
+
+    private static MenuPricingState ToPricingState(CafeMenuItem item) => new()
+    {
+        MenuItemId = item.Id,
+        MenuItemName = item.Name,
+        Current = new MenuPricingSnapshot
+        {
+            ShopSellingPrice = item.ShopSellingPrice,
+            WebPrice = item.WebPrice,
+            DineInPrice = item.DineInPrice,
+            OnlinePrice = item.OnlinePrice,
+            CafePrice = item.CafePrice,
+            AggregatorPrice = item.AggregatorPrice
+        },
+        Draft = item.PricingDraft
+    };
+
+    private FilterDefinition<CafeMenuItem> PricingSnapshotFilter(string id, string outletId, MenuPricingSnapshot snapshot)
+    {
+        var f = Builders<CafeMenuItem>.Filter;
+        FilterDefinition<CafeMenuItem> NumberField(
+            System.Linq.Expressions.Expression<Func<CafeMenuItem, decimal>> field, decimal value)
+        {
+            if (value != 0) return f.Eq(field, value);
+            var boxed = System.Linq.Expressions.Expression.Lambda<Func<CafeMenuItem, object>>(
+                System.Linq.Expressions.Expression.Convert(field.Body, typeof(object)), field.Parameters);
+            return f.Or(f.Eq(field, value), f.Exists(boxed, false));
+        }
+
+        return f.Eq(x => x.Id, id) & f.Eq(x => x.OutletId, outletId) & f.Ne(x => x.IsDeleted, true)
+            & NumberField(x => x.ShopSellingPrice, snapshot.ShopSellingPrice)
+            & NumberField(x => x.WebPrice, snapshot.WebPrice)
+            & NumberField(x => x.DineInPrice, snapshot.DineInPrice)
+            & NumberField(x => x.OnlinePrice, snapshot.OnlinePrice)
+            & f.Eq(x => x.CafePrice, snapshot.CafePrice)
+            & f.Eq(x => x.AggregatorPrice, snapshot.AggregatorPrice);
+    }
+
+    public async Task<MenuPricingState?> GetMenuPricingStateAsync(string id, string outletId)
+    {
+        var item = await _menu.Find(x => x.Id == id && x.OutletId == outletId && x.IsDeleted != true).FirstOrDefaultAsync();
+        return item == null ? null : ToPricingState(item);
+    }
+
+    public async Task<List<AggregatorPriceReference>> GetAggregatorPriceReferencesAsync(string outletId)
+    {
+        var items = await _menu.Find(x => x.OutletId == outletId && x.IsDeleted != true).ToListAsync();
+        return items.Select(x => new AggregatorPriceReference(
+            x.Id, x.Name, x.CafePrice.HasValue ? x.AggregatorPrice : null)).ToList();
+    }
+
+    public async Task<MenuPricingState?> SaveMenuPricingDraftAsync(string id, string outletId, SaveMenuPricingDraftRequest request)
+    {
+        var draft = new MenuPricingDraft
+        {
+            Version = Guid.NewGuid().ToString("N"),
+            CafePrice = request.CafePrice!.Value,
+            AggregatorPrice = request.AggregatorPrice!.Value,
+            Snapshot = request.ExpectedCurrent!
+        };
+        var filter = PricingSnapshotFilter(id, outletId, draft.Snapshot)
+            & Builders<CafeMenuItem>.Filter.Eq(x => x.PricingDraft!.Version, request.ExpectedDraftVersion);
+        var updated = await _menu.FindOneAndUpdateAsync(filter,
+            Builders<CafeMenuItem>.Update.Set(x => x.PricingDraft, draft),
+            new FindOneAndUpdateOptions<CafeMenuItem> { ReturnDocument = ReturnDocument.After });
+        return updated == null ? null : ToPricingState(updated);
+    }
+
+    public async Task<MenuPricingState?> PublishMenuPricingAsync(string id, string outletId, string version)
+    {
+        var item = await _menu.Find(x => x.Id == id && x.OutletId == outletId && x.IsDeleted != true).FirstOrDefaultAsync();
+        var draft = item?.PricingDraft;
+        if (draft == null || draft.Version != version) return null;
+
+        var filter = PricingSnapshotFilter(id, outletId, draft.Snapshot)
+            & Builders<CafeMenuItem>.Filter.Eq(x => x.PricingDraft!.Version, version);
+        var update = Builders<CafeMenuItem>.Update
+            .Set(x => x.CafePrice, draft.CafePrice)
+            .Set(x => x.AggregatorPrice, draft.AggregatorPrice)
+            .Set(x => x.ShopSellingPrice, draft.CafePrice)
+            .Set(x => x.WebPrice, draft.CafePrice)
+            .Set(x => x.DineInPrice, draft.CafePrice)
+            .Set(x => x.OnlinePrice, draft.CafePrice)
+            .Unset(x => x.PricingDraft)
+            .Set(x => x.LastUpdated, GetIstNow());
+        var updated = await _menu.FindOneAndUpdateAsync(filter, update,
+            new FindOneAndUpdateOptions<CafeMenuItem> { ReturnDocument = ReturnDocument.After });
+        return updated == null ? null : ToPricingState(updated);
     }
 
     /// <summary>
@@ -550,6 +648,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
         var result = await _menu.Find(filter).FirstOrDefaultAsync();
         if (result != null)
         {
+            EnsureWebPrices(new List<CafeMenuItem> { result });
             _logger.LogDebug("[Menu Item Lookup] FOUND - Name: '{result.Name}', ID: {result.Id}, Outlet: {result.OutletId}");
         }
         else
@@ -585,7 +684,10 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
     }
 
     // Update existing menu item
-    public async Task<bool> UpdateMenuItemAsync(string id, CafeMenuItem item)
+    public Task<bool> UpdateMenuItemAsync(string id, CafeMenuItem item) =>
+        UpdateMenuItemAsync(id, item, preservePrices: false);
+
+    private async Task<bool> UpdateMenuItemAsync(string id, CafeMenuItem item, bool preservePrices)
     {
         item.LastUpdated = GetIstNow();
 
@@ -636,19 +738,34 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
             updates.Add(updateBuilder.Set(x => x.LastUpdatedBy, item.LastUpdatedBy));
             
         // Update numeric fields - always update even if zero
-        updates.Add(updateBuilder.Set(x => x.OnlinePrice, item.OnlinePrice));
-        updates.Add(updateBuilder.Set(x => x.DineInPrice, item.DineInPrice));
         updates.Add(updateBuilder.Set(x => x.MakingPrice, item.MakingPrice));
         updates.Add(updateBuilder.Set(x => x.PackagingCharge, item.PackagingCharge));
-        updates.Add(updateBuilder.Set(x => x.ShopSellingPrice, item.ShopSellingPrice));
-        updates.Add(updateBuilder.Set(x => x.WebPrice, item.WebPrice > 0 ? item.WebPrice : item.ShopSellingPrice));
+        if (!preservePrices)
+        {
+            updates.Add(updateBuilder.Set(x => x.OnlinePrice, item.OnlinePrice));
+            updates.Add(updateBuilder.Set(x => x.DineInPrice, item.DineInPrice));
+            updates.Add(updateBuilder.Set(x => x.ShopSellingPrice, item.ShopSellingPrice));
+            updates.Add(updateBuilder.Set(x => x.WebPrice, item.WebPrice > 0 ? item.WebPrice : item.ShopSellingPrice));
+        }
         updates.Add(updateBuilder.Set(x => x.IsAvailable, item.IsAvailable));
 
         if (item.IsVisibleToCustomers.HasValue)
             updates.Add(updateBuilder.Set(x => x.IsVisibleToCustomers, item.IsVisibleToCustomers));
         
         var combinedUpdate = updateBuilder.Combine(updates);
-        var result = await _menu.UpdateOneAsync(x => x.Id == id, combinedUpdate);
+        var filter = Builders<CafeMenuItem>.Filter.Eq(x => x.Id, id);
+        if (!preservePrices)
+        {
+            var price = item.ShopSellingPrice;
+            var pricesMatch = item.OnlinePrice == price && item.DineInPrice == price &&
+                (item.WebPrice > 0 ? item.WebPrice : price) == price;
+            filter &= pricesMatch
+                ? Builders<CafeMenuItem>.Filter.Or(
+                    Builders<CafeMenuItem>.Filter.Eq(x => x.CafePrice, null),
+                    Builders<CafeMenuItem>.Filter.Eq(x => x.CafePrice, price))
+                : Builders<CafeMenuItem>.Filter.Eq(x => x.CafePrice, null);
+        }
+        var result = await _menu.UpdateOneAsync(filter, combinedUpdate);
         return result.ModifiedCount > 0;
     }
 
@@ -883,7 +1000,8 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
                 {
                     var updateModel = CloneMenuForOutlet(sourceMenuItem, outlet.Id, sourceCategoryName, mappedTargetCategoryId, mappedTargetSubCategoryId);
                     updateModel.LastUpdatedBy = "System - Outlet Harmonize";
-                    await UpdateMenuItemAsync(targetExisting.Id, updateModel);
+                    if (!await UpdateMenuItemAsync(targetExisting.Id, updateModel, preservePrices: targetExisting.CafePrice.HasValue))
+                        throw new InvalidOperationException("Menu item changed during harmonization. Reload and retry.");
                     outletSummary.MenuItemsUpdated++;
                 }
                 else
@@ -908,12 +1026,10 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
                     if (sourceItemNameKeys.Contains(targetNameKey) || targetItem.IsAvailable == false)
                         continue;
 
-                    var disableModel = new CafeMenuItem
-                    {
-                        IsAvailable = false,
-                        LastUpdatedBy = "System - Outlet Harmonize"
-                    };
-                    await UpdateMenuItemAsync(targetItem.Id, disableModel);
+                    await _menu.UpdateOneAsync(m => m.Id == targetItem.Id,
+                        Builders<CafeMenuItem>.Update.Set(m => m.IsAvailable, false)
+                            .Set(m => m.LastUpdatedBy, "System - Outlet Harmonize")
+                            .Set(m => m.LastUpdated, GetIstNow()));
                     outletSummary.ExtraMenuItemsDisabled++;
                 }
             }
@@ -1032,15 +1148,19 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
             
             if (existingItem != null)
             {
+                var existingPricing = ToPricingState(existingItem);
                 // Update existing item - merge variants and update other fields
                 existingItem.Description = item.Description;
                 existingItem.Category = item.Category;
                 existingItem.CategoryId = item.CategoryId;
                 existingItem.SubCategoryId = item.SubCategoryId;
                 existingItem.Quantity = item.Quantity;
-                existingItem.OnlinePrice = item.OnlinePrice;
-                existingItem.ShopSellingPrice = item.ShopSellingPrice;
-                existingItem.WebPrice = item.WebPrice > 0 ? item.WebPrice : item.ShopSellingPrice;
+                if (!existingItem.CafePrice.HasValue)
+                {
+                    existingItem.OnlinePrice = item.OnlinePrice;
+                    existingItem.ShopSellingPrice = item.ShopSellingPrice;
+                    existingItem.WebPrice = item.WebPrice > 0 ? item.WebPrice : item.ShopSellingPrice;
+                }
                 existingItem.LastUpdatedBy = item.LastUpdatedBy ?? "Admin";
                 existingItem.LastUpdated = MongoService.GetIstNow();
                 
@@ -1066,7 +1186,11 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
                 // Replace add-ons from payload (single source of truth from admin UI)
                 existingItem.AddOns = item.AddOns ?? new List<MenuItemAddOn>();
                 
-                await _menu.ReplaceOneAsync(x => x.Id == existingItem.Id, existingItem);
+                var replaceFilter = PricingSnapshotFilter(existingItem.Id, existingItem.OutletId, existingPricing.Current)
+                    & Builders<CafeMenuItem>.Filter.Eq(x => x.PricingDraft!.Version, existingPricing.Draft?.Version);
+                var replaced = await _menu.ReplaceOneAsync(replaceFilter, existingItem);
+                if (replaced.MatchedCount == 0)
+                    throw new InvalidOperationException("Menu pricing changed during bulk upload. Reload and retry.");
             }
             else
             {
@@ -1123,7 +1247,8 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
         if (makingPrice.HasValue && makingPrice.Value > 0)
             updateDef = updateDef.Set(x => x.MakingPrice, makingPrice.Value);
 
-        var result = await _menu.UpdateOneAsync(x => x.Id == menuItemId, updateDef);
+        var result = await _menu.UpdateOneAsync(
+            x => x.Id == menuItemId && x.CafePrice == null && x.PricingDraft == null, updateDef);
         return result.ModifiedCount > 0;
     }
 
@@ -1200,6 +1325,8 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
                     combinedFilter = nameFilter;
                 }
 
+                combinedFilter &= Builders<CafeMenuItem>.Filter.Eq(x => x.CafePrice, null)
+                    & Builders<CafeMenuItem>.Filter.Eq(x => x.PricingDraft, null);
                 var result = await _menu.UpdateManyAsync(combinedFilter, updateDef);
                 if (result.ModifiedCount > 0)
                     updated += (int)result.ModifiedCount;
@@ -7338,8 +7465,6 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
 
     public async Task<MenuItemRecipe> CreateRecipeAsync(MenuItemRecipe recipe)
     {
-        EnsureRecipeForecastDefaults(recipe);
-
         recipe.DietaryType = NormalizeDietaryType(recipe.DietaryType);
 
         if (string.IsNullOrWhiteSpace(recipe.OutletId) || !ObjectId.TryParse(recipe.OutletId, out _))
@@ -7368,32 +7493,17 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
 
                 await _recipes.ReplaceOneAsync(r => r.Id == existing.Id, recipe);
 
-                if (!string.IsNullOrEmpty(recipe.MenuItemId))
-                {
-                    await UpdateMenuItemRecipePricingAsync(recipe.MenuItemId, recipe.PriceForecast, recipe.TotalMakingCost);
-                }
-
-                await UpdateDietaryForMenuItemsByNameAsync(recipe.MenuItemName, recipe.DietaryType);
                 return recipe;
             }
         }
 
         await _recipes.InsertOneAsync(recipe);
         
-        // Update all pricing fields in the source menu item
-        if (!string.IsNullOrEmpty(recipe.MenuItemId))
-        {
-            await UpdateMenuItemRecipePricingAsync(recipe.MenuItemId, recipe.PriceForecast, recipe.TotalMakingCost);
-        }
-
-        await UpdateDietaryForMenuItemsByNameAsync(recipe.MenuItemName, recipe.DietaryType);
-        
         return recipe;
     }
 
     public async Task<bool> UpdateRecipeAsync(string id, MenuItemRecipe recipe)
     {
-        EnsureRecipeForecastDefaults(recipe);
         recipe.DietaryType = NormalizeDietaryType(recipe.DietaryType);
 
         if (string.IsNullOrWhiteSpace(recipe.OutletId) || !ObjectId.TryParse(recipe.OutletId, out _))
@@ -7402,17 +7512,6 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
         }
 
         var result = await _recipes.ReplaceOneAsync(r => r.Id == id, recipe);
-        
-        // Update all pricing fields in the source menu item
-        if (result.ModifiedCount > 0 && !string.IsNullOrEmpty(recipe.MenuItemId))
-        {
-            await UpdateMenuItemRecipePricingAsync(recipe.MenuItemId, recipe.PriceForecast, recipe.TotalMakingCost);
-        }
-
-        if (result.ModifiedCount > 0)
-        {
-            await UpdateDietaryForMenuItemsByNameAsync(recipe.MenuItemName, recipe.DietaryType);
-        }
         
         return result.ModifiedCount > 0;
     }
@@ -7595,6 +7694,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
                 if (existingRecipe != null)
                 {
                     recipe.Id = existingRecipe.Id;
+                    recipe.PricingAssumptions = existingRecipe.PricingAssumptions;
                     await UpdateRecipeAsync(existingRecipe.Id!, recipe);
                     result.RecipesUpdated++;
                 }
@@ -8279,7 +8379,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
         }
 
         var result = await _menu.UpdateOneAsync(
-            m => m.Id == menuItemId,
+            m => m.Id == menuItemId && m.CafePrice == null && m.PricingDraft == null,
             Builders<CafeMenuItem>.Update.Combine(updates)
         );
 
@@ -8501,6 +8601,16 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
     #endregion
 
     #region Price Update Settings Methods
+
+    public async Task<RecipeSettings?> GetRecipeSettingsAsync() =>
+        await _recipeSettings.Find(s => s.Id == "global").FirstOrDefaultAsync();
+
+    public async Task<RecipeSettings> SaveRecipeSettingsAsync(RecipeSettings settings)
+    {
+        settings.Id = "global";
+        await _recipeSettings.ReplaceOneAsync(s => s.Id == "global", settings, new ReplaceOptions { IsUpsert = true });
+        return settings;
+    }
 
     public async Task<PriceUpdateSettings?> GetPriceUpdateSettingsAsync()
     {

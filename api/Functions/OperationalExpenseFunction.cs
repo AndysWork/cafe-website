@@ -80,7 +80,7 @@ public class OperationalExpenseFunction
     // GET: Get operational expense by month and year (Admin only)
     [Function("GetOperationalExpenseByMonthYear")]
     public async Task<HttpResponseData> GetOperationalExpenseByMonthYear(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "operational-expenses/{year}/{month}")] HttpRequestData req, int year, int month)
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "operational-expenses/{year:int}/{month:int}")] HttpRequestData req, int year, int month)
     {
         try
         {

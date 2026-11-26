@@ -1,5 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { tap, shareReplay, catchError } from 'rxjs/operators';
 import { toObservable } from '@angular/core/rxjs-interop';
@@ -36,6 +36,7 @@ export interface MenuItem {
   onlinePrice: number;
   webPrice?: number;
   dineInPrice?: number;
+  cafePrice?: number | null;
   imageUrl?: string;
   imageThumbnailUrl?: string;
   isAvailable?: boolean;
@@ -51,6 +52,35 @@ export interface MenuItem {
   futureShopPrice?: number;
   futureOnlinePrice?: number;
   futureWebPrice?: number;
+}
+
+export interface MenuPricingSnapshot {
+  shopSellingPrice: number;
+  webPrice: number;
+  dineInPrice: number;
+  onlinePrice: number;
+  cafePrice: number | null;
+  aggregatorPrice: number | null;
+}
+
+export interface MenuPricingDraft {
+  version: string;
+  cafePrice: number;
+  aggregatorPrice: number;
+  snapshot: MenuPricingSnapshot;
+}
+
+export interface MenuPricingState {
+  menuItemId: string;
+  menuItemName: string;
+  current: MenuPricingSnapshot;
+  draft: MenuPricingDraft | null;
+}
+
+export interface AggregatorPriceReference {
+  menuItemId: string;
+  menuItemName: string;
+  aggregatorPrice: number | null;
 }
 
 @Injectable({
@@ -123,6 +153,35 @@ export class MenuService {
   getMenuItem(id: string): Observable<MenuItem> {
     return this.http.get<MenuItem>(`${this.apiUrl}/menu/${id}`).pipe(
       catchError(handleServiceError('MenuService.getMenuItem'))
+    );
+  }
+
+  getPricingState(id: string, outletId: string): Observable<MenuPricingState> {
+    return this.http.get<MenuPricingState>(`${this.apiUrl}/menu/${id}/pricing`, {
+      headers: new HttpHeaders({ 'X-Outlet-Id': outletId })
+    });
+  }
+
+  getAggregatorPriceReferences(outletId: string): Observable<AggregatorPriceReference[]> {
+    return this.http.get<AggregatorPriceReference[]>(`${this.apiUrl}/menu/pricing/aggregator-references`, {
+      headers: new HttpHeaders({ 'X-Outlet-Id': outletId })
+    });
+  }
+
+  savePricingDraft(id: string, outletId: string, state: MenuPricingState, cafePrice: number, aggregatorPrice: number): Observable<MenuPricingState> {
+    return this.http.put<MenuPricingState>(`${this.apiUrl}/menu/${id}/pricing/draft`, {
+      cafePrice,
+      aggregatorPrice,
+      expectedCurrent: state.current,
+      expectedDraftVersion: state.draft?.version ?? null
+    }, { headers: new HttpHeaders({ 'X-Outlet-Id': outletId }) });
+  }
+
+  publishPricingDraft(id: string, outletId: string, version: string): Observable<MenuPricingState> {
+    return this.http.post<MenuPricingState>(`${this.apiUrl}/menu/${id}/pricing/publish`, {
+      draftVersion: version
+    }, { headers: new HttpHeaders({ 'X-Outlet-Id': outletId }) }).pipe(
+      tap(() => this.notifyMenuItemsUpdated())
     );
   }
 

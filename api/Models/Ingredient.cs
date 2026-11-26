@@ -78,6 +78,10 @@ namespace Cafe.Api.Models
         [BsonElement("unitPrice")]
         public decimal UnitPrice { get; set; }
 
+        [BsonElement("priceUnit")]
+        [BsonIgnoreIfNull]
+        public string? PriceUnit { get; set; }
+
         [BsonElement("totalCost")]
         public decimal TotalCost { get; set; }
     }
@@ -206,6 +210,66 @@ namespace Cafe.Api.Models
         public decimal OrderCount { get; set; }
     }
 
+    public class RecipeNutrition
+    {
+        [BsonElement("calories")]
+        public decimal? Calories { get; set; }
+
+        [BsonElement("proteinGrams")]
+        public decimal? ProteinGrams { get; set; }
+
+        [BsonElement("carbohydratesGrams")]
+        public decimal? CarbohydratesGrams { get; set; }
+
+        [BsonElement("fatGrams")]
+        public decimal? FatGrams { get; set; }
+    }
+
+    public class PlatformPricingAssumptions
+    {
+        [BsonElement("deductionPercentage")]
+        public decimal? DeductionPercentage { get; set; }
+
+        [BsonElement("fixedDeduction")]
+        public decimal? FixedDeduction { get; set; }
+    }
+
+    public class RecipePricingAssumptions
+    {
+        [BsonElement("targetMarginPercentage")]
+        public decimal? TargetMarginPercentage { get; set; }
+
+        [BsonElement("zomato")]
+        public PlatformPricingAssumptions? Zomato { get; set; }
+
+        [BsonElement("swiggy")]
+        public PlatformPricingAssumptions? Swiggy { get; set; }
+
+        [BsonElement("aggregator")]
+        public PlatformPricingAssumptions? Aggregator { get; set; }
+    }
+
+    public class RecipeSettings
+    {
+        [BsonId]
+        public string Id { get; set; } = "global";
+
+        [BsonElement("cafeTargetMargin")]
+        public decimal? CafeTargetMargin { get; set; }
+
+        [BsonElement("aggregatorTargetMargin")]
+        public decimal? AggregatorTargetMargin { get; set; }
+
+        [BsonElement("aggregatorDeductionPercentage")]
+        public decimal? AggregatorDeductionPercentage { get; set; }
+
+        [BsonElement("foodCostThreshold")]
+        public decimal? FoodCostThreshold { get; set; }
+
+        [BsonElement("opexThreshold")]
+        public decimal? OpexThreshold { get; set; }
+    }
+
     public class MenuItemRecipe
     {
         [BsonId]
@@ -251,6 +315,18 @@ namespace Cafe.Api.Models
 
         [BsonElement("notes")]
         public string? Notes { get; set; }
+
+        [BsonElement("instructions")]
+        [BsonIgnoreIfNull]
+        public string? Instructions { get; set; }
+
+        [BsonElement("nutrition")]
+        [BsonIgnoreIfNull]
+        public RecipeNutrition? Nutrition { get; set; }
+
+        [BsonElement("pricingAssumptions")]
+        [BsonIgnoreIfNull]
+        public RecipePricingAssumptions? PricingAssumptions { get; set; }
 
         [BsonElement("oilUsage")]
         public OilUsage? OilUsage { get; set; }

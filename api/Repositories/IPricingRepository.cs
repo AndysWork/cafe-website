@@ -39,6 +39,8 @@ public interface IPricingRepository
     Task<bool> UpdateMenuItemFuturePricesAsync(string menuItemId, decimal? futureShopPrice, decimal? futureOnlinePrice, decimal? futureWebPrice);
     Task<int> SyncAllRecipePricesToMenuItemsAsync();
     Task<BulkUploadRecipeResult> BulkUploadRecipesAsync(List<RecipeRowUpload> rows, string outletId, string performedBy);
+    Task<RecipeSettings?> GetRecipeSettingsAsync();
+    Task<RecipeSettings> SaveRecipeSettingsAsync(RecipeSettings settings);
 
     // Price History
     Task<List<IngredientPriceHistory>> GetPriceHistoryAsync(string ingredientId, int days = 30);

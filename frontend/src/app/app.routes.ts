@@ -66,7 +66,7 @@ export const routes: Routes = [
       { path: 'online-profit-tracker', loadComponent: () => import('./components/online-profit-tracker/online-profit-tracker.component').then(m => m.OnlineProfitTrackerComponent) },
       { path: 'kpt-analysis', loadComponent: () => import('./components/kpt-analysis/kpt-analysis.component').then(m => m.KptAnalysisComponent) },
       { path: 'discount-mapping', loadComponent: () => import('./components/discount-mapping/discount-mapping.component').then(m => m.DiscountMappingComponent) },
-      { path: 'price-forecasting', loadComponent: () => import('./components/price-forecasting/price-forecasting.component').then(m => m.PriceForecastingComponent) },
+      { path: 'price-forecasting', redirectTo: 'price-calculator', pathMatch: 'full' },
       { path: 'price-calculator', loadComponent: () => import('./components/price-calculator/price-calculator.component').then(m => m.PriceCalculatorComponent) },
       { path: 'inventory', loadComponent: () => import('./inventory-management/inventory-management.component').then(m => m.InventoryManagementComponent) },
       { path: 'outlets', loadComponent: () => import('./components/outlet-management/outlet-management.component').then(m => m.OutletManagementComponent) },

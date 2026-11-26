@@ -28,6 +28,60 @@ namespace Cafe.Api.Functions
             _authService = authService;
         }
 
+        [Function("GetRecipeSettings")]
+        public async Task<HttpResponseData> GetRecipeSettings(
+            [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "recipe-settings")] HttpRequestData req)
+        {
+            try
+            {
+                var (authorized, _, _, error) = await AuthorizationHelper.ValidateAdminRole(req, _authService);
+                if (!authorized) return error!;
+                var response = req.CreateResponse(HttpStatusCode.OK);
+                await response.WriteAsJsonAsync(await _mongoService.GetRecipeSettingsAsync() ?? new RecipeSettings());
+                return response;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error loading recipe settings");
+                var response = req.CreateResponse(HttpStatusCode.InternalServerError);
+                await response.WriteAsJsonAsync(new { error = "Unable to load recipe settings" });
+                return response;
+            }
+        }
+
+        [Function("SaveRecipeSettings")]
+        public async Task<HttpResponseData> SaveRecipeSettings(
+            [HttpTrigger(AuthorizationLevel.Anonymous, "put", Route = "recipe-settings")] HttpRequestData req)
+        {
+            try
+            {
+                var (authorized, _, _, error) = await AuthorizationHelper.ValidateAdminRole(req, _authService);
+                if (!authorized) return error!;
+                var (settings, validationError) = await ValidationHelper.ValidateBody<RecipeSettings>(req);
+                if (validationError != null) return validationError;
+                if (!IsValidPercentage(settings.CafeTargetMargin) ||
+                    !IsValidPercentage(settings.AggregatorTargetMargin) ||
+                    !IsValidPercentage(settings.AggregatorDeductionPercentage) ||
+                    !IsValidThreshold(settings.FoodCostThreshold) ||
+                    !IsValidThreshold(settings.OpexThreshold))
+                {
+                    var invalid = req.CreateResponse(HttpStatusCode.BadRequest);
+                    await invalid.WriteAsJsonAsync(new { error = "Margins and deductions must be at least 0 and below 100%; thresholds must be between 0 and 100%." });
+                    return invalid;
+                }
+                var response = req.CreateResponse(HttpStatusCode.OK);
+                await response.WriteAsJsonAsync(await _mongoService.SaveRecipeSettingsAsync(settings));
+                return response;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error saving recipe settings");
+                var response = req.CreateResponse(HttpStatusCode.InternalServerError);
+                await response.WriteAsJsonAsync(new { error = "Unable to save recipe settings" });
+                return response;
+            }
+        }
+
         // GET: /api/recipes
         [Function("GetRecipes")]
         [OpenApiOperation(operationId: "GetRecipes", tags: new[] { "Recipes" }, Summary = "Get all recipes", Description = "Retrieves all recipes")]
@@ -165,6 +219,20 @@ namespace Cafe.Api.Functions
                     return badRequest;
                 }
 
+                if (!HasValidNutrition(recipe.Nutrition))
+                {
+                    var badRequest = req.CreateResponse(HttpStatusCode.BadRequest);
+                    await badRequest.WriteAsJsonAsync(new { error = "Nutrition values must be non-negative" });
+                    return badRequest;
+                }
+
+                if (!HasValidPricingAssumptions(recipe.PricingAssumptions))
+                {
+                    var badRequest = req.CreateResponse(HttpStatusCode.BadRequest);
+                    await badRequest.WriteAsJsonAsync(new { error = "Pricing percentages must be between 0 and less than 100, and fixed deductions must be non-negative" });
+                    return badRequest;
+                }
+
                 var outletId = OutletHelper.GetOutletIdFromRequest(req, _authService);
                 if (!string.IsNullOrEmpty(outletId))
                 {
@@ -175,6 +243,11 @@ namespace Cafe.Api.Functions
                 if (!string.IsNullOrEmpty(recipe.Notes))
                 {
                     recipe.Notes = InputSanitizer.Sanitize(recipe.Notes);
+                }
+
+                if (!string.IsNullOrEmpty(recipe.Instructions))
+                {
+                    recipe.Instructions = WebUtility.HtmlDecode(InputSanitizer.Sanitize(recipe.Instructions));
                 }
 
                 recipe.CreatedAt = MongoService.GetIstNow();
@@ -194,6 +267,26 @@ namespace Cafe.Api.Functions
                 return response;
             }
         }
+
+        private static bool HasValidNutrition(RecipeNutrition? nutrition) =>
+            nutrition == null ||
+            (nutrition.Calories.GetValueOrDefault() >= 0 &&
+             nutrition.ProteinGrams.GetValueOrDefault() >= 0 &&
+             nutrition.CarbohydratesGrams.GetValueOrDefault() >= 0 &&
+             nutrition.FatGrams.GetValueOrDefault() >= 0);
+
+        private static bool HasValidPricingAssumptions(RecipePricingAssumptions? assumptions) =>
+            assumptions == null ||
+            (IsValidPercentage(assumptions.TargetMarginPercentage) &&
+             IsValidPlatform(assumptions.Zomato) && IsValidPlatform(assumptions.Swiggy) &&
+             IsValidPlatform(assumptions.Aggregator));
+
+        private static bool IsValidPercentage(decimal? value) => value == null || (value >= 0 && value < 100);
+        private static bool IsValidThreshold(decimal? value) => value == null || (value >= 0 && value <= 100);
+
+        private static bool IsValidPlatform(PlatformPricingAssumptions? platform) =>
+            platform == null || (IsValidPercentage(platform.DeductionPercentage) &&
+                                 platform.FixedDeduction.GetValueOrDefault() >= 0);
 
         // PUT: /api/recipes/{id}
         [Function("UpdateRecipe")]
@@ -221,6 +314,20 @@ namespace Cafe.Api.Functions
                     return badRequest;
                 }
 
+                if (!HasValidNutrition(recipe.Nutrition))
+                {
+                    var badRequest = req.CreateResponse(HttpStatusCode.BadRequest);
+                    await badRequest.WriteAsJsonAsync(new { error = "Nutrition values must be non-negative" });
+                    return badRequest;
+                }
+
+                if (!HasValidPricingAssumptions(recipe.PricingAssumptions))
+                {
+                    var badRequest = req.CreateResponse(HttpStatusCode.BadRequest);
+                    await badRequest.WriteAsJsonAsync(new { error = "Pricing percentages must be between 0 and less than 100, and fixed deductions must be non-negative" });
+                    return badRequest;
+                }
+
                 var outletId = OutletHelper.GetOutletIdFromRequest(req, _authService);
                 if (!string.IsNullOrEmpty(outletId))
                 {
@@ -231,6 +338,11 @@ namespace Cafe.Api.Functions
                 if (!string.IsNullOrEmpty(recipe.Notes))
                 {
                     recipe.Notes = InputSanitizer.Sanitize(recipe.Notes);
+                }
+
+                if (!string.IsNullOrEmpty(recipe.Instructions))
+                {
+                    recipe.Instructions = WebUtility.HtmlDecode(InputSanitizer.Sanitize(recipe.Instructions));
                 }
 
                 recipe.Id = id;
@@ -318,12 +430,14 @@ namespace Cafe.Api.Functions
 
                 var ingredientSubtotal = recipe.Ingredients.Sum(ing => ing.TotalCost);
                 var wastageAmount = (ingredientSubtotal * recipe.OverheadCosts.WastagePercentage) / 100;
+                var oil = recipe.OilUsage?.CalculatedOilCost ?? 0;
 
                 var overheadSubtotal =
                     recipe.OverheadCosts.LabourCharge +
                     recipe.OverheadCosts.RentAllocation +
                     recipe.OverheadCosts.ElectricityCharge +
                     wastageAmount +
+                    oil +
                     recipe.OverheadCosts.Miscellaneous;
 
                 var makingCost = ingredientSubtotal + overheadSubtotal;
@@ -342,6 +456,7 @@ namespace Cafe.Api.Functions
                         rent = recipe.OverheadCosts.RentAllocation,
                         electricity = recipe.OverheadCosts.ElectricityCharge,
                         wastage = wastageAmount,
+                        oil,
                         miscellaneous = recipe.OverheadCosts.Miscellaneous,
                         overheadSubtotal,
                         makingCost,

@@ -526,9 +526,11 @@
       <section class="zp-grid two">
         <div class="zp-card">
           <div class="zp-card-head"><h3>All Items ({{ sortedItems.length }})</h3></div>
+          <p class="zp-muted">Aggregator prices are current internal references for the selected outlet, not historical selling prices or payouts. Names must match exactly.</p>
+          <p *ngIf="aggregatorReferencesError" role="alert">{{ aggregatorReferencesError }} <button type="button" (click)="loadAggregatorReferences()">Retry</button></p>
           <div class="zp-table-wrap tall">
             <table class="zp-table">
-              <thead><tr><th>#</th><th>Item</th><th class="num">Qty sold</th><th class="num">Orders</th><th class="num">Est. revenue</th></tr></thead>
+              <thead><tr><th>#</th><th>Item</th><th class="num">Qty sold</th><th class="num">Orders</th><th class="num">Est. revenue</th><th class="num">Aggregator reference</th></tr></thead>
               <tbody>
                 <tr *ngFor="let item of sortedItems; let i = index">
                   <td><span class="zp-rank">{{ i + 1 }}</span></td>
@@ -536,6 +538,7 @@
                   <td class="num">{{ item.quantitySold }}</td>
                   <td class="num">{{ item.ordersContainingItem }}</td>
                   <td class="num">{{ formatCurrency(item.estimatedGrossSales) }}</td>
+                  <td class="num"><ng-container *ngIf="getAggregatorPriceReference(item.itemName) as reference; else noReference">{{ formatCurrency(reference) }}</ng-container><ng-template #noReference>—</ng-template></td>
                 </tr>
               </tbody>
             </table>

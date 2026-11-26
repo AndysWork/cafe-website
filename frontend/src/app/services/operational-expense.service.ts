@@ -8,6 +8,7 @@ export interface OperationalCostInput {
   label: string;
   expectedValue: number;
   actualValue: number;
+  expectedIsDefault?: boolean;
 }
 
 export const DEFAULT_OPERATIONAL_COST_TEMPLATE: ReadonlyArray<Omit<OperationalCostInput, 'actualValue'>> = [
@@ -157,7 +158,8 @@ export class OperationalExpenseService {
         key: template.key,
         label: existing?.label || template.label,
         expectedValue: Number(existing?.expectedValue ?? template.expectedValue) || 0,
-        actualValue: Number(existing?.actualValue ?? fallbackActual) || 0
+        actualValue: Number(existing?.actualValue ?? fallbackActual) || 0,
+        expectedIsDefault: existing?.expectedValue == null
       };
     });
   }

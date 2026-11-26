@@ -34,6 +34,13 @@ public class RequestLoggingMiddleware : IFunctionsWorkerMiddleware
         {
             await next(context);
         }
+        catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
+        {
+            sw.Stop();
+            _logger.LogInformation("Request cancelled by client or host: {Method} {Url} | Function: {FunctionName} | Duration: {Duration}ms | InvocationId: {InvocationId}",
+                method, url, functionName, sw.ElapsedMilliseconds, invocationId);
+            throw;
+        }
         catch (Exception ex)
         {
             sw.Stop();

@@ -281,11 +281,6 @@ export class AdminLayoutComponent implements OnDestroy {
       active: false,
       children: [
         {
-          icon: '💲',
-          label: 'Price Forecasting',
-          route: '/admin/price-forecasting'
-        },
-        {
           icon: '🧮',
           label: 'Price Calculator',
           route: '/admin/price-calculator'

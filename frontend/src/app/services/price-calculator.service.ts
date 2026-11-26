@@ -8,12 +8,21 @@ import {
   MenuItemRecipe,
   IngredientUsage,
   PriceCalculation,
+  RecipeSettings,
   PriceHistory,
   PriceUpdateSettings,
   COMMON_INGREDIENTS
 } from '../models/ingredient.model';
 import { OutletService } from './outlet.service';
 import { environment } from '../../environments/environment';
+
+const INGREDIENT_UNITS: Record<string, { dimension: string; factor: number }> = {
+  kg: { dimension: 'weight', factor: 1000 }, gm: { dimension: 'weight', factor: 1 },
+  g: { dimension: 'weight', factor: 1 }, ltr: { dimension: 'volume', factor: 1000 },
+  l: { dimension: 'volume', factor: 1000 }, ml: { dimension: 'volume', factor: 1 },
+  pc: { dimension: 'count', factor: 1 }, pcs: { dimension: 'count', factor: 1 },
+  dozen: { dimension: 'count', factor: 12 }
+};
 
 export interface BulkUploadRecipeResult {
   recipesCreated: number;
@@ -223,6 +232,14 @@ export class PriceCalculatorService {
 
   // ===== RECIPE MANAGEMENT =====
 
+  getRecipeSettings(): Observable<RecipeSettings> {
+    return this.http.get<RecipeSettings>(`${this.apiUrl}/recipe-settings`);
+  }
+
+  saveRecipeSettings(settings: RecipeSettings): Observable<RecipeSettings> {
+    return this.http.put<RecipeSettings>(`${this.apiUrl}/recipe-settings`, settings);
+  }
+
   getRecipes(): Observable<MenuItemRecipe[]> {
     return this.recipes$;
   }
@@ -337,6 +354,7 @@ export class PriceCalculatorService {
 
     // Calculate wastage
     const wastageAmount = (ingredientSubtotal * recipe.overheadCosts.wastagePercentage) / 100;
+    const oil = recipe.oilUsage?.calculatedOilCost ?? 0;
 
     // Calculate overhead costs
     const overheadSubtotal =
@@ -344,6 +362,7 @@ export class PriceCalculatorService {
       recipe.overheadCosts.rentAllocation +
       recipe.overheadCosts.electricityCharge +
       wastageAmount +
+      oil +
       recipe.overheadCosts.miscellaneous;
 
     // Calculate making cost
@@ -365,6 +384,7 @@ export class PriceCalculatorService {
         rent: recipe.overheadCosts.rentAllocation,
         electricity: recipe.overheadCosts.electricityCharge,
         wastage: wastageAmount,
+        oil,
         miscellaneous: recipe.overheadCosts.miscellaneous,
         overheadSubtotal,
         makingCost,
@@ -388,38 +408,27 @@ export class PriceCalculatorService {
     }
   }
 
+  areIngredientUnitsCompatible(first: string, second: string): boolean {
+    const firstUnit = INGREDIENT_UNITS[(first || '').trim().toLowerCase()];
+    const secondUnit = INGREDIENT_UNITS[(second || '').trim().toLowerCase()];
+    return !!firstUnit && !!secondUnit && firstUnit.dimension === secondUnit.dimension;
+  }
+
   // Calculate cost for an ingredient usage
   calculateIngredientCost(
     quantity: number,
     unit: string,
-    ingredient: Ingredient
+    ingredient: Pick<Ingredient, 'marketPrice'> & { unit: string }
   ): number {
-    let normalizedQuantity = quantity;
-    let normalizedUnitPrice = ingredient.marketPrice;
-
-    const u1 = (unit || '').trim().toLowerCase();
-    const u2 = (ingredient.unit || '').trim().toLowerCase();
-
-    // Weight conversions (gm/g vs kg)
-    if ((u1 === 'gm' || u1 === 'g') && u2 === 'kg') {
-      normalizedQuantity = quantity / 1000;
-    } else if (u1 === 'kg' && (u2 === 'gm' || u2 === 'g')) {
-      normalizedUnitPrice = ingredient.marketPrice / 1000;
+    const usageUnit = INGREDIENT_UNITS[(unit || '').trim().toLowerCase()];
+    const priceUnit = INGREDIENT_UNITS[(ingredient.unit || '').trim().toLowerCase()];
+    if (!usageUnit || !priceUnit || usageUnit.dimension !== priceUnit.dimension) {
+      throw new RangeError(`Cannot convert ${unit} to ${ingredient.unit}`);
     }
-    // Volume conversions (ml vs ltr/l)
-    else if (u1 === 'ml' && (u2 === 'ltr' || u2 === 'l')) {
-      normalizedQuantity = quantity / 1000;
-    } else if ((u1 === 'ltr' || u1 === 'l') && u2 === 'ml') {
-      normalizedUnitPrice = ingredient.marketPrice / 1000;
+    if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(ingredient.marketPrice) || ingredient.marketPrice < 0) {
+      throw new RangeError('Quantity and price must be valid non-negative numbers');
     }
-    // Piece / Dozen conversions
-    else if ((u1 === 'pc' || u1 === 'pcs') && u2 === 'dozen') {
-      normalizedQuantity = quantity / 12;
-    } else if (u1 === 'dozen' && (u2 === 'pc' || u2 === 'pcs')) {
-      normalizedUnitPrice = ingredient.marketPrice / 12;
-    }
-
-    return normalizedQuantity * normalizedUnitPrice;
+    return quantity * usageUnit.factor / priceUnit.factor * ingredient.marketPrice;
   }
 
   // Export recipe as JSON

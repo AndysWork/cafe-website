@@ -2,13 +2,18 @@
   <!-- Header -->
   <div class="calculator-header">
     <div class="header-left">
-      <span class="header-icon">🧮</span>
+      <span class="header-icon">👨‍🍳</span>
       <div class="header-text">
-        <h1>Menu Item Price Calculator</h1>
-        <p>Calculate accurate pricing for menu items based on ingredient costs and overheads</p>
+        <h1>Recipe Calculator</h1>
+        <p>Create, cost and price your café recipes with cafe and aggregator pricing.</p>
       </div>
     </div>
     <div class="header-right-actions">
+      <ng-container *ngIf="activeTab === 'calculator'">
+        <button type="button" class="recipe-header-action recipe-header-new" (click)="newRecipe()">＋ New Recipe</button>
+        <button type="button" class="recipe-header-action" (click)="openCopyRecipeModal()">Duplicate</button>
+        <button type="button" class="recipe-header-action recipe-header-save" (click)="saveCurrentRecipe()">Save Recipe</button>
+      </ng-container>
       <button type="button" class="btn-header-recipe-upload" (click)="openRecipeUploadModal()" title="Upload Bulk Recipes via Excel">
         <span>📤</span> Upload Bulk Recipes
       </button>
@@ -42,51 +47,63 @@
       <span class="tab-icon">📋</span>
       Saved Recipes ({{recipes.length}})
     </button>
-    <button
-      class="tab-btn"
-      [class.active]="activeTab === 'overhead'"
-      (click)="activeTab = 'overhead'">
-      <span class="tab-icon">💰</span>
-      Overhead Costs
-    </button>
-    <button
-      class="tab-btn"
-      [class.active]="activeTab === 'frozen'"
-      (click)="activeTab = 'frozen'">
-      <span class="tab-icon">🧊</span>
-      Frozen Items ({{frozenItems.length}})
+    <button class="tab-btn" [class.active]="activeTab === 'settings'" (click)="activeTab = 'settings'">
+      <span class="tab-icon">⚙️</span> Recipe Settings
     </button>
   </div>
 
+  <section class="recipe-settings tab-content" *ngIf="activeTab === 'settings'" aria-labelledby="recipe-settings-title">
+    <h2 id="recipe-settings-title">Recipe Settings</h2>
+    <p>These settings apply to all recipes and outlets. Leave a value blank if it is not configured.</p>
+    <p *ngIf="recipeSettingsLoading" role="status">Working on Recipe Settings...</p>
+    <p *ngIf="recipeSettingsError" role="alert">{{ recipeSettingsError }}
+      <button *ngIf="!recipeSettingsForm" type="button" (click)="loadRecipeSettings()">Retry</button>
+    </p>
+    <div class="recipe-settings-grid" *ngIf="recipeSettingsForm as settings">
+      <label>Cafe Target Margin (%)
+        <input type="number" min="0" max="99.99" step="0.01" [(ngModel)]="settings.cafeTargetMargin" [disabled]="recipeSettingsLoading">
+      </label>
+      <label>Aggregator Target Margin (%)
+        <input type="number" min="0" max="99.99" step="0.01" [(ngModel)]="settings.aggregatorTargetMargin" [disabled]="recipeSettingsLoading">
+      </label>
+      <label>Aggregator Deduction (%)
+        <input type="number" min="0" max="99.99" step="0.01" [(ngModel)]="settings.aggregatorDeductionPercentage" [disabled]="recipeSettingsLoading">
+      </label>
+      <label>Food Cost Threshold (%)
+        <input type="number" min="0" max="100" step="0.01" [(ngModel)]="settings.foodCostThreshold" [disabled]="recipeSettingsLoading">
+      </label>
+      <label>Opex Threshold (%)
+        <input type="number" min="0" max="100" step="0.01" [(ngModel)]="settings.opexThreshold" [disabled]="recipeSettingsLoading">
+      </label>
+    </div>
+    <p>Aggregator deduction is a percentage of selling price. Thresholds use Cafe selling price or estimated aggregator payout.</p>
+    <p *ngIf="recipeSettingsForm && !recipeSettingsValid" role="alert">Margins and deduction must be at least 0 and below 100%; thresholds must be between 0 and 100%.</p>
+    <button type="button" class="recipe-settings-save" (click)="saveRecipeSettings()" [disabled]="!recipeSettingsValid || recipeSettingsLoading">Save Recipe Settings</button>
+  </section>
+
   <!-- CALCULATOR TAB -->
-  <div class="tab-content" *ngIf="activeTab === 'calculator'">
+  <div class="tab-content calculator-workspace" *ngIf="activeTab === 'calculator'">
+    <p class="legacy-pricing-warning" role="note">Recipe changes save separately. Prices go live only when a saved pricing draft is explicitly published for the selected outlet.</p>
+    <nav class="recipe-steps" aria-label="Recipe sections">
+      <button type="button" [class.step-highlight]="recipeSection === 'basic'" [attr.aria-current]="recipeSection === 'basic' ? 'location' : null" (click)="recipeSection = 'basic'; identityPanel.scrollIntoView({ behavior: 'smooth', block: 'start' })"><span>1</span> Basic Details</button>
+      <button type="button" [class.step-highlight]="recipeSection === 'ingredients'" [attr.aria-current]="recipeSection === 'ingredients' ? 'location' : null" (click)="recipeSection = 'ingredients'; recipeDetailsTab = 'ingredients'; ingredientsPanel.scrollIntoView({ behavior: 'smooth', block: 'start' })"><span>2</span> Ingredients</button>
+      <button type="button" [class.step-highlight]="recipeSection === 'instructions'" [attr.aria-current]="recipeSection === 'instructions' ? 'location' : null" (click)="recipeSection = 'instructions'; recipeDetailsTab = 'instructions'; ingredientsPanel.scrollIntoView({ behavior: 'smooth', block: 'start' })"><span>3</span> Instructions &amp; Yield</button>
+      <button type="button" [class.step-highlight]="recipeSection === 'pricing'" [attr.aria-current]="recipeSection === 'pricing' ? 'location' : null" (click)="recipeSection = 'pricing'; pricingPanel.scrollIntoView({ behavior: 'smooth', block: 'start' })"><span>4</span> Pricing &amp; Review</button>
+    </nav>
     <div class="calculator-grid">
       <!-- Left Panel: Recipe Builder -->
       <div class="recipe-builder-panel">
-        <div class="panel-header">
-          <h2>📝 Recipe Builder</h2>
-          <div class="header-actions">
-            <button class="btn-action" (click)="newRecipe()" title="New Recipe">
-              <span>➕</span> New
-            </button>
-            <button class="btn-action btn-upload-recipe-action" (click)="openRecipeUploadModal()" title="Bulk Upload Recipes via Excel">
-              <span>📤</span> Bulk Upload
-            </button>
-            <button class="btn-action" (click)="openCopyRecipeModal()" title="Copy from Existing Recipe" style="background-color: #8b5cf6;">
-              <span>📋</span> Copy Recipe
-            </button>
-            <button class="btn-action btn-save" (click)="saveCurrentRecipe()" title="Save Recipe">
-              <span>💾</span> Save
-            </button>
-          </div>
+        <div class="recipe-identity-card" #identityPanel>
+        <div class="recipe-image">
+          <img *ngIf="recipeImagePreview || currentRecipeImageUrl" [src]="recipeImagePreview || currentRecipeImageUrl" alt="Menu item image">
+          <span *ngIf="!recipeImagePreview && !currentRecipeImageUrl" aria-label="No menu image">🍽️</span>
         </div>
-
-        <!-- Menu Item Name -->
-        <div class="form-section">
-          <label>Menu Item Name <span class="required">*</span></label>
+        <div class="form-section recipe-identity">
+          <label for="recipe-menu-name">Menu Item Name <span class="required">*</span></label>
           <div class="menu-item-search">
             <input
               type="text"
+              id="recipe-menu-name"
               [(ngModel)]="currentRecipe.menuItemName"
               (input)="onMenuItemNameInput()"
               (focus)="onMenuItemNameFocus()"
@@ -108,53 +125,36 @@
               </button>
             </div>
           </div>
-          <small class="form-hint">💡 Start typing to select from existing menu items or recipes, or enter a new name</small>
           <small class="form-hint" style="color: #10b981; font-weight: 600;" *ngIf="isMenuItemLinked()">
-            ✅ Linked to menu - prices will auto-update when saved
+            ✅ Linked to menu - recipe saves do not change live prices
           </small>
           <small class="form-hint" style="color: #8b5cf6; font-weight: 600;" *ngIf="currentRecipe.menuItemName && hasRecipeForMenuItem(currentRecipe.menuItemName)">
             📋 Recipe already exists for this menu item
           </small>
           <small class="form-hint" style="color: #3b82f6; font-weight: 600;" *ngIf="currentRecipe.menuItemName && !isMenuItemLinked()">
-            ➕ New menu item will be created when saved
+            ➕ Create a menu item before setting its prices
           </small>
         </div>
 
-        <div class="form-section">
-          <label>Dietary Tag</label>
-          <select class="form-input" [(ngModel)]="currentRecipe.dietaryType" name="recipeDietaryType">
+        <div class="form-section dietary-section">
+          <label for="recipe-dietary-type">Dietary Tag</label>
+          <select id="recipe-dietary-type" class="form-select" [(ngModel)]="currentRecipe.dietaryType" name="recipeDietaryType">
             <option value="veg">🟢 Veg</option>
             <option value="non-veg">🔴 Non-Veg</option>
             <option value="egg">🟡 Egg</option>
             <option value="vegan">🌱 Vegan</option>
           </select>
-          <small class="form-hint">Saved dietary tag will be applied to the same menu item across outlets.</small>
         </div>
 
-        <div class="form-section">
-          <h3>🖼️ Menu Image</h3>
+        <details class="form-section image-section">
+          <summary>Manage image</summary>
           <small class="form-hint" *ngIf="!currentLinkedMenuItem">
-            Save recipe/menu item first, then upload image.
+            Link a menu item before uploading an image.
           </small>
-
-          <div *ngIf="currentLinkedMenuItem" style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.75rem;">
-            <img
-              *ngIf="!recipeImagePreview && currentRecipeImageUrl"
-              [src]="currentRecipeImageUrl"
-              alt="Current menu image"
-              style="width: 64px; height: 64px; border-radius: 10px; object-fit: cover; border: 1px solid #e5e7eb;" />
-
-            <img
-              *ngIf="recipeImagePreview"
-              [src]="recipeImagePreview"
-              alt="Selected image preview"
-              style="width: 64px; height: 64px; border-radius: 10px; object-fit: cover; border: 1px solid #e5e7eb;" />
-
-            <span *ngIf="!recipeImagePreview && !currentRecipeImageUrl" class="form-hint">No image uploaded yet.</span>
-          </div>
-
-          <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <div class="image-actions" *ngIf="currentLinkedMenuItem">
             <input
+              #recipeImageInput
+              aria-label="Choose menu image"
               type="file"
               accept="image/jpeg,image/png,image/webp,image/gif"
               (change)="onRecipeImageSelected($event)"
@@ -180,7 +180,7 @@
               class="btn-action"
               type="button"
               *ngIf="recipeImageFile"
-              (click)="clearRecipeImageSelection()"
+              (click)="clearRecipeImageSelection(); recipeImageInput.value = ''"
               [disabled]="recipeImageUploading">
               Clear
             </button>
@@ -189,11 +189,19 @@
           <small class="form-hint" *ngIf="currentLinkedMenuItem">
             Uploading from recipe screen updates the linked menu item image.
           </small>
+        </details>
         </div>
 
         <!-- Add Ingredients Section -->
-        <div class="form-section">
-          <h3>🥘 Add Ingredients</h3>
+        <section class="recipe-editor-card" #ingredientsPanel>
+        <div class="recipe-detail-tabs" role="group" aria-label="Recipe details">
+          <button type="button" [class.selected]="recipeDetailsTab === 'ingredients'" [attr.aria-pressed]="recipeDetailsTab === 'ingredients'" (click)="recipeDetailsTab = 'ingredients'; recipeSection = 'ingredients'">▣ Ingredients</button>
+          <button type="button" [class.selected]="recipeDetailsTab === 'instructions'" [attr.aria-pressed]="recipeDetailsTab === 'instructions'" (click)="recipeDetailsTab = 'instructions'; recipeSection = 'instructions'">▤ Instructions</button>
+          <button type="button" [class.selected]="recipeDetailsTab === 'nutrition'" [attr.aria-pressed]="recipeDetailsTab === 'nutrition'" (click)="recipeDetailsTab = 'nutrition'; recipeSection = null">♧ Nutrition (optional)</button>
+          <button type="button" [class.selected]="recipeDetailsTab === 'notes'" [attr.aria-pressed]="recipeDetailsTab === 'notes'" (click)="recipeDetailsTab = 'notes'; recipeSection = null">Notes</button>
+        </div>
+        <div class="form-section ingredient-add" *ngIf="recipeDetailsTab === 'ingredients'">
+          <h3>Add Ingredients</h3>
           <div class="add-ingredient-form">
             <div class="form-row">
               <div class="form-group">
@@ -218,24 +226,30 @@
                   class="form-input">
               </div>
               <div class="form-group form-group-small">
-                <label>Unit</label>
-                <select class="form-select" [(ngModel)]="ingredientUnit">
-                  <option *ngFor="let unit of units; trackBy: trackByIndex" [value]="unit.value">
+                <label for="ingredient-usage-unit">Unit</label>
+                <select id="ingredient-usage-unit" class="form-select" [(ngModel)]="ingredientUnit" [disabled]="!selectedIngredient">
+                  <option *ngFor="let unit of compatibleIngredientUnits; trackBy: trackByIndex" [value]="unit.value">
                     {{unit.label}}
                   </option>
                 </select>
               </div>
               <div class="form-group form-group-small">
-                <label>
-                  Price (₹/{{ingredientUnit}})
-                  <span style="font-size: 0.75rem; color: #666;">*optional</span>
-                </label>
+                <label for="ingredient-price-unit">Price unit</label>
+                <select id="ingredient-price-unit" class="form-select" [ngModel]="ingredientPriceUnit" (ngModelChange)="onIngredientPriceUnitChange($event)" [disabled]="!selectedIngredient">
+                  <option value="" *ngIf="!selectedIngredient">Select unit</option>
+                  <option *ngIf="selectedIngredient && !isStandardIngredientUnit(selectedIngredient.unit)" [value]="selectedIngredient.unit">{{selectedIngredient.unit}}</option>
+                  <option *ngFor="let unit of units; trackBy: trackByIndex" [value]="unit.value">{{unit.label}}</option>
+                </select>
+              </div>
+              <div class="form-group form-group-small">
+                <label for="ingredient-price">Price (₹/{{ingredientPriceUnit || 'unit'}})</label>
                 <input
+                  id="ingredient-price"
                   type="number"
                   [(ngModel)]="customIngredientPrice"
                   min="0"
                   step="0.01"
-                  [placeholder]="selectedIngredient ? '₹' + selectedIngredient.marketPrice : '0'"
+                  [placeholder]="selectedIngredient && ingredientPriceUnit === selectedIngredient.unit ? '₹' + selectedIngredient.marketPrice : 'Enter price'"
                   class="form-input"
                   title="Override the default market price for this ingredient">
               </div>
@@ -246,36 +260,58 @@
               </div>
             </div>
             <small class="form-hint" style="display: block; margin-top: 0.5rem;">
-              💡 Price field auto-fills with market price. Override it if you got a different price for this recipe.
+              💡 Price auto-fills from the ingredient. If you change its price unit, enter the price for that unit.
             </small>
           </div>
         </div>
 
         <!-- Ingredients List -->
-        <div class="ingredients-list" *ngIf="currentRecipe.ingredients.length > 0">
-          <h4>📦 Ingredients ({{currentRecipe.ingredients.length}})</h4>
-          <div class="ingredient-items">
-            <div class="ingredient-item" *ngFor="let ing of currentRecipe.ingredients; let i = index; trackBy: trackByIndex">
-              <div class="ingredient-info">
-                <span class="ingredient-name">{{ing.ingredientName}}</span>
-                <span class="ingredient-qty">
-                  {{ing.quantity}} {{ing.unit}} &#64; ₹{{ing.unitPrice}}/{{ing.unit}}
-                </span>
-              </div>
-              <div class="ingredient-actions">
-                <span class="ingredient-cost">₹{{ing.totalCost.toFixed(2)}}</span>
-                <button class="btn-remove" (click)="removeIngredientFromRecipe(i)" title="Remove">
-                  ❌
-                </button>
-              </div>
-            </div>
+        <div class="ingredients-list" *ngIf="recipeDetailsTab === 'ingredients'">
+          <h3>Ingredient Details <span>({{currentRecipe.ingredients.length}})</span></h3>
+          <div class="ingredient-table-scroll">
+            <table class="ingredient-table">
+              <thead><tr><th scope="col">#</th><th scope="col">Ingredient</th><th scope="col">Qty per item</th><th scope="col">Unit</th><th scope="col">Price</th><th scope="col">Line cost</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+              <tbody>
+                <tr *ngIf="currentRecipe.ingredients.length === 0"><td colspan="7">Add an ingredient to start the recipe.</td></tr>
+                <tr *ngFor="let ing of currentRecipe.ingredients; let i = index; trackBy: trackByIndex">
+                  <td>{{ i + 1 }}</td>
+                  <td>{{ ing.ingredientName }} <small *ngIf="!canEditRecipeIngredient(ing)">Price unit missing or unsupported; remove and add again to edit.</small></td>
+                  <td><input type="number" min="0.001" step="any" [value]="ing.quantity" [disabled]="!canEditRecipeIngredient(ing)" [attr.aria-label]="'Quantity for ' + ing.ingredientName" (change)="updateRecipeIngredient(i, 'quantity', $event)"></td>
+                  <td><select [ngModel]="ing.unit" [disabled]="!canEditRecipeIngredient(ing)" [attr.aria-label]="'Unit for ' + ing.ingredientName" (change)="updateRecipeIngredient(i, 'unit', $event)"><option *ngIf="ing.unit !== 'kg' && ing.unit !== 'gm' && ing.unit !== 'ml' && ing.unit !== 'ltr' && ing.unit !== 'pc'" [value]="ing.unit">{{ ing.unit }}</option><option *ngFor="let unit of units; trackBy: trackByIndex" [value]="unit.value">{{ unit.value }}</option></select></td>
+                  <td><div class="price-input"><input type="number" min="0" step="any" [value]="ing.unitPrice" [disabled]="!canEditRecipeIngredient(ing)" [attr.aria-label]="'Price for ' + ing.ingredientName" (change)="updateRecipeIngredient(i, 'unitPrice', $event)"><span *ngIf="ing.priceUnit">/{{ ing.priceUnit }}</span></div></td>
+                  <td>₹{{ing.totalCost | number:'1.2-2'}}</td>
+                  <td><button type="button" class="ingredient-remove" (click)="removeIngredientFromRecipe(i)" [attr.aria-label]="'Remove ' + ing.ingredientName">×</button></td>
+                </tr>
+              </tbody>
+            </table>
           </div>
           <div class="ingredients-total">
             <strong>Ingredients Subtotal:</strong>
             <strong>₹{{currentRecipe.totalIngredientCost.toFixed(2)}}</strong>
           </div>
         </div>
-
+        <section class="recipe-extra-card details-card" aria-label="Recipe details" *ngIf="recipeDetailsTab !== 'ingredients'">
+            <div *ngIf="recipeDetailsTab === 'instructions'">
+              <label for="recipe-instructions">Preparation instructions</label>
+              <textarea id="recipe-instructions" [(ngModel)]="currentRecipe.instructions" placeholder="Enter preparation steps, one per line" class="form-textarea" rows="5"></textarea>
+            </div>
+            <div *ngIf="recipeDetailsTab === 'notes'">
+              <label for="recipe-notes">Notes (optional)</label>
+              <textarea id="recipe-notes" [(ngModel)]="currentRecipe.notes" placeholder="Add notes about this recipe" class="form-textarea" rows="5"></textarea>
+            </div>
+            <div *ngIf="recipeDetailsTab === 'nutrition'">
+              <p>Enter values per serving manually. These are not calculated or verified from ingredients.</p>
+              <div class="nutrition-grid" *ngIf="currentRecipe.nutrition as nutrition">
+                <label>Calories (kcal)<input type="number" min="0" step="any" [(ngModel)]="nutrition.calories"></label>
+                <label>Protein (g)<input type="number" min="0" step="any" [(ngModel)]="nutrition.proteinGrams"></label>
+                <label>Carbohydrates (g)<input type="number" min="0" step="any" [(ngModel)]="nutrition.carbohydratesGrams"></label>
+                <label>Fat (g)<input type="number" min="0" step="any" [(ngModel)]="nutrition.fatGrams"></label>
+              </div>
+            </div>
+          </section>
+          </section>
+        <details class="advanced-costs" hidden>
+          <summary>Preparation, overhead, oil &amp; markup settings</summary>
         <!-- Overhead Costs -->
         <div class="form-section">
           <h3>💰 Overhead Costs (Per Item)</h3>
@@ -501,7 +537,8 @@
           </details>
 
           <!-- Oil Cost Display -->
-          <div *ngIf="fryingTimeMinutes > 0" style="padding: 1rem; background: #e7f3ff; border-radius: 8px; border-left: 4px solid #0284c7;">
+          <p *ngIf="oilConfigurationError" role="alert" class="custom-range-error">{{ oilConfigurationError }}</p>
+          <div *ngIf="fryingTimeMinutes > 0 && !oilConfigurationError" style="padding: 1rem; background: #e7f3ff; border-radius: 8px; border-left: 4px solid #0284c7;">
             <h4 style="margin: 0 0 0.5rem 0; font-size: 0.9rem; color: #075985;">
               🧮 Calculated Oil Cost
             </h4>
@@ -526,9 +563,9 @@
 
         <!-- Profit Margin -->
         <div class="form-section">
-          <h3>📈 Profit Margin</h3>
+          <h3>📈 Markup</h3>
           <div class="form-group">
-            <label>Profit Margin (%)</label>
+            <label>Markup on making cost (%)</label>
             <input
               type="number"
               [(ngModel)]="currentRecipe.profitMargin"
@@ -539,25 +576,166 @@
               class="form-input">
           </div>
         </div>
+        </details>
 
-        <!-- Notes -->
-        <div class="form-section">
-          <label>Notes (Optional)</label>
-          <textarea
-            [(ngModel)]="currentRecipe.notes"
-            placeholder="Add any notes about this recipe..."
-            class="form-textarea"
-            rows="3"></textarea>
-        </div>
+        <section class="recipe-extra-card scaling-card" aria-labelledby="scaling-title">
+          <h3 id="scaling-title">⚖️ Scaling &amp; Yield</h3>
+          <p>Ingredients and costs above are per item. Scaling is a preview and does not change the saved recipe.</p>
+          <div class="scaling-controls">
+            <span class="base-yield">Base yield: <strong>1 item</strong></span>
+            <label for="target-quantity">Target quantity</label>
+            <input id="target-quantity" type="number" min="1" step="1" [(ngModel)]="targetQuantity">
+          </div>
+          <p class="custom-range-error" role="alert" *ngIf="!targetQuantity || targetQuantity < 1 || targetQuantity % 1 !== 0">
+            Enter a whole number of items greater than zero.
+          </p>
+          <div class="scaled-preview" *ngIf="targetQuantity && targetQuantity > 0 && targetQuantity % 1 === 0">
+            <strong>Scaled recipe ({{ targetQuantity }} items)</strong>
+            <div *ngFor="let ingredient of currentRecipe.ingredients; trackBy: trackByIndex">
+              <span>{{ ingredient.ingredientName }}</span>
+              <span>{{ ingredient.quantity * targetQuantity | number:'1.0-3' }} {{ ingredient.unit }}</span>
+            </div>
+            <div><span>Total ingredient cost</span><strong>₹{{ currentRecipe.totalIngredientCost * targetQuantity | number:'1.2-2' }}</strong></div>
+            <div><span>Ingredient cost per item</span><strong>₹{{ currentRecipe.totalIngredientCost | number:'1.2-2' }}</strong></div>
+          </div>
+        </section>
+
       </div>
 
       <!-- Right Panel: Cost Breakdown -->
       <div class="cost-breakdown-panel">
+        <section class="cost-summary-card">
         <div class="panel-header">
-          <h2>💵 Cost Breakdown</h2>
+          <h2>▤ Cost Summary <small>(per item)</small></h2>
         </div>
 
-        <div class="breakdown-content" *ngIf="calculation; else noCalculation">
+        <p class="form-hint" *ngIf="calculation">Making cost still includes the recipe's saved or default wastage, oil and overhead settings; the settings are hidden.</p>
+        <p *ngIf="oilConfigurationError" role="alert" class="custom-range-error">{{ oilConfigurationError }} Oil settings are not editable on this screen.</p>
+        <div class="cost-overview" *ngIf="calculation as cost">
+          <div class="cost-overview-rows">
+            <div><span>Ingredients</span><strong>₹{{ cost.breakdown.ingredientSubtotal | number:'1.2-2' }}</strong></div>
+            <div><span>Wastage ({{ currentRecipe.overheadCosts.wastagePercentage }}%)</span><strong>₹{{ cost.breakdown.wastage | number:'1.2-2' }}</strong></div>
+            <div><span>Oil</span><strong>₹{{ cost.breakdown.oil | number:'1.2-2' }}</strong></div>
+            <div><span>Other overheads</span><strong>₹{{ cost.breakdown.labour + cost.breakdown.rent + cost.breakdown.electricity + cost.breakdown.miscellaneous | number:'1.2-2' }}</strong></div>
+            <div class="cost-overview-total"><span>Total making cost</span><strong>₹{{ cost.breakdown.makingCost | number:'1.2-2' }}</strong></div>
+          </div>
+          <div class="cost-chart-wrap">
+            <div class="cost-chart" [style.background]="costChartGradient" aria-hidden="true"><div><strong>₹{{ cost.breakdown.makingCost | number:'1.2-2' }}</strong><span>Making cost</span></div></div>
+            <ul class="cost-chart-legend"><li>Ingredients</li><li>Wastage</li><li>Oil</li><li>Other overheads</li></ul>
+          </div>
+        </div>
+        <p *ngIf="!calculation" class="cost-empty">Add ingredients to see the cost summary.</p>
+        </section>
+
+        <section class="pricing-card" #pricingPanel aria-labelledby="pricing-title" [attr.aria-busy]="pricingBusy">
+          <div class="pricing-heading">
+            <h3 id="pricing-title">◴ Pricing &amp; Profitability</h3>
+            <div class="pricing-targets">
+              <button type="button" (click)="activeTab = 'settings'" title="Edit global recipe settings">Cafe {{ recipeSettings?.cafeTargetMargin != null ? (recipeSettings!.cafeTargetMargin | number:'1.0-2') + '%' : '—' }} · Aggregator {{ recipeSettings?.aggregatorTargetMargin != null ? (recipeSettings!.aggregatorTargetMargin | number:'1.0-2') + '%' : '—' }} ⚙</button>
+            </div>
+          </div>
+          <p *ngIf="recipeSettingsError" role="alert">{{ recipeSettingsError }} <button type="button" (click)="loadRecipeSettings()">Retry</button></p>
+          <p *ngIf="pricingBusy" role="status">Working on pricing...</p>
+          <p *ngIf="pricingError" role="alert">{{ pricingError }} <button type="button" (click)="retryPricing()" [disabled]="pricingBusy">Reload</button></p>
+          <p *ngIf="!pricingAssumptionsValid" role="alert">Use percentages from 0 to less than 100 and non-negative fixed deductions.</p>
+          <div class="platform-estimates pricing-platform-grid">
+            <div class="platform-estimate cafe-estimate">
+              <h4><span aria-hidden="true">▣</span> Cafe / Direct</h4>
+              <label class="selling-price-label">Selling Price (₹)
+                <span class="selling-price-input"><span aria-hidden="true">₹</span><input aria-label="Cafe Price (₹)" type="number" min="0.01" max="100000" step="0.01" [(ngModel)]="draftCafePrice" [disabled]="pricingBusy || !pricingState"></span>
+              </label>
+              <div class="pricing-metrics">
+                <div><span>Food cost %</span><strong class="metric-badge food-badge" *ngIf="foodCost !== null && draftCafePrice && draftCafePrice > 0; else noMetric">{{ foodCost! / draftCafePrice * 100 | number:'1.1-1' }}%</strong></div>
+                <div><span>Estimated margin</span><strong class="metric-badge profit-badge" *ngIf="foodCost !== null && monthlyOpex && draftCafePrice && draftCafePrice > 0; else noMetric" [class.negative]="draftCafePrice - foodCost! - monthlyOpex.perItem < 0">{{ (draftCafePrice - foodCost! - monthlyOpex.perItem) / draftCafePrice * 100 | number:'1.1-1' }}%</strong></div>
+                <div *ngIf="cafeTargetPrice !== null"><span>Target price</span><strong>₹{{ cafeTargetPrice | number:'1.2-2' }}</strong></div>
+              </div>
+              <p class="threshold-warning" *ngIf="exceedsThreshold(foodCost, draftCafePrice, recipeSettings?.foodCostThreshold)">Food cost exceeds the configured threshold.</p>
+              <p class="threshold-warning" *ngIf="exceedsThreshold(monthlyOpex?.perItem ?? null, draftCafePrice, recipeSettings?.opexThreshold)">Opex exceeds the configured threshold.</p>
+            </div>
+            <div class="platform-estimate aggregator-estimate">
+              <h4><span aria-hidden="true">◆</span> Zomato &amp; Swiggy</h4>
+              <label class="selling-price-label">Selling Price (₹)
+                <span class="selling-price-input"><span aria-hidden="true">₹</span><input aria-label="Shared Aggregator Price (₹)" type="number" min="0.01" max="100000" step="0.01" [(ngModel)]="draftAggregatorPrice" [disabled]="pricingBusy || !pricingState"></span>
+              </label>
+              <div class="platform-inputs">
+                <div class="deduction-reference">Deduction
+                  <button type="button" (click)="activeTab = 'settings'">{{ recipeSettings?.aggregatorDeductionPercentage != null ? (recipeSettings!.aggregatorDeductionPercentage | number:'1.0-2') + '%' : 'Not set' }}</button>
+                </div>
+              </div>
+              <div class="pricing-metrics">
+                <div><span>Estimated payout</span><strong *ngIf="aggregatorEstimate?.payout != null; else noMetric">₹{{ aggregatorEstimate!.payout | number:'1.2-2' }}</strong></div>
+                <div><span>Food cost / payout</span><strong class="metric-badge food-badge" *ngIf="foodCost !== null && aggregatorEstimate?.payout != null && aggregatorEstimate!.payout! > 0; else noMetric">{{ foodCost! / aggregatorEstimate!.payout! * 100 | number:'1.1-1' }}%</strong></div>
+                <div><span>Opex / payout</span><strong *ngIf="monthlyOpex && aggregatorEstimate?.payout != null && aggregatorEstimate!.payout! > 0; else noMetric">{{ monthlyOpex.perItem / aggregatorEstimate!.payout! * 100 | number:'1.1-1' }}%</strong></div>
+                <div><span>Estimated profit</span><strong *ngIf="aggregatorEstimate?.profit != null; else noMetric">₹{{ aggregatorEstimate!.profit | number:'1.2-2' }}</strong></div>
+                <div><span>Margin / payout</span><strong class="metric-badge profit-badge" *ngIf="aggregatorEstimate?.profit != null && aggregatorEstimate!.payout! > 0; else noMetric" [class.negative]="aggregatorEstimate!.profit! < 0">{{ aggregatorEstimate!.profit! / aggregatorEstimate!.payout! * 100 | number:'1.1-1' }}%</strong></div>
+                <div *ngIf="aggregatorEstimate?.targetPrice != null"><span>Target price</span><strong>₹{{ aggregatorEstimate!.targetPrice | number:'1.2-2' }}</strong></div>
+              </div>
+              <details *ngIf="hasLegacyPlatformDifferences">
+                <summary>Previous platform deductions differ</summary>
+                <p>Zomato: {{ pricingAssumptions.zomato.deductionPercentage ?? 'Not set' }}%, ₹{{ pricingAssumptions.zomato.fixedDeduction ?? 'Not set' }} fixed.</p>
+                <p>Swiggy: {{ pricingAssumptions.swiggy.deductionPercentage ?? 'Not set' }}%, ₹{{ pricingAssumptions.swiggy.fixedDeduction ?? 'Not set' }} fixed.</p>
+                <p>Previous values remain saved with the recipe but are not used in estimates. Set the global percentage in Recipe Settings.</p>
+              </details>
+              <p class="threshold-warning" *ngIf="aggregatorEstimate?.payout != null && aggregatorEstimate!.payout! <= 0">Payout must be positive to calculate percentages.</p>
+              <p class="threshold-warning" *ngIf="exceedsThreshold(foodCost, aggregatorEstimate?.payout ?? null, recipeSettings?.foodCostThreshold)">Food cost exceeds the configured threshold.</p>
+              <p class="threshold-warning" *ngIf="exceedsThreshold(monthlyOpex?.perItem ?? null, aggregatorEstimate?.payout ?? null, recipeSettings?.opexThreshold)">Opex exceeds the configured threshold.</p>
+            </div>
+          </div>
+          <ng-template #noMetric><strong class="metric-unavailable">—</strong></ng-template>
+          <p *ngIf="!hasSelectedPricingOutlet">Select an outlet to manage prices.</p>
+          <p *ngIf="hasSelectedPricingOutlet && !currentLinkedMenuItem">Link this recipe to an existing menu item to manage prices.</p>
+          <p *ngIf="monthlyOpexLoading" role="status">Loading monthly Opex...</p>
+          <p *ngIf="monthlyOpexError" role="alert">Monthly Opex: {{ monthlyOpexError }} <button type="button" (click)="loadMonthlyOpex()">Retry</button></p>
+          <p *ngIf="!monthlyOpex || !calculation">Food cost and monthly Opex are required for estimated profit, margin and target prices.</p>
+          <p *ngIf="!aggregatorEstimate">Set the global aggregator deduction to estimate payout.</p>
+          <details class="pricing-explanation">
+            <summary>About these estimates</summary>
+            <p>Cafe Price applies to website, dine-in, takeaway and phone orders. The shared Aggregator Price is an internal reference and does not update platform prices.</p>
+            <p>Aggregator percentage deduction, target margins and thresholds are global Recipe Settings. Previously saved fixed deductions are not used. Aggregator cost percentages and margin use estimated payout; Cafe percentages use selling price. Estimates exclude recipe overheads, packaging, taxes and other unrecorded costs, and are not actual settlements or realized profit.</p>
+            <ng-container *ngIf="monthlyOpex as opex">
+              <p>Opex for {{ monthlyOpexPeriod }}: ₹{{ opex.perItem | number:'1.2-2' }} per item (₹{{ opex.total | number:'1.2-2' }} / {{ opex.units }} items). <span *ngIf="opex.usesExpected">Includes expected or default expenses.</span></p>
+              <details>
+                <summary>Expense categories and sources</summary>
+                <div *ngFor="let category of opex.categories">{{ category.label }}: ₹{{ category.amount | number:'1.2-2' }} ({{ category.source === 'default' ? 'default expected' : category.source }})</div>
+              </details>
+              <p>Zero actual expenses use expected amounts, including genuine zeros; missing records use defaults. Check that recorded sales cover the full month.</p>
+            </ng-container>
+          </details>
+          <ng-container *ngIf="pricingState as pricing">
+            <p *ngIf="pricing.current.cafePrice === null" class="pricing-review">Review the existing prices before choosing the two prices. Nothing is migrated automatically.</p>
+            <details>
+              <summary>Review current prices</summary>
+              <dl class="pricing-legacy">
+                <div><dt>Shop / takeaway</dt><dd>₹{{ pricing.current.shopSellingPrice | number:'1.2-2' }}</dd></div>
+                <div><dt>Website</dt><dd>₹{{ pricing.current.webPrice | number:'1.2-2' }}</dd></div>
+                <div><dt>Dine-in</dt><dd>₹{{ pricing.current.dineInPrice | number:'1.2-2' }}</dd></div>
+                <div><dt>Legacy online</dt><dd>₹{{ pricing.current.onlinePrice | number:'1.2-2' }}</dd></div>
+                <div *ngIf="pricing.current.cafePrice !== null"><dt>Published Cafe Price</dt><dd>₹{{ pricing.current.cafePrice | number:'1.2-2' }}</dd></div>
+                <div *ngIf="pricing.current.aggregatorPrice !== null"><dt>Published Aggregator Price</dt><dd>₹{{ pricing.current.aggregatorPrice | number:'1.2-2' }}</dd></div>
+              </dl>
+            </details>
+            <p *ngIf="pricing.draft">Saved draft: Cafe ₹{{ pricing.draft.cafePrice | number:'1.2-2' }}, Aggregator ₹{{ pricing.draft.aggregatorPrice | number:'1.2-2' }}.</p>
+            <div class="pricing-actions">
+              <button type="button" (click)="savePricingDraft()" [disabled]="!canSavePricingDraft">Save pricing draft</button>
+              <button type="button" (click)="publishPricingDraft()" [disabled]="!canPublishPricingDraft">Publish prices</button>
+            </div>
+            <p *ngIf="pricing.draft && !canPublishPricingDraft && !pricingBusy">Save your changes to the draft before publishing.</p>
+          </ng-container>
+        </section>
+
+        <section class="profitability-card" aria-label="Overall profitability">
+          <h3>▥ Overall Profitability <small>(per item, estimated)</small></h3>
+          <div class="profitability-grid">
+            <div><span>Making cost</span><strong *ngIf="calculation as cost">₹{{ cost.breakdown.makingCost | number:'1.2-2' }}</strong><strong *ngIf="!calculation">—</strong></div>
+            <div><span>Cafe Price</span><strong *ngIf="draftCafePrice">₹{{ draftCafePrice | number:'1.2-2' }}</strong><strong *ngIf="!draftCafePrice">—</strong></div>
+            <div><span>After food &amp; Opex</span><strong *ngIf="calculation && monthlyOpex && draftCafePrice">₹{{ draftCafePrice - calculation.breakdown.ingredientSubtotal - calculation.breakdown.wastage - calculation.breakdown.oil - monthlyOpex.perItem | number:'1.2-2' }}</strong><strong *ngIf="!calculation || !monthlyOpex || !draftCafePrice">—</strong></div>
+            <div><span>Margin on Cafe Price</span><strong *ngIf="calculation && monthlyOpex && draftCafePrice && draftCafePrice > 0">{{ (draftCafePrice - calculation.breakdown.ingredientSubtotal - calculation.breakdown.wastage - calculation.breakdown.oil - monthlyOpex.perItem) / draftCafePrice * 100 | number:'1.1-1' }}%</strong><strong *ngIf="!calculation || !monthlyOpex || !draftCafePrice || draftCafePrice <= 0">—</strong></div>
+          </div>
+          <p>After food &amp; Opex excludes recipe overheads, packaging, taxes and other unrecorded costs.</p>
+        </section>
+
+        <details class="breakdown-content" *ngIf="calculation">
+          <summary>Detailed cost analysis and suggested price</summary>
           <!-- Summary Cards -->
           <div class="summary-cards">
             <div class="summary-card card-making">
@@ -611,9 +789,9 @@
                   <span class="item-name">🗑️ Wastage ({{currentRecipe.overheadCosts.wastagePercentage}}%)</span>
                   <span class="item-value">₹{{calculation.breakdown.wastage.toFixed(2)}}</span>
                 </div>
-                <div class="breakdown-item" *ngIf="calculatedOilCost > 0">
+                <div class="breakdown-item" *ngIf="calculation.breakdown.oil > 0">
                   <span class="item-name">🛢️ Oil Cost ({{fryingTimeMinutes}} min frying)</span>
-                  <span class="item-value">₹{{calculatedOilCost.toFixed(2)}}</span>
+                  <span class="item-value">₹{{calculation.breakdown.oil.toFixed(2)}}</span>
                 </div>
                 <div class="breakdown-item">
                   <span class="item-name">📌 Miscellaneous</span>
@@ -646,351 +824,8 @@
               </div>
             </div>
           </div>
-        </div>
+        </details>
 
-        <ng-template #noCalculation>
-          <div class="no-data-state">
-            <span class="no-data-icon">📊</span>
-            <p>Add ingredients to see cost breakdown</p>
-          </div>
-        </ng-template>
-
-        <!-- Price Forecast Panel -->
-        <div class="forecast-panel" *ngIf="calculation && priceForecast && showForecastPanel">
-          <div class="panel-header">
-            <h3>💰 Price Forecast & Profit Analysis</h3>
-            <div class="header-actions">
-              <button class="btn-action btn-history"
-                      (click)="viewPriceHistory()"
-                      *ngIf="savedPriceForecast && savedPriceForecast.history && savedPriceForecast.history.length > 0"
-                      title="View Price History">
-                <span>📜</span> History ({{savedPriceForecast.history.length}})
-              </button>
-              <button class="btn-action btn-save" (click)="savePriceForecast()" title="Save Price Forecast">
-                <span>💾</span> Save Forecast
-              </button>
-            </div>
-          </div>
-
-          <div class="forecast-content">
-            <!-- Global Pricing Info Banner -->
-            <div class="global-pricing-banner"
-                 style="background: #fff4e6; padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1rem; border-left: 4px solid #ff9800;">
-              <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: #e65100;">
-                <span style="font-size: 1.2rem;">🌐</span>
-                <div>
-                  <strong>Global Pricing:</strong> Price forecasts apply to <strong>all outlets</strong>.
-                  Saving this forecast will update prices across all your outlets.
-                </div>
-              </div>
-            </div>
-
-            <!-- Menu Sync Info -->
-            <div *ngIf="isMenuItemLinked()"
-                 class="sync-info-banner"
-                 style="background: #e0f2fe; padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1rem; border-left: 4px solid #0284c7;">
-              <div style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: #075985;">
-                <span style="font-size: 1.2rem;">🔄</span>
-                <div>
-                  <strong>Auto-Sync Enabled:</strong> Saving will automatically update menu prices for
-                  <strong>{{currentRecipe.menuItemName}}</strong>
-                </div>
-              </div>
-            </div>
-
-            <!-- Last Saved Info -->
-            <div *ngIf="savedPriceForecast" class="saved-info-banner" style="background: #d1fae5; padding: 0.75rem 1rem; border-radius: 8px; margin-bottom: 1rem; border-left: 4px solid #10b981;">
-              <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.85rem;">
-                <div>
-                  <strong>✅ Last Saved:</strong> {{savedPriceForecast.lastUpdated | date:'medium'}}
-                  <span style="margin-left: 1rem; color: #666;">by {{savedPriceForecast.lastUpdatedBy}}</span>
-                </div>
-                <div *ngIf="savedPriceForecast.history && savedPriceForecast.history.length > 0" style="color: #059669;">
-                  {{savedPriceForecast.history.length}} price change(s) in history
-                </div>
-              </div>
-            </div>
-
-            <!-- Channel Settings -->
-            <div class="forecast-settings">
-              <h4 style="font-size: 0.9rem; margin-bottom: 0.75rem; color: #2c3e50;">⚙️ Channel Pricing</h4>
-
-              <div class="forecast-grid">
-                <div class="form-group">
-                  <label>🏪 Shop Price (₹)</label>
-                  <input
-                    type="number"
-                    [(ngModel)]="priceForecast.shopPrice"
-                    (ngModelChange)="updateForecastCalculation()"
-                    min="0"
-                    step="1"
-                    class="form-input">
-                </div>
-
-                <div class="form-group">
-                  <label>🛵 Takeaway Price (₹)</label>
-                  <input
-                    type="number"
-                    [(ngModel)]="priceForecast.shopDeliveryPrice"
-                    (ngModelChange)="updateForecastCalculation()"
-                    min="0"
-                    step="1"
-                    class="form-input">
-                </div>
-
-                <div class="form-group">
-                  <label>📱 Online Price (₹)</label>
-                  <input
-                    type="number"
-                    [(ngModel)]="priceForecast.onlinePrice"
-                    (ngModelChange)="updateForecastCalculation()"
-                    min="0"
-                    step="1"
-                    class="form-input">
-                </div>
-
-                <div class="form-group">
-                  <label>🌐 Web Price (₹)</label>
-                  <input
-                    type="number"
-                    [(ngModel)]="priceForecast.webPrice"
-                    (ngModelChange)="updateForecastCalculation()"
-                    min="0"
-                    step="1"
-                    class="form-input">
-                  <small class="form-hint">Defaults to future shop price</small>
-                </div>
-
-                <div class="form-group">
-                  <label>📦 Packaging Cost (₹)</label>
-                  <input
-                    type="number"
-                    [(ngModel)]="priceForecast.packagingCost"
-                    (ngModelChange)="updateForecastCalculation()"
-                    min="0"
-                    step="1"
-                    class="form-input">
-                </div>
-
-                <div class="form-group">
-                  <label>💸 Online Deduction (%)</label>
-                  <input
-                    type="number"
-                    [(ngModel)]="priceForecast.onlineDeduction"
-                    (ngModelChange)="updateForecastCalculation()"
-                    min="0"
-                    max="100"
-                    step="0.5"
-                    class="form-input">
-                  <small class="form-hint">Platform commission</small>
-                </div>
-
-                <div class="form-group">
-                  <label>🎁 Online Discount (%)</label>
-                  <input
-                    type="number"
-                    [(ngModel)]="priceForecast.onlineDiscount"
-                    (ngModelChange)="updateForecastCalculation()"
-                    min="0"
-                    max="100"
-                    step="1"
-                    class="form-input">
-                  <small class="form-hint">Customer discount</small>
-                </div>
-              </div>
-            </div>
-
-            <!-- Future Pricing Section -->
-            <div class="forecast-settings" style="background: #f0f9ff; padding: 1rem; border-radius: 8px; margin-top: 1rem; border: 2px dashed #3b82f6;">
-              <h4 style="font-size: 0.9rem; margin-bottom: 0.75rem; color: #1e40af; display: flex; align-items: center; gap: 0.5rem;">
-                <span>📈</span> Future Price Planning (Optional)
-              </h4>
-              <p style="font-size: 0.8rem; color: #64748b; margin-bottom: 1rem;">Set future prices to forecast profits when planning price increases</p>
-
-              <div class="forecast-grid future-pricing-grid">
-                <div class="form-group">
-                  <label>🏪 Future Shop Price (₹)</label>
-                  <input
-                    type="number"
-                    [(ngModel)]="priceForecast.futureShopPrice"
-                    (ngModelChange)="updateFutureProfits()"
-                    min="0"
-                    step="1"
-                    placeholder="Enter future price"
-                    class="form-input">
-                  <small class="form-hint" *ngIf="priceForecast.futureShopProfit !== undefined"
-                         [style.color]="priceForecast.futureShopProfit! >= 0 ? '#10b981' : '#ef4444'">
-                    Forecasted Profit: ₹{{priceForecast.futureShopProfit!.toFixed(2)}}
-                  </small>
-                </div>
-
-                <div class="form-group">
-                  <label>📱 Future Online Price (₹)</label>
-                  <input
-                    type="number"
-                    [(ngModel)]="priceForecast.futureOnlinePrice"
-                    (ngModelChange)="updateFutureProfits()"
-                    min="0"
-                    step="1"
-                    placeholder="Enter future price"
-                    class="form-input">
-                  <small class="form-hint" *ngIf="priceForecast.futureOnlineProfit !== undefined"
-                         [style.color]="priceForecast.futureOnlineProfit! >= 0 ? '#10b981' : '#ef4444'">
-                    Forecasted Profit: ₹{{priceForecast.futureOnlineProfit!.toFixed(2)}} (after deductions)
-                  </small>
-                </div>
-
-                <div class="form-group">
-                  <label>🌐 Future Web Price (₹)</label>
-                  <input
-                    type="number"
-                    [(ngModel)]="priceForecast.futureWebPrice"
-                    (ngModelChange)="updateFutureProfits()"
-                    min="0"
-                    step="1"
-                    placeholder="Enter future web price"
-                    class="form-input">
-                  <small class="form-hint" *ngIf="priceForecast.futureWebProfit !== undefined"
-                         [style.color]="priceForecast.futureWebProfit! >= 0 ? '#10b981' : '#ef4444'">
-                    Forecasted Profit: ₹{{priceForecast.futureWebProfit!.toFixed(2)}}
-                  </small>
-                </div>
-              </div>
-
-              <div *ngIf="priceForecast.futureShopPrice || priceForecast.futureOnlinePrice || priceForecast.futureWebPrice"
-                   style="margin-top: 0.75rem; padding: 0.75rem; background: white; border-radius: 6px; font-size: 0.85rem;">
-                <strong style="color: #1e40af;">💡 Price Comparison:</strong>
-                <div class="price-comparison-grid">
-                  <div *ngIf="priceForecast.futureShopPrice">
-                    <span style="color: #64748b;">Shop:</span>
-                    <span style="color: #dc2626;">₹{{priceForecast.shopPrice}}</span> →
-                    <span style="color: #10b981; font-weight: 600;">₹{{priceForecast.futureShopPrice}}</span>
-                    <span style="color: #64748b; font-size: 0.75rem;">
-                      (+₹{{(priceForecast.futureShopPrice - priceForecast.shopPrice).toFixed(2)}})
-                    </span>
-                  </div>
-                  <div *ngIf="priceForecast.futureOnlinePrice">
-                    <span style="color: #64748b;">Online:</span>
-                    <span style="color: #dc2626;">₹{{priceForecast.onlinePrice}}</span> →
-                    <span style="color: #10b981; font-weight: 600;">₹{{priceForecast.futureOnlinePrice}}</span>
-                    <span style="color: #64748b; font-size: 0.75rem;">
-                      (+₹{{(priceForecast.futureOnlinePrice - priceForecast.onlinePrice).toFixed(2)}})
-                    </span>
-                  </div>
-                  <div *ngIf="priceForecast.futureWebPrice">
-                    <span style="color: #64748b;">Web:</span>
-                    <span style="color: #dc2626;">₹{{priceForecast.webPrice}}</span> →
-                    <span style="color: #10b981; font-weight: 600;">₹{{priceForecast.futureWebPrice}}</span>
-                    <span style="color: #64748b; font-size: 0.75rem;">
-                      (+₹{{(priceForecast.futureWebPrice - priceForecast.webPrice).toFixed(2)}})
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Profit Comparison -->
-            <div class="profit-comparison">
-              <h4 style="font-size: 0.9rem; margin-bottom: 0.75rem; color: #2c3e50;">📊 Profit by Channel</h4>
-
-              <div class="profit-cards">
-                <!-- Offline Profit -->
-                <div class="profit-card" [class.best-option]="priceForecast.offlineProfit >= priceForecast.onlineProfit && priceForecast.offlineProfit >= priceForecast.takeawayProfit && priceForecast.offlineProfit >= priceForecast.webProfit">
-                  <div class="profit-icon">🏪</div>
-                  <div class="profit-details">
-                    <div class="profit-label">Dine-In/Shop</div>
-                    <div class="profit-price">₹{{priceForecast.shopPrice.toFixed(2)}}</div>
-                    <div class="profit-amount" [class.negative]="priceForecast.offlineProfit < 0">
-                      Profit: ₹{{priceForecast.offlineProfit.toFixed(2)}}
-                    </div>
-                    <div class="profit-margin">
-                      {{((priceForecast.offlineProfit / calculation.breakdown.makingCost) * 100).toFixed(1)}}% margin
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Takeaway Profit -->
-                <div class="profit-card" [class.best-option]="priceForecast.takeawayProfit >= priceForecast.onlineProfit && priceForecast.takeawayProfit >= priceForecast.offlineProfit && priceForecast.takeawayProfit >= priceForecast.webProfit">
-                  <div class="profit-icon">🛵</div>
-                  <div class="profit-details">
-                    <div class="profit-label">Takeaway</div>
-                    <div class="profit-price">₹{{priceForecast.shopDeliveryPrice.toFixed(2)}}</div>
-                    <div class="profit-amount" [class.negative]="priceForecast.takeawayProfit < 0">
-                      Profit: ₹{{priceForecast.takeawayProfit.toFixed(2)}}
-                    </div>
-                    <div class="profit-margin">
-                      {{((priceForecast.takeawayProfit / calculation.breakdown.makingCost) * 100).toFixed(1)}}% margin
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Online Profit -->
-                <div class="profit-card" [class.best-option]="priceForecast.onlineProfit >= priceForecast.offlineProfit && priceForecast.onlineProfit >= priceForecast.takeawayProfit && priceForecast.onlineProfit >= priceForecast.webProfit">
-                  <div class="profit-icon">📱</div>
-                  <div class="profit-details">
-                    <div class="profit-label">Online (Zomato/Swiggy)</div>
-                    <div class="profit-price">₹{{priceForecast.onlinePrice.toFixed(2)}}</div>
-                    <div class="profit-breakdown-mini">
-                      <div style="font-size: 0.75rem; color: #666;">
-                        Payout: ₹{{priceForecast.onlinePayout.toFixed(2)}}
-                      </div>
-                    </div>
-                    <div class="profit-amount" [class.negative]="priceForecast.onlineProfit < 0">
-                      Profit: ₹{{priceForecast.onlineProfit.toFixed(2)}}
-                    </div>
-                    <div class="profit-margin">
-                      {{((priceForecast.onlineProfit / calculation.breakdown.makingCost) * 100).toFixed(1)}}% margin
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Web Profit -->
-                <div class="profit-card" [class.best-option]="priceForecast.webProfit >= priceForecast.onlineProfit && priceForecast.webProfit >= priceForecast.offlineProfit && priceForecast.webProfit >= priceForecast.takeawayProfit">
-                  <div class="profit-icon">🌐</div>
-                  <div class="profit-details">
-                    <div class="profit-label">Website</div>
-                    <div class="profit-price">₹{{priceForecast.webPrice.toFixed(2)}}</div>
-                    <div class="profit-amount" [class.negative]="priceForecast.webProfit < 0">
-                      Profit: ₹{{priceForecast.webProfit.toFixed(2)}}
-                    </div>
-                    <div class="profit-margin">
-                      {{((priceForecast.webProfit / calculation.breakdown.makingCost) * 100).toFixed(1)}}% margin
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Best Channel Indicator -->
-              <div class="best-channel-alert" *ngIf="priceForecast.offlineProfit >= priceForecast.onlineProfit && priceForecast.offlineProfit >= priceForecast.takeawayProfit && priceForecast.offlineProfit >= priceForecast.webProfit">
-                ⭐ <strong>Best Channel:</strong> Dine-In/Shop with ₹{{priceForecast.offlineProfit.toFixed(2)}} profit
-              </div>
-              <div class="best-channel-alert" *ngIf="priceForecast.takeawayProfit >= priceForecast.onlineProfit && priceForecast.takeawayProfit >= priceForecast.offlineProfit && priceForecast.takeawayProfit >= priceForecast.webProfit">
-                ⭐ <strong>Best Channel:</strong> Takeaway with ₹{{priceForecast.takeawayProfit.toFixed(2)}} profit
-              </div>
-              <div class="best-channel-alert" *ngIf="priceForecast.onlineProfit >= priceForecast.offlineProfit && priceForecast.onlineProfit >= priceForecast.takeawayProfit && priceForecast.onlineProfit >= priceForecast.webProfit">
-                ⭐ <strong>Best Channel:</strong> Online with ₹{{priceForecast.onlineProfit.toFixed(2)}} profit
-              </div>
-              <div class="best-channel-alert" *ngIf="priceForecast.webProfit >= priceForecast.offlineProfit && priceForecast.webProfit >= priceForecast.takeawayProfit && priceForecast.webProfit >= priceForecast.onlineProfit">
-                ⭐ <strong>Best Channel:</strong> Website with ₹{{priceForecast.webProfit.toFixed(2)}} profit
-              </div>
-            </div>
-
-            <!-- Online Calculation Details -->
-            <div class="online-calc-details" style="margin-top: 1rem; padding: 1rem; background: #fff3cd; border-radius: 8px; font-size: 0.85rem;">
-              <h5 style="margin: 0 0 0.5rem 0; font-size: 0.9rem;">🧮 Online Payout Calculation:</h5>
-              <div style="display: flex; flex-direction: column; gap: 0.25rem; color: #666;">
-                <div>Base Amount: ₹{{priceForecast.onlinePrice.toFixed(2)}}</div>
-                <div *ngIf="priceForecast.onlineDiscount > 0">
-                  After {{priceForecast.onlineDiscount}}% Discount: ₹{{(priceForecast.onlinePrice * (1 - priceForecast.onlineDiscount/100)).toFixed(2)}}
-                </div>
-                <div>Platform Deduction ({{priceForecast.onlineDeduction}}%): -₹{{(priceForecast.onlinePayout * priceForecast.onlineDeduction / (100 - priceForecast.onlineDeduction)).toFixed(2)}}</div>
-                <div style="font-weight: bold; color: #2c3e50; margin-top: 0.25rem; padding-top: 0.25rem; border-top: 1px solid #ccc;">
-                  Final Payout: ₹{{priceForecast.onlinePayout.toFixed(2)}} - ₹{{calculation.breakdown.makingCost.toFixed(2)}} = ₹{{priceForecast.onlineProfit.toFixed(2)}} profit
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   </div>
@@ -1153,9 +988,6 @@
             <option value="name">Name</option>
             <option value="price">Price</option>
             <option value="category">Category</option>
-            <option value="futureShopProfit">Future Shop Profit</option>
-            <option value="futureOnlineProfit">Future Online Profit</option>
-            <option value="futureWebProfit">Future Web Profit</option>
           </select>
           <button
             type="button"
@@ -1192,175 +1024,25 @@
 
       <div class="recipes-grid" *ngIf="recipeViewMode === 'grid'">
         <div class="recipe-card" *ngFor="let recipe of filteredRecipes; trackBy: trackByObjId">
-          <div class="card-header">
-            <h4>{{recipe.menuItemName}}</h4>
-            <span class="category-badge">{{ getMenuItemCategory(recipe) }}</span>
-          </div>
-          <div class="card-body">
-            <!-- Basic Cost Info -->
-            <div class="recipe-stats">
-              <div class="stat-item">
-                <span class="stat-label">Making Cost:</span>
-                <span class="stat-value">₹{{recipe.totalMakingCost.toFixed(2)}}</span>
-              </div>
-              <div class="stat-item">
-                <span class="stat-label">Selling Price ({{recipe.profitMargin}}%):</span>
-                <span class="stat-value selling">₹{{recipe.suggestedSellingPrice.toFixed(2)}}</span>
-              </div>
-            </div>
-
-            <ng-container *ngIf="recipe.priceForecast as forecast">
-              <!-- Current Pricing -->
-              <div class="recipe-stats" *ngIf="forecast.shopPrice || forecast.onlinePrice || forecast.webPrice">
-                <div class="section-divider">Current Pricing</div>
-                <div class="stat-item" *ngIf="forecast.shopPrice">
-                  <span class="stat-label">Shop:</span>
-                  <span class="stat-value">₹{{(forecast.shopPrice || 0).toFixed(2)}}
-                    <small
-                      class="profit-badge"
-                      [class.loss]="(forecast.offlineProfit || 0) < 0"
-                      *ngIf="forecast.offlineProfit">
-                      ({{(forecast.offlineProfit || 0) >= 0 ? '+' : ''}}₹{{(forecast.offlineProfit || 0).toFixed(2)}})
-                    </small>
-                  </span>
-                </div>
-                <div class="stat-item" *ngIf="forecast.onlinePrice">
-                  <span class="stat-label">Online:</span>
-                  <span class="stat-value">₹{{(forecast.onlinePrice || 0).toFixed(2)}}
-                    <small
-                      class="profit-badge"
-                      [class.loss]="(forecast.onlineProfit || 0) < 0"
-                      *ngIf="forecast.onlineProfit">
-                      ({{(forecast.onlineProfit || 0) >= 0 ? '+' : ''}}₹{{(forecast.onlineProfit || 0).toFixed(2)}})
-                    </small>
-                  </span>
-                </div>
-                <div class="stat-item" *ngIf="forecast.webPrice || forecast.shopPrice || forecast.onlinePrice">
-                  <span class="stat-label">Web:</span>
-                  <span class="stat-value">₹{{(forecast.webPrice || forecast.shopPrice || forecast.onlinePrice || 0).toFixed(2)}}
-                    <small
-                      class="profit-badge"
-                      [class.loss]="(forecast.webProfit || 0) < 0">
-                      ({{ (forecast.webProfit || 0) >= 0 ? '+' : '' }}₹{{ (forecast.webProfit || 0).toFixed(2) }})
-                    </small>
-                  </span>
-                </div>
-              </div>
-
-              <!-- Future Pricing -->
-              <div class="recipe-stats" *ngIf="forecast.futureShopPrice || forecast.futureOnlinePrice || forecast.futureWebPrice">
-                <div class="section-divider future">Future Pricing</div>
-                <div class="stat-item" *ngIf="forecast.futureShopPrice">
-                  <span class="stat-label">Shop:</span>
-                  <span class="stat-value future">₹{{(forecast.futureShopPrice || 0).toFixed(2)}}
-                    <small
-                      class="profit-badge future"
-                      [class.loss]="(forecast.futureShopProfit || 0) < 0"
-                      *ngIf="forecast.futureShopProfit">
-                      ({{(forecast.futureShopProfit || 0) >= 0 ? '+' : ''}}₹{{(forecast.futureShopProfit || 0).toFixed(2)}})
-                    </small>
-                  </span>
-                </div>
-                <div class="stat-item" *ngIf="forecast.futureOnlinePrice">
-                  <span class="stat-label">Online:</span>
-                  <span class="stat-value future">₹{{(forecast.futureOnlinePrice || 0).toFixed(2)}}
-                    <small
-                      class="profit-badge future"
-                      [class.loss]="(forecast.futureOnlineProfit || 0) < 0"
-                      *ngIf="forecast.futureOnlineProfit">
-                      ({{(forecast.futureOnlineProfit || 0) >= 0 ? '+' : ''}}₹{{(forecast.futureOnlineProfit || 0).toFixed(2)}})
-                    </small>
-                  </span>
-                </div>
-                <div class="stat-item" *ngIf="forecast.futureWebPrice || forecast.futureShopPrice || forecast.futureOnlinePrice">
-                  <span class="stat-label">Web:</span>
-                  <span class="stat-value future">₹{{(forecast.futureWebPrice || forecast.futureShopPrice || forecast.futureOnlinePrice || 0).toFixed(2)}}
-                    <small
-                      class="profit-badge future"
-                      [class.loss]="(forecast.futureWebProfit ?? forecast.futureShopProfit ?? forecast.futureOnlineProfit ?? 0) < 0">
-                      ({{(forecast.futureWebProfit ?? forecast.futureShopProfit ?? forecast.futureOnlineProfit ?? 0) >= 0 ? '+' : ''}}₹{{(forecast.futureWebProfit ?? forecast.futureShopProfit ?? forecast.futureOnlineProfit ?? 0).toFixed(2)}})
-                    </small>
-                  </span>
-                </div>
-              </div>
-            </ng-container>
-          </div>
+          <div class="card-header"><h4>{{ recipe.menuItemName }}</h4><span class="category-badge">{{ getMenuItemCategory(recipe) }}</span></div>
+          <div class="card-body"><div class="recipe-stats">
+            <div class="stat-item"><span class="stat-label">Making cost</span><span class="stat-value">₹{{ recipe.totalMakingCost | number:'1.2-2' }}</span></div>
+            <div class="stat-item"><span class="stat-label">Suggested price ({{ recipe.profitMargin }}% markup)</span><span class="stat-value selling">₹{{ recipe.suggestedSellingPrice | number:'1.2-2' }}</span></div>
+          </div></div>
           <div class="card-footer">
-            <button class="btn-edit" (click)="loadRecipe(recipe)">
-              <span>📝</span> Edit
-            </button>
-            <button class="btn-delete" (click)="deleteRecipe(recipe.id)">
-              <span>🗑️</span> Delete
-            </button>
+            <button type="button" class="btn-edit" (click)="loadRecipe(recipe)">Edit</button>
+            <button type="button" class="btn-delete" (click)="deleteRecipe(recipe.id)">Delete</button>
           </div>
         </div>
       </div>
-
       <div class="recipes-table-wrapper" *ngIf="recipeViewMode === 'table' && filteredRecipes.length > 0">
         <table class="recipes-table">
-          <thead>
-            <tr>
-              <th>Recipe</th>
-              <th title="Category">Cat</th>
-              <th title="Making Cost">M.Cost</th>
-              <th title="Selling Price">Sell</th>
-              <th title="Shop Price">S.Price</th>
-              <th title="Shop Profit">S.Profit</th>
-              <th title="Online Price">O.Price</th>
-              <th title="Online Profit">O.Profit</th>
-              <th title="Web Price">W.Price</th>
-              <th title="Web Profit">W.Profit</th>
-              <th title="Future Shop Price">F.S</th>
-              <th title="Future Shop Profit">F.S.Profit</th>
-              <th title="Future Online Price">F.O</th>
-              <th title="Future Online Profit">F.O.Profit</th>
-              <th title="Future Web Price">F.W</th>
-              <th title="Future Web Profit">F.W.Profit</th>
-              <th title="Actions">Act</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr *ngFor="let recipe of filteredRecipes; trackBy: trackByObjId">
-              <td class="recipe-name-cell">{{recipe.menuItemName}}</td>
-              <td class="recipe-category-cell">{{ getMenuItemCategory(recipe) }}</td>
-              <td>₹{{(recipe.totalMakingCost || 0).toFixed(2)}}</td>
-              <td class="selling-cell">₹{{(recipe.suggestedSellingPrice || 0).toFixed(2)}}</td>
-              <td>₹{{(recipe.priceForecast?.shopPrice || 0).toFixed(2)}}</td>
-              <td class="profit-cell" [class.loss-cell]="(recipe.priceForecast?.offlineProfit || 0) < 0">
-                {{(recipe.priceForecast?.offlineProfit || 0) >= 0 ? '+' : ''}}₹{{(recipe.priceForecast?.offlineProfit || 0).toFixed(2)}}
-              </td>
-              <td>₹{{(recipe.priceForecast?.onlinePrice || 0).toFixed(2)}}</td>
-              <td class="profit-cell" [class.loss-cell]="(recipe.priceForecast?.onlineProfit || 0) < 0">
-                {{(recipe.priceForecast?.onlineProfit || 0) >= 0 ? '+' : ''}}₹{{(recipe.priceForecast?.onlineProfit || 0).toFixed(2)}}
-              </td>
-              <td>₹{{(recipe.priceForecast?.webPrice || 0).toFixed(2)}}</td>
-              <td class="profit-cell" [class.loss-cell]="(recipe.priceForecast?.webProfit || 0) < 0">
-                {{(recipe.priceForecast?.webProfit || 0) >= 0 ? '+' : ''}}₹{{(recipe.priceForecast?.webProfit || 0).toFixed(2)}}
-              </td>
-              <td>₹{{(recipe.priceForecast?.futureShopPrice || 0).toFixed(2)}}</td>
-              <td class="profit-cell" [class.loss-cell]="(recipe.priceForecast?.futureShopProfit || 0) < 0">
-                {{(recipe.priceForecast?.futureShopProfit || 0) >= 0 ? '+' : ''}}₹{{(recipe.priceForecast?.futureShopProfit || 0).toFixed(2)}}
-              </td>
-              <td>₹{{(recipe.priceForecast?.futureOnlinePrice || 0).toFixed(2)}}</td>
-              <td class="profit-cell" [class.loss-cell]="(recipe.priceForecast?.futureOnlineProfit || 0) < 0">
-                {{(recipe.priceForecast?.futureOnlineProfit || 0) >= 0 ? '+' : ''}}₹{{(recipe.priceForecast?.futureOnlineProfit || 0).toFixed(2)}}
-              </td>
-              <td>₹{{(recipe.priceForecast?.futureWebPrice || 0).toFixed(2)}}</td>
-              <td class="profit-cell" [class.loss-cell]="(recipe.priceForecast?.futureWebProfit || 0) < 0">
-                {{(recipe.priceForecast?.futureWebProfit || 0) >= 0 ? '+' : ''}}₹{{(recipe.priceForecast?.futureWebProfit || 0).toFixed(2)}}
-              </td>
-              <td>
-                <div class="table-actions">
-                  <button class="btn-edit" (click)="loadRecipe(recipe)" title="Edit recipe" aria-label="Edit recipe">
-                    ✏️
-                  </button>
-                  <button class="btn-delete" (click)="deleteRecipe(recipe.id)" title="Delete recipe" aria-label="Delete recipe">
-                    🗑️
-                  </button>
-                </div>
-              </td>
-            </tr>
-          </tbody>
+          <thead><tr><th>Recipe</th><th>Category</th><th>Making cost</th><th>Suggested price (markup)</th><th>Actions</th></tr></thead>
+          <tbody><tr *ngFor="let recipe of filteredRecipes; trackBy: trackByObjId">
+            <td>{{ recipe.menuItemName }}</td><td>{{ getMenuItemCategory(recipe) }}</td>
+            <td>₹{{ recipe.totalMakingCost | number:'1.2-2' }}</td><td>₹{{ recipe.suggestedSellingPrice | number:'1.2-2' }}</td>
+            <td><div class="table-actions"><button type="button" class="btn-edit" (click)="loadRecipe(recipe)" aria-label="Edit recipe">✏️</button><button type="button" class="btn-delete" (click)="deleteRecipe(recipe.id)" aria-label="Delete recipe">🗑️</button></div></td>
+          </tr></tbody>
         </table>
       </div>
 
@@ -2029,133 +1711,6 @@
       <div class="alert-content">
         <span class="alert-message">{{alert.message}}</span>
         <button class="alert-close" (click)="dismissAlert(alert)">✖</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Price History Modal -->
-  <div class="modal-overlay" *ngIf="showForecastHistoryModal" (click)="closePriceHistoryModal()">
-    <div class="modal-content modal-large" (click)="$event.stopPropagation()">
-      <div class="modal-header">
-        <h2>📜 Price Change History - {{currentRecipe.menuItemName}}</h2>
-        <button class="modal-close" (click)="closePriceHistoryModal()">✖</button>
-      </div>
-      <div class="modal-body">
-        <div *ngIf="savedPriceForecast && savedPriceForecast.history && savedPriceForecast.history.length > 0">
-          <!-- Current Prices -->
-          <div class="current-prices-section">
-            <h3>✅ Current Prices</h3>
-            <div class="prices-grid">
-              <div class="price-stat-card">
-                <div class="stat-label">Making Cost</div>
-                <div class="stat-value">₹{{savedPriceForecast.makePrice.toFixed(2)}}</div>
-              </div>
-              <div class="price-stat-card">
-                <div class="stat-label">Shop Price</div>
-                <div class="stat-value">₹{{savedPriceForecast.shopPrice.toFixed(2)}}</div>
-              </div>
-              <div class="price-stat-card">
-                <div class="stat-label">Takeaway Price</div>
-                <div class="stat-value">₹{{savedPriceForecast.shopDeliveryPrice.toFixed(2)}}</div>
-              </div>
-              <div class="price-stat-card">
-                <div class="stat-label">Online Price</div>
-                <div class="stat-value">₹{{savedPriceForecast.onlinePrice.toFixed(2)}}</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- History Timeline -->
-          <h3 style="margin: 0 0 1rem 0; color: #1e293b; font-size: 1.1rem;">📅 Change History</h3>
-          <div class="history-timeline">
-            <div class="history-entry" *ngFor="let entry of savedPriceForecast.history; let i = index; trackBy: trackByIndex">
-              <div class="history-marker">
-                <div class="history-number">{{savedPriceForecast.history.length - i}}</div>
-              </div>
-              <div class="history-content">
-                <div class="history-header">
-                  <div class="history-date">
-                    <strong>📅 {{entry.changeDate | date:'medium'}}</strong>
-                  </div>
-                  <div class="history-user">
-                    👤 Changed by: {{entry.changedBy}}
-                  </div>
-                </div>
-
-                <div class="history-reason" *ngIf="entry.changeReason">
-                  <strong>💬 Reason:</strong> {{entry.changeReason}}
-                </div>
-
-                <div class="history-prices">
-                  <table class="price-history-table">
-                    <thead>
-                      <tr>
-                        <th>Metric</th>
-                        <th>Value</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr>
-                        <td>Making Cost</td>
-                        <td>₹{{entry.makePrice.toFixed(2)}}</td>
-                      </tr>
-                      <tr>
-                        <td>Packaging Cost</td>
-                        <td>₹{{entry.packagingCost.toFixed(2)}}</td>
-                      </tr>
-                      <tr>
-                        <td>Shop Price</td>
-                        <td>₹{{entry.shopPrice.toFixed(2)}}</td>
-                      </tr>
-                      <tr>
-                        <td>Takeaway Price</td>
-                        <td>₹{{entry.shopDeliveryPrice.toFixed(2)}}</td>
-                      </tr>
-                      <tr>
-                        <td>Online Price</td>
-                        <td>₹{{entry.onlinePrice.toFixed(2)}}</td>
-                      </tr>
-                      <tr>
-                        <td>Online Deduction</td>
-                        <td>{{entry.onlineDeduction.toFixed(1)}}%</td>
-                      </tr>
-                      <tr>
-                        <td>Online Discount</td>
-                        <td>{{entry.onlineDiscount.toFixed(1)}}%</td>
-                      </tr>
-                      <tr style="background: #f8fafc; font-weight: 600;">
-                        <td>Online Profit</td>
-                        <td [style.color]="entry.onlineProfit >= 0 ? '#10b981' : '#ef4444'">
-                          ₹{{entry.onlineProfit.toFixed(2)}}
-                        </td>
-                      </tr>
-                      <tr style="background: #f8fafc; font-weight: 600;">
-                        <td>Offline Profit</td>
-                        <td [style.color]="entry.offlineProfit >= 0 ? '#10b981' : '#ef4444'">
-                          ₹{{entry.offlineProfit.toFixed(2)}}
-                        </td>
-                      </tr>
-                      <tr style="background: #f8fafc; font-weight: 600;">
-                        <td>Takeaway Profit</td>
-                        <td [style.color]="entry.takeawayProfit >= 0 ? '#10b981' : '#ef4444'">
-                          ₹{{entry.takeawayProfit.toFixed(2)}}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div *ngIf="!savedPriceForecast || !savedPriceForecast.history || savedPriceForecast.history.length === 0" class="no-data-state">
-          <span class="no-data-icon">📋</span>
-          <p>No price history available yet</p>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn-primary" (click)="closePriceHistoryModal()">Close</button>
       </div>
     </div>
   </div>

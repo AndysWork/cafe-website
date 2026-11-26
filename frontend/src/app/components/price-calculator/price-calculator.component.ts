@@ -1,15 +1,14 @@
 import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { HttpClient } from '@angular/common/http';
-import { Subject, takeUntil } from 'rxjs';
-import { filter } from 'rxjs/operators';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { forkJoin, of, Subject, Subscription, takeUntil } from 'rxjs';
+import { catchError } from 'rxjs/operators';
 import { PriceCalculatorService, BulkUploadRecipeResult } from '../../services/price-calculator.service';
-import { MenuService, MenuItem } from '../../services/menu.service';
+import { MenuService, MenuItem, MenuPricingState } from '../../services/menu.service';
 import { InventoryService, Inventory } from '../../services/inventory.service';
 import { OverheadCostService, OverheadCost, OverheadAllocation } from '../../services/overhead-cost.service';
 import { FrozenItemService } from '../../services/frozen-item.service';
-import { PriceForecastService, PriceForecast } from '../../services/price-forecast.service';
 import { OutletService } from '../../services/outlet.service';
 import { UIStore } from '../../store/ui.store';
 import { Outlet } from '../../models/outlet.model';
@@ -19,11 +18,18 @@ import {
   MenuItemRecipe,
   IngredientUsage,
   PriceCalculation,
+  RecipePricingAssumptions,
+  RecipeSettings,
   FrozenItem,
   INGREDIENT_CATEGORIES,
   MEASUREMENT_UNITS
 } from '../../models/ingredient.model';
 import { getIstInputDate, getIstIsoString } from '../../utils/date-utils';
+import { OperationalExpenseService } from '../../services/operational-expense.service';
+import { OrderService } from '../../services/order.service';
+import { Sales } from '../../services/sales.service';
+import { DashboardOnlineSale } from '../admin-dashboard/dashboard-overview';
+import { calculateMonthlyOpex, MonthlyOpex } from './monthly-opex';
 
 @Component({
   selector: 'app-price-calculator',
@@ -33,10 +39,14 @@ import { getIstInputDate, getIstIsoString } from '../../utils/date-utils';
   styleUrls: ['./price-calculator.component.scss']
 })
 export class PriceCalculatorComponent implements OnInit, OnDestroy {
-  private readonly defaultOnlineDeduction = 44;
   private uiStore = inject(UIStore);
   private inventoryService = inject(InventoryService);
+  private operationalExpenseService = inject(OperationalExpenseService);
+  private orderService = inject(OrderService);
   private destroy$ = new Subject<void>();
+  private monthlyOpexSubscription?: Subscription;
+  private pricingSubscription?: Subscription;
+  private menuSubscription?: Subscription;
 
   // Data
   ingredients: Ingredient[] = [];
@@ -46,10 +56,10 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   frozenItems: FrozenItem[] = [];
 
   // UI State
-  activeTab: 'calculator' | 'ingredients' | 'recipes' | 'overhead' | 'frozen' = 'calculator';
+  activeTab: 'calculator' | 'ingredients' | 'recipes' | 'settings' | 'overhead' | 'frozen' = 'calculator';
   recipeViewMode: 'grid' | 'table' = 'table';
   recipeSearchTerm = '';
-  recipeSortBy: 'name' | 'price' | 'category' | 'futureShopProfit' | 'futureOnlineProfit' | 'futureWebProfit' = 'name';
+  recipeSortBy: 'name' | 'price' | 'category' = 'name';
   recipeSortDir: 'asc' | 'desc' = 'asc';
 
   // Recipe Bulk Upload Management
@@ -72,6 +82,10 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   overheadCosts: OverheadCost[] = [];
   overheadForm: OverheadCost = this.getEmptyOverheadCost();
   overheadAllocation: OverheadAllocation | null = null;
+  monthlyOpex: MonthlyOpex | null = null;
+  monthlyOpexLoading = false;
+  monthlyOpexError: string | null = 'Select an outlet to calculate monthly Opex.';
+  monthlyOpexPeriod = '';
 
   // Frozen Items Management
   showFrozenModal = false;
@@ -96,14 +110,28 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
 
   // Recipe/Calculator
   currentRecipe: MenuItemRecipe = this.getEmptyRecipe();
+  pricingState: MenuPricingState | null = null;
+  pricingOutletId: string | null = null;
+  pricingBusy = false;
+  pricingError: string | null = null;
+  recipeSettings: RecipeSettings | null = null;
+  recipeSettingsForm: RecipeSettings | null = null;
+  recipeSettingsLoading = false;
+  recipeSettingsError: string | null = null;
+  draftCafePrice: number | null = null;
+  draftAggregatorPrice: number | null = null;
   selectedIngredient: Ingredient | null = null;
   showMenuItemSuggestions = false;
   isCalculatingOverhead = false;
   selectedIngredientId: string = '';
   ingredientQuantity = 0;
   ingredientUnit: 'kg' | 'gm' | 'ml' | 'pc' | 'ltr' = 'gm';
-  customIngredientPrice: number = 0; // Override price for individual ingredient
+  customIngredientPrice: number | null = null;
+  ingredientPriceUnit = '';
   calculation: PriceCalculation | null = null;
+  targetQuantity: number | null = 1;
+  recipeDetailsTab: 'ingredients' | 'instructions' | 'notes' | 'nutrition' = 'ingredients';
+  recipeSection: 'basic' | 'ingredients' | 'instructions' | 'pricing' | null = 'ingredients';
   recipeImageFile: File | null = null;
   recipeImageUploading = false;
   recipeImagePreview: string | null = null;
@@ -128,33 +156,6 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   } | null = null;
   isLoadingKpt = false;
   kptMessage = '';
-
-  // Price Forecast Integration
-  priceForecast: {
-    packagingCost: number;
-    onlineDeduction: number;
-    onlineDiscount: number;
-    shopPrice: number;
-    shopDeliveryPrice: number;
-    onlinePrice: number;
-    webPrice: number;
-    onlinePayout: number;
-    onlineProfit: number;
-    offlineProfit: number;
-    takeawayProfit: number;
-    webProfit: number;
-    // Future pricing
-    futureShopPrice?: number;
-    futureOnlinePrice?: number;
-    futureWebPrice?: number;
-    futureShopProfit?: number;
-    futureOnlineProfit?: number;
-    futureWebProfit?: number;
-  } | null = null;
-  showForecastPanel = true;
-  savedPriceForecast: any = null; // Currently saved forecast with history
-  showForecastHistoryModal = false;
-  priceChangeReason = '';
 
   // Copy Recipe Modal
   showCopyRecipeModal = false;
@@ -184,25 +185,15 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     private menuService: MenuService,
     private overheadCostService: OverheadCostService,
     private frozenItemService: FrozenItemService,
-    private priceForecastService: PriceForecastService,
     private outletService: OutletService,
     private http: HttpClient
   ) {}
 
-  private resolveOnlineDeduction(value?: number | null): number {
-    if (value === null || value === undefined) {
-      return this.defaultOnlineDeduction;
-    }
-
-    // Migrate older default deduction value to current default.
-    return value === 48 ? this.defaultOnlineDeduction : value;
-  }
-
   ngOnInit(): void {
+    this.loadRecipeSettings();
     this.loadIngredients();
     this.loadInventoryItems();
     this.loadRecipes();
-    this.loadMenuItems();
     this.loadOverheadCosts();
     this.loadFrozenItems();
     this.loadOutlets();
@@ -210,11 +201,8 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
 
     // Subscribe to outlet changes and reload data
     this.outletService.selectedOutlet$
-      .pipe(
-        takeUntil(this.destroy$),
-        filter(outlet => outlet !== null)
-      )
-      .subscribe(() => {
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(outlet => {
         // Reset data before loading new outlet data
         this.ingredients = [];
         this.inventoryItems = [];
@@ -223,6 +211,9 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
         this.overheadCosts = [];
         this.frozenItems = [];
         this.currentRecipe = this.getEmptyRecipe();
+        this.clearPricingState();
+        this.menuSubscription?.unsubscribe();
+        if (!outlet) return;
 
         // Reload data from API with new outlet context
         this.priceCalculatorService.reloadData();
@@ -234,14 +225,70 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
         this.loadOverheadCosts();
         this.loadFrozenItems();
       });
+    this.outletService.selectedOutlet$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(() => this.loadMonthlyOpex());
   }
 
   ngOnDestroy(): void {
+    this.monthlyOpexSubscription?.unsubscribe();
+    this.pricingSubscription?.unsubscribe();
+    this.menuSubscription?.unsubscribe();
     this.destroy$.next();
     this.destroy$.complete();
   }
 
   // ===== DATA LOADING =====
+
+  loadRecipeSettings(): void {
+    this.recipeSettingsLoading = true;
+    this.recipeSettingsError = null;
+    this.priceCalculatorService.getRecipeSettings().pipe(takeUntil(this.destroy$)).subscribe({
+      next: settings => {
+        this.recipeSettings = { ...settings, aggregatorDeductionPercentage: settings.aggregatorDeductionPercentage ?? null };
+        this.recipeSettingsForm = { ...this.recipeSettings };
+        this.recipeSettingsLoading = false;
+      },
+      error: error => {
+        console.error('Unable to load recipe settings', error);
+        this.recipeSettingsLoading = false;
+        this.recipeSettingsError = 'Unable to load Recipe Settings. Retry to use target margins and thresholds.';
+      }
+    });
+  }
+
+  get recipeSettingsValid(): boolean {
+    const form = this.recipeSettingsForm;
+    return !!form && this.validPercentage(form.cafeTargetMargin) &&
+      this.validPercentage(form.aggregatorTargetMargin) &&
+      this.validPercentage(form.aggregatorDeductionPercentage) &&
+      [form.foodCostThreshold, form.opexThreshold].every(value =>
+        value == null || (Number.isFinite(value) && value >= 0 && value <= 100));
+  }
+
+  saveRecipeSettings(): void {
+    if (!this.recipeSettingsForm || !this.recipeSettingsValid || this.recipeSettingsLoading) return;
+    const requested = { ...this.recipeSettingsForm };
+    this.recipeSettingsLoading = true;
+    this.recipeSettingsError = null;
+    this.priceCalculatorService.saveRecipeSettings(requested).pipe(takeUntil(this.destroy$)).subscribe({
+      next: settings => {
+        this.recipeSettings = { ...settings, aggregatorDeductionPercentage: settings.aggregatorDeductionPercentage ?? null };
+        this.recipeSettingsLoading = false;
+        if (requested.aggregatorDeductionPercentage !== this.recipeSettings.aggregatorDeductionPercentage) {
+          this.recipeSettingsError = 'The API did not save the aggregator deduction. Update or restart the API, then save again.';
+          return;
+        }
+        this.recipeSettingsForm = { ...this.recipeSettings };
+        this.showAlert('Recipe Settings saved for all outlets.', 'success');
+      },
+      error: error => {
+        console.error('Unable to save recipe settings', error);
+        this.recipeSettingsLoading = false;
+        this.recipeSettingsError = 'Unable to save Recipe Settings. Your changes have not been applied.';
+      }
+    });
+  }
 
   loadInventoryItems(): void {
     this.inventoryService.getActiveInventory()
@@ -279,15 +326,25 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   }
 
   loadMenuItems(): void {
-    this.menuService.getMenuItems()
+    this.menuSubscription?.unsubscribe();
+    this.menuSubscription = this.menuService.getMenuItems()
       .pipe(takeUntil(this.destroy$))
-      .subscribe(items => {
-        this.menuItems = items;
+      .subscribe({
+        next: items => {
+          this.menuItems = items;
+          if (!this.pricingState && !this.pricingBusy && !this.pricingError) this.loadPricingState();
+        },
+        error: error => {
+          console.error('Unable to load menu items', error);
+          this.pricingError = 'Unable to load menu items. Retry before saving pricing.';
+        }
       });
   }
 
   onMenuItemNameInput(): void {
     this.showMenuItemSuggestions = true;
+    this.currentRecipe.menuItemId = undefined;
+    this.clearPricingState();
   }
 
   onMenuItemNameFocus(): void {
@@ -311,13 +368,213 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     const recipeMenuItemId = this.currentRecipe.menuItemId;
     if (recipeMenuItemId) {
       const byId = this.menuItems.find(m => m.id === recipeMenuItemId);
-      if (byId) return byId;
+      if (byId && byId.name.trim().toLowerCase() === this.currentRecipe.menuItemName.trim().toLowerCase()) return byId;
     }
 
     const name = (this.currentRecipe.menuItemName || '').trim().toLowerCase();
     if (!name) return null;
 
-    return this.menuItems.find(m => (m.name || '').trim().toLowerCase() === name) || null;
+    const matches = this.menuItems.filter(m => (m.name || '').trim().toLowerCase() === name);
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  clearPricingState(): void {
+    this.pricingSubscription?.unsubscribe();
+    this.pricingState = null;
+    this.pricingOutletId = null;
+    this.draftCafePrice = null;
+    this.draftAggregatorPrice = null;
+    this.pricingBusy = false;
+    this.pricingError = null;
+  }
+
+  get hasSelectedPricingOutlet(): boolean {
+    return !!this.outletService.getSelectedOutletId();
+  }
+
+  loadPricingState(): void {
+    this.clearPricingState();
+    const outletId = this.outletService.getSelectedOutletId();
+    const menuItem = this.currentLinkedMenuItem;
+    if (!outletId || !menuItem) return;
+    this.pricingOutletId = outletId;
+    this.pricingBusy = true;
+    this.pricingSubscription = this.menuService.getPricingState(menuItem.id, outletId)
+      .pipe(takeUntil(this.destroy$))
+      .subscribe({
+        next: state => {
+          this.pricingState = state;
+          this.draftCafePrice = state.draft?.cafePrice ?? state.current.cafePrice;
+          this.draftAggregatorPrice = state.draft?.aggregatorPrice ?? state.current.aggregatorPrice;
+          this.pricingBusy = false;
+        },
+        error: error => {
+          console.error('Unable to load menu pricing', error);
+          this.pricingBusy = false;
+          this.pricingError = 'Unable to load pricing for this outlet. Retry before saving.';
+        }
+      });
+  }
+
+  get canSavePricingDraft(): boolean {
+    return !!this.pricingState && !!this.pricingOutletId && !this.pricingBusy && !this.pricingError &&
+      this.draftCafePrice !== null && Number.isFinite(this.draftCafePrice) &&
+      this.draftCafePrice > 0 && this.draftCafePrice <= 100000 &&
+      this.draftAggregatorPrice !== null && Number.isFinite(this.draftAggregatorPrice) &&
+      this.draftAggregatorPrice > 0 && this.draftAggregatorPrice <= 100000;
+  }
+
+  private emptyPricingAssumptions(): RecipePricingAssumptions {
+    return {
+      targetMarginPercentage: null,
+      zomato: { deductionPercentage: null, fixedDeduction: null },
+      swiggy: { deductionPercentage: null, fixedDeduction: null },
+      aggregator: { deductionPercentage: null, fixedDeduction: null }
+    };
+  }
+
+  private normalizePricingAssumptions(value?: RecipePricingAssumptions | null): RecipePricingAssumptions {
+    const zomato = value?.zomato;
+    const swiggy = value?.swiggy;
+    const matchingLegacy = zomato && swiggy &&
+      zomato.deductionPercentage === swiggy.deductionPercentage &&
+      zomato.fixedDeduction === swiggy.fixedDeduction ? zomato : null;
+    const aggregator = value?.aggregator ?? matchingLegacy;
+    return {
+      targetMarginPercentage: value?.targetMarginPercentage ?? null,
+      zomato: {
+        deductionPercentage: value?.zomato?.deductionPercentage ?? null,
+        fixedDeduction: value?.zomato?.fixedDeduction ?? null
+      },
+      swiggy: {
+        deductionPercentage: value?.swiggy?.deductionPercentage ?? null,
+        fixedDeduction: value?.swiggy?.fixedDeduction ?? null
+      },
+      aggregator: {
+        deductionPercentage: aggregator?.deductionPercentage ?? null,
+        fixedDeduction: aggregator?.fixedDeduction ?? null
+      }
+    };
+  }
+
+  get pricingAssumptions(): RecipePricingAssumptions {
+    return this.currentRecipe.pricingAssumptions!;
+  }
+
+  private validPercentage(value: number | null | undefined): boolean {
+    return value == null || (Number.isFinite(value) && value >= 0 && value < 100);
+  }
+
+  get pricingAssumptionsValid(): boolean {
+    const assumptions = this.pricingAssumptions;
+    return this.validPercentage(assumptions.targetMarginPercentage) &&
+      [assumptions.zomato, assumptions.swiggy, assumptions.aggregator].every(platform =>
+        this.validPercentage(platform.deductionPercentage) &&
+        (platform.fixedDeduction == null ||
+          (Number.isFinite(platform.fixedDeduction) && platform.fixedDeduction >= 0)));
+  }
+
+  get aggregatorEstimate(): { payout: number | null; profit: number | null; targetPrice: number | null } | null {
+    const price = this.draftAggregatorPrice;
+    const rate = this.recipeSettings?.aggregatorDeductionPercentage;
+    if (rate == null || !this.validPercentage(rate)) return null;
+    const payout = price != null && Number.isFinite(price) && price > 0
+      ? price * (1 - rate / 100) : null;
+    const cost = this.calculation && this.monthlyOpex
+      ? this.calculation.breakdown.ingredientSubtotal + this.calculation.breakdown.wastage +
+        this.calculation.breakdown.oil + this.monthlyOpex.perItem
+      : null;
+    const target = this.recipeSettings?.aggregatorTargetMargin;
+    return {
+      payout,
+      profit: cost == null || payout == null ? null : payout - cost,
+      targetPrice: cost == null || target == null || !this.validPercentage(target)
+        ? null : Math.ceil((cost / (1 - target / 100) / (1 - rate / 100)) * 100 - 1e-9) / 100
+    };
+  }
+
+  get foodCost(): number | null {
+    const cost = this.calculation?.breakdown;
+    return cost ? cost.ingredientSubtotal + cost.wastage + cost.oil : null;
+  }
+
+  get cafeTargetPrice(): number | null {
+    const target = this.recipeSettings?.cafeTargetMargin;
+    if (this.foodCost == null || !this.monthlyOpex || target == null || !this.validPercentage(target)) return null;
+    return Math.ceil(((this.foodCost + this.monthlyOpex.perItem) / (1 - target / 100)) * 100 - 1e-9) / 100;
+  }
+
+  exceedsThreshold(cost: number | null, price: number | null, threshold: number | null | undefined): boolean {
+    return cost !== null && price !== null && Number.isFinite(price) && price > 0 &&
+      threshold != null && cost / price * 100 > threshold;
+  }
+
+  get hasLegacyPlatformDifferences(): boolean {
+    const { zomato, swiggy } = this.pricingAssumptions;
+    return (zomato.deductionPercentage != null || zomato.fixedDeduction != null ||
+      swiggy.deductionPercentage != null || swiggy.fixedDeduction != null) &&
+      (zomato.deductionPercentage !== swiggy.deductionPercentage || zomato.fixedDeduction !== swiggy.fixedDeduction);
+  }
+
+  retryPricing(): void {
+    if (this.currentLinkedMenuItem) {
+      this.loadPricingState();
+    } else {
+      this.pricingError = null;
+      this.loadMenuItems();
+    }
+  }
+
+  get canPublishPricingDraft(): boolean {
+    const draft = this.pricingState?.draft;
+    return !!draft && this.canSavePricingDraft &&
+      this.draftCafePrice === draft.cafePrice && this.draftAggregatorPrice === draft.aggregatorPrice;
+  }
+
+  savePricingDraft(): void {
+    if (!this.canSavePricingDraft || !this.pricingState || !this.pricingOutletId ||
+        this.draftCafePrice === null || this.draftAggregatorPrice === null) return;
+    this.pricingBusy = true;
+    this.pricingError = null;
+    this.pricingSubscription = this.menuService.savePricingDraft(
+      this.pricingState.menuItemId, this.pricingOutletId, this.pricingState,
+      this.draftCafePrice, this.draftAggregatorPrice
+    ).pipe(takeUntil(this.destroy$)).subscribe({
+      next: state => {
+        this.pricingState = state;
+        this.pricingBusy = false;
+        this.showAlert('Pricing draft saved. Live prices have not changed.', 'success');
+      },
+      error: error => this.handlePricingError(error)
+    });
+  }
+
+  publishPricingDraft(): void {
+    const state = this.pricingState;
+    const outletId = this.pricingOutletId;
+    const draft = state?.draft;
+    if (!this.canPublishPricingDraft || !state || !outletId || !draft) return;
+    if (!confirm(`Publish Cafe Price ₹${draft.cafePrice} and Aggregator Price ₹${draft.aggregatorPrice} for ${state.menuItemName} at this outlet? Cafe Price will apply to website and cafe orders. Aggregator Price is a reference only.`)) return;
+    this.pricingBusy = true;
+    this.pricingError = null;
+    this.pricingSubscription = this.menuService.publishPricingDraft(state.menuItemId, outletId, draft.version)
+      .pipe(takeUntil(this.destroy$)).subscribe({
+        next: published => {
+          this.pricingState = published;
+          this.pricingBusy = false;
+          this.loadMenuItems();
+          this.showAlert('Prices published for this outlet.', 'success');
+        },
+        error: error => this.handlePricingError(error)
+      });
+  }
+
+  private handlePricingError(error: unknown): void {
+    console.error('Unable to save or publish pricing', error);
+    this.pricingBusy = false;
+    this.pricingError = error instanceof HttpErrorResponse && error.status === 409
+      ? 'Prices or the draft changed. Reload and review them before trying again.'
+      : 'Unable to save or publish pricing. Please try again.';
   }
 
   get currentRecipeImageUrl(): string {
@@ -439,6 +696,57 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   }
 
   // ===== OVERHEAD COST MANAGEMENT =====
+
+  loadMonthlyOpex(): void {
+    this.monthlyOpexSubscription?.unsubscribe();
+    this.monthlyOpex = null;
+    this.monthlyOpexError = null;
+    this.monthlyOpexLoading = false;
+    this.monthlyOpexPeriod = '';
+    if (!this.outletService.getSelectedOutletId()) {
+      this.monthlyOpexError = 'Select an outlet to calculate monthly Opex.';
+      return;
+    }
+    const today = getIstInputDate(new Date());
+    const year = Number(today.slice(0, 4));
+    const month = Number(today.slice(5, 7));
+    const lastMonth = new Date(Date.UTC(year, month - 2, 1));
+    const previousYear = lastMonth.getUTCFullYear();
+    const previousMonth = lastMonth.getUTCMonth() + 1;
+    const start = `${previousYear}-${String(previousMonth).padStart(2, '0')}-01`;
+    const end = new Date(Date.UTC(previousYear, previousMonth, 0)).toISOString().slice(0, 10);
+    this.monthlyOpexPeriod = `${start} to ${end} IST`;
+    this.monthlyOpexLoading = true;
+    this.monthlyOpexSubscription = forkJoin({
+      expense: this.operationalExpenseService.getOperationalExpenseByMonthYear(previousYear, previousMonth).pipe(
+        catchError(error => {
+          if (error instanceof HttpErrorResponse && error.status === 404) return of(null);
+          throw error;
+        })),
+      dashboard: this.http.get<{ onlineSales: DashboardOnlineSale[]; offlineSales: Sales[]; unavailableSources: string[] }>(
+        `${environment.apiUrl}/manage/dashboard/range`, { params: { from: start, to: end } }),
+      orders: this.orderService.getDashboardOrders(start, end)
+    }).pipe(takeUntil(this.destroy$)).subscribe({
+      next: ({ expense, dashboard, orders }) => {
+        this.monthlyOpexLoading = false;
+        if (dashboard.unavailableSources.includes('Zomato parser reports')) {
+          this.monthlyOpexError = 'Zomato reports are unavailable; monthly Opex cannot be calculated.';
+          return;
+        }
+        try {
+          this.monthlyOpex = calculateMonthlyOpex(expense, orders, dashboard.onlineSales, dashboard.offlineSales);
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          this.monthlyOpexError = error.message;
+        }
+      },
+      error: error => {
+        console.error('Unable to load monthly Opex', error);
+        this.monthlyOpexLoading = false;
+        this.monthlyOpexError = 'Unable to load monthly Opex data. Please retry.';
+      }
+    });
+  }
 
   getTotalPerDayOverheadCost(): number {
     return this.overheadCosts.reduce((total, cost) => {
@@ -1052,15 +1360,25 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
       totalOverheadCost: 0,
       totalMakingCost: 0,
       profitMargin: 30,
-      suggestedSellingPrice: 0
+      suggestedSellingPrice: 0,
+      nutrition: {},
+      pricingAssumptions: this.emptyPricingAssumptions()
     };
   }
 
   loadRecipe(recipe: MenuItemRecipe): void {
+    const outletId = this.outletService.getSelectedOutletId();
     this.currentRecipe = {
       ...recipe,
-      dietaryType: this.normalizeDietaryType(recipe.dietaryType)
+      id: recipe.outletId === outletId ? recipe.id : undefined,
+      outletId: outletId || undefined,
+      dietaryType: this.normalizeDietaryType(recipe.dietaryType),
+      ingredients: recipe.ingredients.map(ingredient => ({ ...ingredient })),
+      overheadCosts: { ...recipe.overheadCosts },
+      nutrition: { ...recipe.nutrition },
+      pricingAssumptions: this.normalizePricingAssumptions(recipe.pricingAssumptions)
     };
+    this.targetQuantity = 1;
 
     // Load preparation time if available
     if (recipe.preparationTimeMinutes !== undefined && recipe.preparationTimeMinutes !== null) {
@@ -1087,35 +1405,13 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
       this.calculatedOilCost = 0;
     }
 
-    // Load price forecast data if available
-    if (recipe.priceForecast) {
-      const fallbackFutureWebPrice = recipe.priceForecast.futureWebPrice
-        ?? recipe.priceForecast.futureShopPrice
-        ?? recipe.priceForecast.shopPrice;
-
-      const fallbackWebPrice = recipe.priceForecast.webPrice > 0
-        ? recipe.priceForecast.webPrice
-        : fallbackFutureWebPrice;
-
-      this.priceForecast = {
-        ...recipe.priceForecast,
-        onlineDeduction: this.resolveOnlineDeduction(recipe.priceForecast.onlineDeduction),
-        webPrice: fallbackWebPrice,
-        webProfit: recipe.priceForecast.webProfit ?? 0,
-        futureWebPrice: fallbackFutureWebPrice,
-        futureWebProfit: recipe.priceForecast.futureWebProfit
-      };
-    } else {
-      // Initialize price forecast if not present
-      this.initializePriceForecast();
-    }
-
     // Load KPT data if available
     if (recipe.kptAnalysis) {
       this.kptData = { ...recipe.kptAnalysis };
     }
 
     this.calculatePrice();
+    this.loadPricingState();
     this.activeTab = 'calculator';
   }
 
@@ -1123,12 +1419,14 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     this.showMenuItemSuggestions = false;
     this.clearRecipeImageSelection();
 
-    const matchingMenuItem = this.menuItems.find(m =>
-      (m.name || '').toLowerCase() === (this.currentRecipe.menuItemName || '').toLowerCase()
+    const matches = this.menuItems.filter(m =>
+      (m.name || '').trim().toLowerCase() === (this.currentRecipe.menuItemName || '').trim().toLowerCase()
     );
+    const matchingMenuItem = matches.length === 1 ? matches[0] : undefined;
     if (matchingMenuItem?.dietaryType) {
       this.currentRecipe.dietaryType = this.normalizeDietaryType(matchingMenuItem.dietaryType);
     }
+    this.currentRecipe.menuItemId = matchingMenuItem?.id;
 
     // Check if a recipe exists for this menu item
     const existingRecipe = this.recipes.find(
@@ -1146,6 +1444,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
 
     // Fetch KPT data for this menu item
     this.fetchKptDataForMenuItem();
+    this.loadPricingState();
   }
 
   fetchKptDataForMenuItem(): void {
@@ -1240,6 +1539,8 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   newRecipe(): void {
     this.currentRecipe = this.getEmptyRecipe();
     this.calculation = null;
+    this.targetQuantity = 1;
+    this.clearPricingState();
     this.clearRecipeImageSelection();
     this.activeTab = 'calculator';
   }
@@ -1289,18 +1590,6 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
         const catA = this.getMenuItemCategory(a);
         const catB = this.getMenuItemCategory(b);
         return dir * catA.localeCompare(catB);
-      } else if (this.recipeSortBy === 'futureShopProfit') {
-        const valA = a.priceForecast?.futureShopProfit ?? -Infinity;
-        const valB = b.priceForecast?.futureShopProfit ?? -Infinity;
-        return dir * (valA - valB);
-      } else if (this.recipeSortBy === 'futureOnlineProfit') {
-        const valA = a.priceForecast?.futureOnlineProfit ?? -Infinity;
-        const valB = b.priceForecast?.futureOnlineProfit ?? -Infinity;
-        return dir * (valA - valB);
-      } else if (this.recipeSortBy === 'futureWebProfit') {
-        const valA = a.priceForecast?.futureWebProfit ?? -Infinity;
-        const valB = b.priceForecast?.futureWebProfit ?? -Infinity;
-        return dir * (valA - valB);
       } else {
         const priceA = a.totalMakingCost ?? 0;
         const priceB = b.totalMakingCost ?? 0;
@@ -1318,10 +1607,13 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     }
 
     // Deep clone the recipe to avoid reference issues
-    const copiedRecipe = JSON.parse(JSON.stringify(this.selectedRecipeToCopy));
+    const sourceName = this.selectedRecipeToCopy.menuItemName;
+    const copiedRecipe: MenuItemRecipe = JSON.parse(JSON.stringify(this.selectedRecipeToCopy));
 
     // Clear the ID and modify the name to indicate it's a copy
     delete copiedRecipe.id;
+    delete copiedRecipe.menuItemId;
+    delete copiedRecipe.priceForecast;
     copiedRecipe.menuItemName = copiedRecipe.menuItemName + ' (Copy)';
 
     // Set as current recipe
@@ -1334,7 +1626,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     this.closeCopyRecipeModal();
 
     // Show success message
-    this.showAlert(`Recipe copied: ${this.selectedRecipeToCopy.menuItemName}`, 'success');
+    this.showAlert(`Recipe copied: ${sourceName}`, 'success');
 
     // Switch to calculator tab
     this.activeTab = 'calculator';
@@ -1345,23 +1637,30 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
       this.uiStore.warning('Please select an ingredient and enter a valid quantity.');
       return;
     }
+    const priceUnit = this.ingredientPriceUnit || this.selectedIngredient.unit;
+    const priceToUse = this.customIngredientPrice ??
+      (priceUnit === this.selectedIngredient.unit ? this.selectedIngredient.marketPrice : null);
+    if (priceToUse === null || !Number.isFinite(priceToUse) || priceToUse < 0) {
+      this.uiStore.warning('Enter a valid non-negative ingredient price.');
+      return;
+    }
 
-    // Use custom price if provided, otherwise use market price
-    const priceToUse = this.customIngredientPrice > 0
-      ? this.customIngredientPrice
-      : this.selectedIngredient.marketPrice;
-
-    // Create a temporary ingredient object with the custom price for calculation
     const ingredientForCalc = {
       ...this.selectedIngredient,
-      marketPrice: priceToUse
+      marketPrice: priceToUse,
+      unit: priceUnit
     };
 
-    const cost = this.priceCalculatorService.calculateIngredientCost(
-      this.ingredientQuantity,
-      this.ingredientUnit,
-      ingredientForCalc
-    );
+    let cost: number;
+    try {
+      cost = this.priceCalculatorService.calculateIngredientCost(
+        this.ingredientQuantity, this.ingredientUnit, ingredientForCalc
+      );
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      this.uiStore.warning(error.message);
+      return;
+    }
 
     const usage: IngredientUsage = {
       ingredientId: this.selectedIngredient.id!,
@@ -1369,6 +1668,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
       quantity: this.ingredientQuantity,
       unit: this.ingredientUnit,
       unitPrice: priceToUse, // Store the custom price used
+      priceUnit,
       totalCost: cost
     };
 
@@ -1379,7 +1679,8 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     this.selectedIngredientId = '';
     this.ingredientQuantity = 0;
     this.ingredientUnit = 'gm';
-    this.customIngredientPrice = 0;
+    this.customIngredientPrice = null;
+    this.ingredientPriceUnit = '';
 
     this.calculatePrice();
   }
@@ -1389,176 +1690,93 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     this.calculatePrice();
   }
 
+  canEditRecipeIngredient(ingredient: IngredientUsage): boolean {
+    return ['kg', 'gm', 'g', 'ml', 'ltr', 'l', 'pc', 'pcs', 'dozen']
+      .includes((ingredient.priceUnit || '').trim().toLowerCase());
+  }
+
+  updateRecipeIngredient(index: number, field: 'quantity' | 'unit' | 'unitPrice', event: Event): void {
+    const input = event.target as HTMLInputElement | HTMLSelectElement;
+    const ingredient = this.currentRecipe.ingredients[index];
+    if (!ingredient || !this.canEditRecipeIngredient(ingredient)) return;
+
+    const quantity = field === 'quantity' ? Number(input.value) : ingredient.quantity;
+    let unit = ingredient.unit;
+    const unitPrice = field === 'unitPrice' ? Number(input.value) : ingredient.unitPrice;
+
+    try {
+      if (!input.value.trim()) throw new RangeError('Enter a valid quantity and price.');
+      if (field === 'unit') {
+        const selected = input.value;
+        if (selected !== 'kg' && selected !== 'gm' && selected !== 'ml' &&
+            selected !== 'ltr' && selected !== 'pc') {
+          throw new RangeError('Choose a valid ingredient unit.');
+        }
+        unit = selected;
+      }
+      const totalCost = this.priceCalculatorService.calculateIngredientCost(quantity, unit, {
+        marketPrice: unitPrice,
+        unit: ingredient.priceUnit || ''
+      });
+      Object.assign(ingredient, { quantity, unit, unitPrice, totalCost });
+      this.calculatePrice();
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      input.value = String(ingredient[field]);
+      this.uiStore.warning(error.message);
+    }
+  }
+
+  get costChartGradient(): string {
+    const breakdown = this.calculation?.breakdown;
+    if (!breakdown || breakdown.makingCost <= 0) return '#e2e8f0';
+    const ingredients = breakdown.ingredientSubtotal / breakdown.makingCost * 100;
+    const waste = ingredients + breakdown.wastage / breakdown.makingCost * 100;
+    const oil = waste + breakdown.oil / breakdown.makingCost * 100;
+    return `conic-gradient(#009af1 0% ${ingredients}%, #ffc900 ${ingredients}% ${waste}%, #ff7b13 ${waste}% ${oil}%, #8744ef ${oil}% 100%)`;
+  }
+
   calculatePrice(): void {
-    // Calculate oil cost if frying time is specified
+    if (this.oilConfigurationError) {
+      this.calculation = null;
+      return;
+    }
     if (this.fryingTimeMinutes > 0) {
       this.calculateOilCost();
+      this.currentRecipe.oilUsage = {
+        fryingTimeMinutes: this.fryingTimeMinutes,
+        oilCapacityLiters: this.oilCapacityLiters,
+        oilPricePer750ml: this.oilPricePer750ml,
+        oilUsageDays: this.oilUsageDays,
+        oilUsageHoursPerDay: this.oilUsageHoursPerDay,
+        calculatedOilCost: this.calculatedOilCost
+      };
     } else {
       this.calculatedOilCost = 0;
+      this.currentRecipe.oilUsage = undefined;
     }
 
-    // Update totals in recipe
-    this.currentRecipe.totalIngredientCost = this.currentRecipe.ingredients
-      .reduce((sum, ing) => sum + ing.totalCost, 0);
-
-    const wastage = (this.currentRecipe.totalIngredientCost * this.currentRecipe.overheadCosts.wastagePercentage) / 100;
-    this.currentRecipe.totalOverheadCost =
-      this.currentRecipe.overheadCosts.labourCharge +
-      this.currentRecipe.overheadCosts.rentAllocation +
-      this.currentRecipe.overheadCosts.electricityCharge +
-      wastage +
-      this.calculatedOilCost + // Add oil cost to overhead
-      this.currentRecipe.overheadCosts.miscellaneous;
-
-    this.currentRecipe.totalMakingCost = this.currentRecipe.totalIngredientCost + this.currentRecipe.totalOverheadCost;
-
-    const profitAmount = (this.currentRecipe.totalMakingCost * this.currentRecipe.profitMargin) / 100;
-    this.currentRecipe.suggestedSellingPrice = this.currentRecipe.totalMakingCost + profitAmount;
-
-    // Get detailed calculation
     this.calculation = this.priceCalculatorService.calculateRecipePrice(this.currentRecipe);
+    this.currentRecipe.totalIngredientCost = this.calculation.breakdown.ingredientSubtotal;
+    this.currentRecipe.totalOverheadCost = this.calculation.breakdown.overheadSubtotal;
+    this.currentRecipe.totalMakingCost = this.calculation.breakdown.makingCost;
+    this.currentRecipe.suggestedSellingPrice = this.calculation.breakdown.sellingPrice;
 
-    // Calculate price forecast
-    this.calculatePriceForecast();
   }
 
-  initializePriceForecast(): void {
-    if (!this.calculation) {
-      // Calculate first if not already calculated
-      this.calculatePrice();
+  get oilConfigurationError(): string | null {
+    if (!Number.isFinite(this.fryingTimeMinutes) || this.fryingTimeMinutes < 0) {
+      return 'Enter a valid non-negative frying time.';
     }
-
-    if (!this.calculation) return;
-
-    const makePrice = this.calculation.breakdown.makingCost;
-    const packagingCost = 0; // No default packaging cost
-    const onlineDeduction = this.defaultOnlineDeduction; // Default 44%
-    const onlineDiscount = 0; // Default 0%
-
-    // Calculate suggested prices with 25% profit margin
-    const suggestedPrice = this.calculation.breakdown.sellingPrice;
-    const shopPrice = suggestedPrice;
-    const shopDeliveryPrice = suggestedPrice + packagingCost;
-    const onlinePrice = suggestedPrice;
-    const webPrice = shopPrice;
-
-    // Use service to calculate profits
-    const profits = this.priceForecastService.calculateProfits({
-      makePrice,
-      packagingCost,
-      onlineDeduction,
-      onlineDiscount,
-      shopPrice,
-      shopDeliveryPrice,
-      onlinePrice,
-      webPrice,
-      updatedOnlinePrice: onlinePrice
-    });
-
-    this.priceForecast = {
-      packagingCost,
-      onlineDeduction,
-      onlineDiscount,
-      shopPrice,
-      shopDeliveryPrice,
-      onlinePrice,
-      webPrice,
-      onlinePayout: profits.onlinePayout,
-      onlineProfit: profits.onlineProfit,
-      offlineProfit: profits.offlineProfit,
-      takeawayProfit: profits.takeawayProfit,
-      webProfit: profits.webProfit
-    };
-  }
-
-  calculatePriceForecast(): void {
-    if (!this.calculation) return;
-
-    const makePrice = this.calculation.breakdown.makingCost;
-    const packagingCost = this.priceForecast?.packagingCost || 0; // No default packaging cost
-    const onlineDeduction = this.resolveOnlineDeduction(this.priceForecast?.onlineDeduction); // Default 44%
-    const onlineDiscount = this.priceForecast?.onlineDiscount || 0; // Default 0%
-
-    // Calculate suggested prices with 25% profit margin
-    const suggestedPrice = this.calculation.breakdown.sellingPrice;
-    const shopPrice = this.priceForecast?.shopPrice || suggestedPrice;
-    const shopDeliveryPrice = this.priceForecast?.shopDeliveryPrice || (suggestedPrice + packagingCost);
-    const onlinePrice = this.priceForecast?.onlinePrice || suggestedPrice;
-    const futureShopPrice = this.priceForecast?.futureShopPrice || shopPrice;
-    const webPrice = this.priceForecast?.webPrice || futureShopPrice || shopPrice;
-    const futureWebPrice = this.priceForecast?.futureWebPrice || futureShopPrice || shopPrice;
-
-    // Use service to calculate profits
-    const profits = this.priceForecastService.calculateProfits({
-      makePrice,
-      packagingCost,
-      onlineDeduction,
-      onlineDiscount,
-      shopPrice,
-      shopDeliveryPrice,
-      onlinePrice,
-      webPrice,
-      updatedOnlinePrice: onlinePrice
-    });
-
-    this.priceForecast = {
-      packagingCost,
-      onlineDeduction,
-      onlineDiscount,
-      shopPrice,
-      shopDeliveryPrice,
-      onlinePrice,
-      webPrice,
-      onlinePayout: profits.onlinePayout,
-      onlineProfit: profits.onlineProfit,
-      offlineProfit: profits.offlineProfit,
-      takeawayProfit: profits.takeawayProfit,
-      webProfit: profits.webProfit,
-      // Future prices
-      futureShopPrice,
-      futureOnlinePrice: this.priceForecast?.futureOnlinePrice || onlinePrice,
-      futureWebPrice,
-      futureShopProfit: 0,
-      futureOnlineProfit: 0,
-      futureWebProfit: 0
-    };
-
-    // Calculate future profits if future prices are set
-    this.updateFutureProfits();
-  }
-
-  updateFutureProfits(): void {
-    if (!this.priceForecast || !this.calculation) return;
-
-    const makePrice = this.calculation.breakdown.makingCost;
-    // Calculate future shop profit (Shop Price - Making Price)
-    if (this.priceForecast.futureShopPrice) {
-      this.priceForecast.futureShopProfit = this.priceForecast.futureShopPrice - makePrice;
+    if (this.fryingTimeMinutes > 0 && (
+      !Number.isFinite(this.oilCapacityLiters) || this.oilCapacityLiters <= 0 ||
+      !Number.isFinite(this.oilPricePer750ml) || this.oilPricePer750ml < 0 ||
+      !Number.isFinite(this.oilUsageDays) || this.oilUsageDays <= 0 ||
+      !Number.isFinite(this.oilUsageHoursPerDay) || this.oilUsageHoursPerDay <= 0
+    )) {
+      return 'Enter a valid oil capacity, price, usage days and hours before calculating.';
     }
-
-    // Calculate future online profit using the same formula as current prices
-    // Online Payout = (Online Price - Discount%) - Deduction%
-    // Online Profit = Online Payout - Making Price
-    if (this.priceForecast.futureOnlinePrice) {
-      const baseAmount = this.priceForecast.futureOnlinePrice;
-      const discountAmount = (baseAmount * this.priceForecast.onlineDiscount) / 100;
-      const afterDiscount = baseAmount - discountAmount;
-      const deductionAmount = (afterDiscount * this.priceForecast.onlineDeduction) / 100;
-      const futurePayout = Math.max(0, afterDiscount - deductionAmount);
-      this.priceForecast.futureOnlineProfit = Math.max(0, futurePayout - makePrice);
-    }
-
-    // Calculate future web profit (Web Price - Making Price)
-    if (this.priceForecast.futureWebPrice) {
-      this.priceForecast.futureWebProfit = this.priceForecast.futureWebPrice - makePrice;
-    }
-  }
-
-  updateForecastCalculation(): void {
-    if (this.priceForecast) {
-      this.calculatePriceForecast();
-      this.updateFutureProfits();
-    }
+    return null;
   }
 
   calculateOilCost(): void {
@@ -1575,275 +1793,18 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
 
   }
 
-  loadPriceForecastForMenuItem(): void {
-    if (!this.currentRecipe.menuItemName) return;
-
-    // Find menu item by name
-    const menuItem = this.menuItems.find(m =>
-      m.name.toLowerCase() === this.currentRecipe.menuItemName.toLowerCase()
-    );
-
-    if (!menuItem || !menuItem.id) return;
-
-    // Get price forecasts for this menu item
-    this.priceForecastService.getPriceForecastsByMenuItem(menuItem.id)
-      .pipe(takeUntil(this.destroy$))
-      .subscribe({
-        next: (forecasts) => {
-          if (forecasts && forecasts.length > 0) {
-            // Get the most recent forecast
-            const latestForecast = forecasts.sort((a, b) =>
-              new Date(b.lastUpdated).getTime() - new Date(a.lastUpdated).getTime()
-            )[0];
-
-            this.savedPriceForecast = latestForecast;
-
-            // Pre-populate forecast values if they exist
-            if (this.priceForecast) {
-              this.priceForecast.packagingCost = latestForecast.packagingCost;
-              this.priceForecast.onlineDeduction = this.resolveOnlineDeduction(latestForecast.onlineDeduction);
-              this.priceForecast.onlineDiscount = latestForecast.onlineDiscount;
-              this.priceForecast.shopPrice = latestForecast.shopPrice;
-              this.priceForecast.shopDeliveryPrice = latestForecast.shopDeliveryPrice;
-              this.priceForecast.onlinePrice = latestForecast.onlinePrice;
-              this.priceForecast.webPrice = latestForecast.webPrice || latestForecast.futureWebPrice || latestForecast.futureShopPrice || latestForecast.shopPrice;
-              this.priceForecast.futureWebPrice = latestForecast.futureWebPrice || latestForecast.futureShopPrice || latestForecast.shopPrice;
-              this.updateForecastCalculation();
-            }
-          } else {
-            this.savedPriceForecast = null;
-          }
-        },
-        error: (err) => {
-          console.error('Error loading price forecast:', err);
-        }
-      });
-  }
-
-  savePriceForecast(): void {
-    if (!this.calculation || !this.priceForecast) {
-      this.uiStore.warning('Please calculate the recipe price first.');
-      return;
-    }
-
-    if (!this.currentRecipe.menuItemName) {
-      this.uiStore.warning('Please enter a menu item name.');
-      return;
-    }
-
-    // Find menu item - don't use empty string for missing ID
-    let menuItem = this.menuItems.find(m =>
-      m.name.toLowerCase() === this.currentRecipe.menuItemName.toLowerCase()
-    );
-
-    const makePrice = this.calculation.breakdown.makingCost;
-
-    const forecastData: any = {
-      menuItemName: this.currentRecipe.menuItemName,
-      makePrice: makePrice,
-      packagingCost: this.priceForecast.packagingCost,
-      shopPrice: this.priceForecast.shopPrice,
-      shopDeliveryPrice: this.priceForecast.shopDeliveryPrice,
-      onlinePrice: this.priceForecast.onlinePrice,
-      webPrice: this.priceForecast.webPrice,
-      updatedShopPrice: this.priceForecast.shopPrice,
-      updatedOnlinePrice: this.priceForecast.onlinePrice,
-      onlineDeduction: this.priceForecast.onlineDeduction,
-      onlineDiscount: this.priceForecast.onlineDiscount,
-      payoutCalculation: this.priceForecast.onlinePayout,
-      onlinePayout: this.priceForecast.onlinePayout,
-      onlineProfit: this.priceForecast.onlineProfit,
-      offlineProfit: this.priceForecast.offlineProfit,
-      takeawayProfit: this.priceForecast.takeawayProfit,
-      webProfit: this.priceForecast.webProfit,
-      // Future pricing
-      futureShopPrice: this.priceForecast.futureShopPrice,
-      futureOnlinePrice: this.priceForecast.futureOnlinePrice,
-      futureWebPrice: this.priceForecast.futureWebPrice,
-      futureWebProfit: this.priceForecast.futureWebProfit,
-      isFinalized: false,
-      createdBy: 'Current User',
-      lastUpdatedBy: 'Current User'
-    };
-
-    // Only include menuItemId if menu item exists
-    if (menuItem?.id) {
-      forecastData.menuItemId = menuItem.id;
-    }
-
-    if (this.savedPriceForecast && this.savedPriceForecast.id) {
-      // Update existing forecast
-      // Add to history if values changed
-      const hasChanges =
-        this.savedPriceForecast.makePrice !== makePrice ||
-        this.savedPriceForecast.shopPrice !== this.priceForecast.shopPrice ||
-        this.savedPriceForecast.onlinePrice !== this.priceForecast.onlinePrice ||
-        this.savedPriceForecast.shopDeliveryPrice !== this.priceForecast.shopDeliveryPrice ||
-        this.savedPriceForecast.webPrice !== this.priceForecast.webPrice;
-
-      if (hasChanges) {
-        if (!this.priceChangeReason) {
-          this.priceChangeReason = prompt('Please provide a reason for the price change:') || 'Price updated';
-        }
-
-        forecastData.history = this.savedPriceForecast.history || [];
-        forecastData.history.push({
-          changeDate: getIstIsoString(),
-          changedBy: 'Current User',
-          makePrice: this.savedPriceForecast.makePrice,
-          packagingCost: this.savedPriceForecast.packagingCost,
-          shopPrice: this.savedPriceForecast.shopPrice,
-          shopDeliveryPrice: this.savedPriceForecast.shopDeliveryPrice,
-          onlinePrice: this.savedPriceForecast.onlinePrice,
-          webPrice: this.savedPriceForecast.webPrice,
-          updatedShopPrice: this.savedPriceForecast.updatedShopPrice,
-          updatedOnlinePrice: this.savedPriceForecast.updatedOnlinePrice,
-          onlineDeduction: this.savedPriceForecast.onlineDeduction,
-          onlineDiscount: this.savedPriceForecast.onlineDiscount,
-          payoutCalculation: this.savedPriceForecast.payoutCalculation,
-          onlinePayout: this.savedPriceForecast.onlinePayout,
-          onlineProfit: this.savedPriceForecast.onlineProfit,
-          offlineProfit: this.savedPriceForecast.offlineProfit,
-          takeawayProfit: this.savedPriceForecast.takeawayProfit,
-          webProfit: this.savedPriceForecast.webProfit,
-          changeReason: this.priceChangeReason
-        });
-      }
-
-      this.priceForecastService.updatePriceForecast(this.savedPriceForecast.id, forecastData)
-        .pipe(takeUntil(this.destroy$))
-        .subscribe({
-          next: (updated) => {
-            this.savedPriceForecast = updated;
-            this.priceChangeReason = '';
-
-            // Update menu item prices
-            this.updateMenuItemPricesFromForecast();
-
-            this.showAlert('✅ Price forecast updated successfully! Prices will be applied across all outlets.', 'success');
-          },
-          error: (err) => {
-            console.error('Error updating price forecast:', err);
-            this.showAlert('Failed to update price forecast', 'error');
-          }
-        });
-    } else {
-      // Create new forecast
-      forecastData.history = [];
-      this.priceForecastService.createPriceForecast(forecastData)
-        .pipe(takeUntil(this.destroy$))
-        .subscribe({
-          next: (created) => {
-            this.savedPriceForecast = created;
-
-            // Update menu item prices
-            this.updateMenuItemPricesFromForecast();
-
-            this.showAlert('✅ Price forecast saved successfully! Prices will be applied across all outlets.', 'success');
-          },
-          error: (err) => {
-            console.error('Error creating price forecast:', err);
-            this.showAlert('Failed to save price forecast', 'error');
-          }
-        });
-    }
-  }
-
-  updateMenuItemPricesFromForecast(): void {
-    if (!this.priceForecast || !this.calculation || !this.currentRecipe.menuItemName) return;
-
-    // Find the menu item by name
-    const menuItem = this.menuItems.find(m =>
-      m.name.toLowerCase() === this.currentRecipe.menuItemName.toLowerCase()
-    );
-
-    // Prepare price data with forecast prices
-    const priceData: any = {
-      name: this.currentRecipe.menuItemName,
-      makingPrice: this.calculation.breakdown.makingCost,
-      onlinePrice: this.priceForecast.onlinePrice,
-      webPrice: this.priceForecast.futureWebPrice || this.priceForecast.webPrice || this.priceForecast.futureShopPrice || this.priceForecast.shopPrice,
-      dineInPrice: this.priceForecast.shopPrice,
-      shopSellingPrice: this.priceForecast.shopPrice,
-      packagingCharge: this.priceForecast.packagingCost,
-      // Add future prices if set
-      futureShopPrice: this.priceForecast.futureShopPrice,
-      futureOnlinePrice: this.priceForecast.futureOnlinePrice
-    };
-
-    if (!menuItem || !menuItem.id) {
-      // Menu item doesn't exist, create it
-
-      // Set default category if available
-      if (this.menuItems.length > 0 && this.menuItems[0].categoryId) {
-        priceData.categoryId = this.menuItems[0].categoryId;
-      }
-
-      // Set default availability
-      priceData.isAvailable = true;
-
-      this.menuService.createMenuItem(priceData)
-        .pipe(takeUntil(this.destroy$))
-        .subscribe({
-          next: (created) => {
-            // Add to local menu items array
-            this.menuItems.push(created);
-            this.showAlert('Menu item created and prices synced!', 'success');
-          },
-          error: (err) => {
-            console.error('Error creating menu item:', err);
-            this.showAlert('Forecast saved but failed to create menu item', 'warning');
-            // Reload to ensure consistency after error
-            this.loadMenuItems();
-          }
-        });
-      return;
-    }
-
-    // Menu item exists, update it with forecast prices
-    const priceUpdate: any = {
-      ...this.buildMenuPriceUpdatePayload(menuItem, priceData),
-      futureShopPrice: priceData.futureShopPrice,
-      futureOnlinePrice: priceData.futureOnlinePrice
-    };
-
-    // Update the menu item
-    this.menuService.updateMenuItem(menuItem.id, priceUpdate)
-      .pipe(takeUntil(this.destroy$))
-      .subscribe({
-        next: (updated) => {
-          // Update local menu items array with server response
-          const index = this.menuItems.findIndex(m => m.id === menuItem.id);
-          if (index !== -1) {
-            this.menuItems[index] = { ...this.menuItems[index], ...updated };
-          }
-          this.showAlert('Menu prices synced successfully!', 'success');
-        },
-        error: (err) => {
-          console.error('Error updating menu item prices:', err);
-          this.syncRecipePricesFallback(
-            'Forecast saved and menu prices synced via fallback',
-            'Forecast saved but failed to sync menu prices'
-          );
-        }
-      });
-  }
-
-  viewPriceHistory(): void {
-    if (!this.savedPriceForecast || !this.savedPriceForecast.history || this.savedPriceForecast.history.length === 0) {
-      this.uiStore.warning('No price history available for this menu item.');
-      return;
-    }
-    this.showForecastHistoryModal = true;
-  }
-
-  closePriceHistoryModal(): void {
-    this.showForecastHistoryModal = false;
-  }
-
   saveCurrentRecipe(): void {
+    if (this.oilConfigurationError) {
+      this.uiStore.warning(this.oilConfigurationError);
+      return;
+    }
     if (!this.currentRecipe.menuItemName) {
       this.uiStore.warning('Please enter a menu item name.');
+      return;
+    }
+
+    if (!this.pricingAssumptionsValid) {
+      this.uiStore.warning('Enter percentages from 0 to less than 100 and non-negative fixed deductions.');
       return;
     }
 
@@ -1852,6 +1813,19 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
       return;
     }
 
+    const outletId = this.outletService.getSelectedOutletId();
+    if (!outletId) {
+      this.uiStore.warning('Select an outlet before saving a recipe.');
+      return;
+    }
+
+    const nutrition = this.currentRecipe.nutrition;
+    if (nutrition && Object.values(nutrition).some(value =>
+      value !== null && value !== undefined && (!Number.isFinite(value) || value < 0)
+    )) {
+      this.uiStore.warning('Nutrition values must be non-negative numbers.');
+      return;
+    }
 
     // Set menuItemId if the menu item exists
     const matchingMenuItem = this.menuItems.find(m =>
@@ -1866,9 +1840,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
       this.currentRecipe.dietaryType = this.normalizeDietaryType(this.currentRecipe.dietaryType);
     }
 
-    if (this.currentOutlet?.id) {
-      this.currentRecipe.outletId = this.currentOutlet.id;
-    }
+    this.currentRecipe.outletId = outletId;
 
     // Add oil usage data to recipe if frying time is specified
     if (this.fryingTimeMinutes > 0) {
@@ -1888,30 +1860,6 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     // Add preparation time to recipe
     this.currentRecipe.preparationTimeMinutes = this.preparationTimeMinutes;
 
-    // Add price forecast data to recipe if available
-    if (this.priceForecast) {
-      this.currentRecipe.priceForecast = {
-        packagingCost: this.priceForecast.packagingCost,
-        onlineDeduction: this.priceForecast.onlineDeduction,
-        onlineDiscount: this.priceForecast.onlineDiscount,
-        shopPrice: this.priceForecast.shopPrice,
-        shopDeliveryPrice: this.priceForecast.shopDeliveryPrice,
-        onlinePrice: this.priceForecast.onlinePrice,
-        webPrice: this.priceForecast.webPrice,
-        onlinePayout: this.priceForecast.onlinePayout,
-        onlineProfit: this.priceForecast.onlineProfit,
-        offlineProfit: this.priceForecast.offlineProfit,
-        takeawayProfit: this.priceForecast.takeawayProfit,
-        webProfit: this.priceForecast.webProfit,
-        futureShopPrice: this.priceForecast.futureShopPrice,
-        futureOnlinePrice: this.priceForecast.futureOnlinePrice,
-        futureWebPrice: this.priceForecast.futureWebPrice,
-        futureShopProfit: this.priceForecast.futureShopProfit,
-        futureOnlineProfit: this.priceForecast.futureOnlineProfit,
-        futureWebProfit: this.priceForecast.futureWebProfit
-      };
-    }
-
     // Add KPT data if available
     if (this.kptData) {
       this.currentRecipe.kptAnalysis = {
@@ -1925,151 +1873,30 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     }
 
 
+    const savedAssumptions = this.normalizePricingAssumptions(this.currentRecipe.pricingAssumptions);
     this.priceCalculatorService.saveRecipe(this.currentRecipe)
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: (savedRecipe) => {
-          this.currentRecipe = savedRecipe;
+          const returnedAssumptions = this.normalizePricingAssumptions(savedRecipe.pricingAssumptions);
+          this.currentRecipe = {
+            ...savedRecipe,
+            pricingAssumptions: returnedAssumptions
+          };
 
           // Reload recipes to update the list
           this.loadRecipes();
 
-          // Rely on backend sync endpoint to apply recipe-derived prices safely.
-          this.syncRecipePricesFallback(
-            'Recipe saved and menu prices synced',
-            'Recipe saved but failed to update menu prices'
-          );
-
-          // Save price forecast if present
-          if (this.priceForecast && this.calculation) {
-            this.savePriceForecast();
+          if (JSON.stringify(savedAssumptions) !== JSON.stringify(returnedAssumptions)) {
+            this.currentRecipe.pricingAssumptions = savedAssumptions;
+            this.showAlert('Recipe saved, but pricing assumptions were not saved by the API. Update or restart the API and save again.', 'error');
+          } else {
+            this.showAlert('Recipe saved. Live menu prices were not changed.', 'success');
           }
-
-          this.showAlert('Recipe saved successfully!', 'success');
         },
         error: (err) => {
           console.error('Error saving recipe:', err);
           this.showAlert('Failed to save recipe', 'error');
-        }
-      });
-  }
-
-  private buildMenuPriceUpdatePayload(menuItem: any, priceData: any): any {
-    const category = (menuItem?.category || menuItem?.categoryName || 'General').toString();
-    const payload: any = {
-      ...menuItem,
-      name: menuItem?.name || this.currentRecipe.menuItemName,
-      category,
-      description: menuItem?.description || '',
-      quantity: Number.isFinite(menuItem?.quantity) ? menuItem.quantity : 0,
-      isAvailable: typeof menuItem?.isAvailable === 'boolean' ? menuItem.isAvailable : true,
-      makingPrice: priceData.makingPrice,
-      onlinePrice: priceData.onlinePrice,
-      webPrice: priceData.webPrice,
-      dineInPrice: priceData.dineInPrice,
-      shopSellingPrice: priceData.shopSellingPrice,
-      packagingCharge: priceData.packagingCharge
-    };
-
-    // Preserve these only when present to avoid backend reference validation failures.
-    if (!payload.categoryId) {
-      delete payload.categoryId;
-      delete payload.subCategoryId;
-    }
-
-    return payload;
-  }
-
-  private syncRecipePricesFallback(successMessage: string, failureMessage: string): void {
-    this.menuService.syncRecipePrices()
-      .pipe(takeUntil(this.destroy$))
-      .subscribe({
-        next: (syncResult) => {
-          const updatedCount = syncResult?.updatedCount ?? 0;
-          this.showAlert(`${successMessage} (${updatedCount} menu item(s) synced)`, 'success');
-          this.loadMenuItems();
-        },
-        error: (syncErr) => {
-          console.error('Fallback recipe price sync failed:', syncErr);
-          this.showAlert(failureMessage, 'warning');
-          this.loadMenuItems();
-        }
-      });
-  }
-
-  updateMenuItemPrices(): void {
-    if (!this.calculation || !this.currentRecipe.menuItemName) return;
-
-    // Find the menu item by name
-    const menuItem = this.menuItems.find(m =>
-      m.name.toLowerCase() === this.currentRecipe.menuItemName.toLowerCase()
-    );
-
-    // Prepare price data
-    const priceData: any = {
-      name: this.currentRecipe.menuItemName,
-      makingPrice: this.calculation.breakdown.makingCost,
-      onlinePrice: this.priceForecast?.onlinePrice || this.calculation.breakdown.sellingPrice,
-      webPrice: this.priceForecast?.futureWebPrice
-        || this.priceForecast?.webPrice
-        || this.priceForecast?.futureShopPrice
-        || this.priceForecast?.shopPrice
-        || this.calculation.breakdown.sellingPrice,
-      dineInPrice: this.priceForecast?.shopPrice || this.calculation.breakdown.sellingPrice,
-      shopSellingPrice: this.priceForecast?.shopPrice || this.calculation.breakdown.sellingPrice,
-      packagingCharge: this.priceForecast?.packagingCost || 0
-    };
-
-    if (!menuItem || !menuItem.id) {
-      // Menu item doesn't exist, create it
-
-      // Set default category if available
-      if (this.menuItems.length > 0 && this.menuItems[0].categoryId) {
-        priceData.categoryId = this.menuItems[0].categoryId;
-      }
-
-      // Set default availability
-      priceData.isAvailable = true;
-
-      this.menuService.createMenuItem(priceData)
-        .pipe(takeUntil(this.destroy$))
-        .subscribe({
-          next: (created) => {
-            // Add to local menu items array
-            this.menuItems.push(created);
-            this.showAlert('Menu item created and prices set!', 'success');
-          },
-          error: (err) => {
-            console.error('Error creating menu item:', err);
-            this.showAlert('Recipe saved but failed to create menu item', 'warning');
-            // Reload to ensure consistency after error
-            this.loadMenuItems();
-          }
-        });
-      return;
-    }
-
-    // Menu item exists, update it with full object to pass validation
-    const priceUpdate = this.buildMenuPriceUpdatePayload(menuItem, priceData);
-
-    // Update the menu item
-    this.menuService.updateMenuItem(menuItem.id, priceUpdate)
-      .pipe(takeUntil(this.destroy$))
-      .subscribe({
-        next: (updated) => {
-          // Update local menu items array with server response
-          const index = this.menuItems.findIndex(m => m.id === menuItem.id);
-          if (index !== -1) {
-            this.menuItems[index] = { ...this.menuItems[index], ...updated };
-          }
-          this.showAlert('Menu prices updated successfully!', 'success');
-        },
-        error: (err) => {
-          console.error('Error updating menu item prices:', err);
-          this.syncRecipePricesFallback(
-            'Recipe saved and menu prices synced via fallback',
-            'Recipe saved but failed to update menu prices'
-          );
         }
       });
   }
@@ -2190,11 +2017,41 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     // Search in both regular ingredients and frozen items (converted to ingredients)
     this.selectedIngredient = this.filteredIngredients.find(ing => ing.id === ingredientId) || null;
 
-    // Auto-set unit based on ingredient
     if (this.selectedIngredient) {
-      this.ingredientUnit = this.selectedIngredient.unit;
-      // Auto-populate custom price with market price (can be overridden)
+      this.ingredientPriceUnit = this.selectedIngredient.unit;
       this.customIngredientPrice = this.selectedIngredient.marketPrice;
+      this.setCompatibleIngredientUnit();
+    } else {
+      this.ingredientPriceUnit = '';
+      this.customIngredientPrice = null;
+    }
+  }
+
+  get compatibleIngredientUnits(): typeof MEASUREMENT_UNITS {
+    if (!this.ingredientPriceUnit) return this.units;
+    return this.units.filter(unit =>
+      this.priceCalculatorService.areIngredientUnitsCompatible(unit.value, this.ingredientPriceUnit));
+  }
+
+  isStandardIngredientUnit(unit: string): boolean {
+    return this.units.some(option => option.value === unit);
+  }
+
+  onIngredientPriceUnitChange(unit: string): void {
+    if (unit === this.ingredientPriceUnit) return;
+    this.ingredientPriceUnit = unit;
+    this.customIngredientPrice = null;
+    this.setCompatibleIngredientUnit();
+  }
+
+  private setCompatibleIngredientUnit(): void {
+    const units = this.compatibleIngredientUnits;
+    const aliases: Record<string, string> = { g: 'gm', l: 'ltr', pcs: 'pc', dozen: 'pc' };
+    const priceUnit = this.ingredientPriceUnit.trim().toLowerCase();
+    const unit = units.find(option => option.value === (aliases[priceUnit] ?? priceUnit)) ?? units[0];
+    if (unit && (unit.value === 'kg' || unit.value === 'gm' || unit.value === 'ml' ||
+        unit.value === 'ltr' || unit.value === 'pc')) {
+      this.ingredientUnit = unit.value;
     }
   }
 

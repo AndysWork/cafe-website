@@ -48,7 +48,28 @@ export interface IngredientUsage {
   quantity: number; // Amount used
   unit: 'kg' | 'gm' | 'ml' | 'pc' | 'ltr';
   unitPrice: number; // Price per unit at time of calculation
+  priceUnit?: string;
   totalCost: number; // quantity * unitPrice (converted)
+}
+
+export interface PlatformPricingAssumptions {
+  deductionPercentage: number | null;
+  fixedDeduction: number | null;
+}
+
+export interface RecipePricingAssumptions {
+  targetMarginPercentage: number | null;
+  zomato: PlatformPricingAssumptions;
+  swiggy: PlatformPricingAssumptions;
+  aggregator: PlatformPricingAssumptions;
+}
+
+export interface RecipeSettings {
+  cafeTargetMargin: number | null;
+  aggregatorTargetMargin: number | null;
+  aggregatorDeductionPercentage: number | null;
+  foodCostThreshold: number | null;
+  opexThreshold: number | null;
 }
 
 export interface MenuItemRecipe {
@@ -72,6 +93,14 @@ export interface MenuItemRecipe {
   suggestedSellingPrice: number; // Making cost + profit
   actualSellingPrice?: number; // User can override
   notes?: string;
+  instructions?: string;
+  nutrition?: {
+    calories?: number | null;
+    proteinGrams?: number | null;
+    carbohydratesGrams?: number | null;
+    fatGrams?: number | null;
+  };
+  pricingAssumptions?: RecipePricingAssumptions;
   oilUsage?: {
     fryingTimeMinutes: number;
     oilCapacityLiters: number;
@@ -123,6 +152,7 @@ export interface PriceCalculation {
     rent: number;
     electricity: number;
     wastage: number;
+    oil: number;
     miscellaneous: number;
     overheadSubtotal: number;
     makingCost: number;

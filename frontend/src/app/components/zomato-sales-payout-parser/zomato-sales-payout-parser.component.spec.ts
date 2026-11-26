@@ -7,6 +7,8 @@ import {
   ZomatoSalesPayoutInsightsService
 } from '../../services/zomato-sales-payout-insights.service';
 import { UIStore } from '../../store/ui.store';
+import { MenuService } from '../../services/menu.service';
+import { OutletService } from '../../services/outlet.service';
 
 function report(): ZomatoSalesPayoutInsights {
   return {
@@ -57,6 +59,9 @@ describe('Zomato parser custom-date reports', () => {
   let service: jasmine.SpyObj<ZomatoSalesPayoutInsightsService>;
   let ui: jasmine.SpyObj<UIStore>;
   let snapshot: SavedInsightSnapshot;
+  let menu: jasmine.SpyObj<MenuService>;
+  let outletChanges: Subject<unknown>;
+  let outletId: string | null;
 
   beforeEach(async () => {
     snapshot = {
@@ -68,16 +73,47 @@ describe('Zomato parser custom-date reports', () => {
     );
     service.listSavedSnapshots.and.returnValue(of([snapshot]));
     ui = jasmine.createSpyObj<UIStore>('UIStore', ['warning', 'error', 'success']);
+    menu = jasmine.createSpyObj<MenuService>('MenuService', ['getAggregatorPriceReferences']);
+    menu.getAggregatorPriceReferences.and.returnValue(of([]));
+    outletChanges = new Subject();
+    outletId = 'outlet-a';
     await TestBed.configureTestingModule({
       imports: [ZomatoSalesPayoutParserComponent],
       providers: [
         { provide: ZomatoSalesPayoutInsightsService, useValue: service },
+        { provide: MenuService, useValue: menu },
+        { provide: OutletService, useValue: { selectedOutlet$: outletChanges, getSelectedOutletId: () => outletId } },
         { provide: UIStore, useValue: ui }
       ]
     }).compileComponents();
     fixture = TestBed.createComponent(ZomatoSalesPayoutParserComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  it('uses only unambiguous exact references for the selected outlet and clears them on outlet change', () => {
+    menu.getAggregatorPriceReferences.and.returnValue(of([
+      { menuItemId: '1', menuItemName: '  Tea ', aggregatorPrice: 120 },
+      { menuItemId: '2', menuItemName: 'Coffee', aggregatorPrice: 150 },
+      { menuItemId: '3', menuItemName: ' coffee ', aggregatorPrice: null }
+    ]));
+    outletChanges.next(null);
+    expect(menu.getAggregatorPriceReferences).toHaveBeenCalledWith('outlet-a');
+    expect(component.getAggregatorPriceReference('tea')).toBe(120);
+    expect(component.getAggregatorPriceReference('tea large')).toBeNull();
+    expect(component.getAggregatorPriceReference('COFFEE')).toBeNull();
+    outletId = null;
+    outletChanges.next(null);
+    expect(component.getAggregatorPriceReference('tea')).toBeNull();
+    expect(component.aggregatorReferencesError).toContain('Select an outlet');
+  });
+
+  it('reports reference loading failures instead of showing stale prices', () => {
+    component.aggregatorReferences = [{ menuItemId: '1', menuItemName: 'Tea', aggregatorPrice: 100 }];
+    menu.getAggregatorPriceReferences.and.returnValue(throwError(() => new Error('offline')));
+    outletChanges.next(null);
+    expect(component.getAggregatorPriceReference('Tea')).toBeNull();
+    expect(component.aggregatorReferencesError).toContain('Unable to load');
   });
 
   it('keeps date controls collapsed until the toolbar button is clicked', () => {
