@@ -10,9 +10,9 @@ describe('admin dashboard overview', () => {
   });
 
   it('builds total revenue from web sales and Zomato net payout, applying only fully covered report adjustments', () => {
-    const zomato = { ...online('2025-10-27T12:00:00+05:30', 300, 'Zomato', 'Z'), platformDeduction: 80 };
-    const sales = [online('2025-10-26T10:00:00+05:30', 200, 'Web Sales', 'W'), zomato,
-      online('2025-11-05T10:00:00+05:30', 999, 'Zomato', 'Out of range')];
+    const zomato = { ...online('2025-10-27T12:00:00+05:30', 300, 'Zomato', 'Z'), billSubTotal: 500, platformDeduction: 80 };
+    const sales = [{ ...online('2025-10-26T10:00:00+05:30', 200, 'Web Sales', 'W'), billSubTotal: 250 }, zomato,
+      { ...online('2025-11-05T10:00:00+05:30', 999, 'Zomato', 'Out of range'), billSubTotal: 1200 }];
     const adjustments = [
       { periodStart: '2025-10-26', periodEnd: '2025-11-01', additionalDeductions: 50, additionalAdditions: 10 },
       { periodStart: '2025-11-02', periodEnd: '2025-11-08', additionalDeductions: 70, additionalAdditions: 0 }
@@ -20,11 +20,12 @@ describe('admin dashboard overview', () => {
 
     const week = calculateRevenueBreakdown(sales, [], adjustments, '2025-10-26', '2025-11-01');
     expect(week.webSales).toBe(200);
-    expect(week.zomato).toEqual({ orders: 1, orderPayout: 300, platformDeductions: 80, additionalDeductions: 50,
+    expect(week.zomato).toEqual({ orders: 1, sales: 500, orderPayout: 300, platformDeductions: 80, additionalDeductions: 50,
       additionalAdditions: 10, netPayout: 260, reportsApplied: 1, partialReports: 0 });
     expect(week.total).toBe(460);
 
     const partial = calculateRevenueBreakdown(sales, [], adjustments, '2025-10-27', '2025-11-03');
+    expect(partial.zomato.sales).toBe(500);
     expect(partial.zomato.additionalDeductions).toBe(0);
     expect(partial.zomato.partialReports).toBe(2);
     expect(partial.total).toBe(300);

@@ -218,6 +218,11 @@ alongside the total across all selected sources, both on screen and in the CSV.
 Web/app includes dine-in, takeaway and phone orders; the source filter applies
 to every quantity column. Matched item names and categories are grouped together.
 
+The dashboard also shows **Total Zomato Sales** as the sum of recorded item
+subtotals for the selected period, before discounts and fees. This is separate
+from the net payout and is not added to revenue a second time. **Web Sales +
+Zomato Sales** combines recorded web sales with those Zomato item subtotals;
+it is not the net revenue figure.
 The dashboard's **Total Revenue** card and breakdown panel show
 `Total Revenue = Web Sales + Zomato Net Payout` (plus Swiggy, other online and
 recorded offline sales when present). Zomato Net Payout = order-level payouts −

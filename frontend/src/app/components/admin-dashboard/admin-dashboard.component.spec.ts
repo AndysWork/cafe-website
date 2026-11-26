@@ -92,6 +92,46 @@ describe('AdminDashboardComponent overview', () => {
     fixture.destroy();
   });
 
+  it('shows Zomato sales and net payout for the selected period, flagging partial report adjustments', () => {
+    const fixture = TestBed.createComponent(AdminDashboardComponent);
+    const component = fixture.componentInstance;
+    spyOn(component, 'loadDashboardData').and.callFake(() => component.refreshOverview());
+    const today = getIstDateString();
+    const tenDaysAgo = getIstInputDate(new Date(Date.parse(`${today}T00:00:00+05:30`) - 10 * 86400000));
+    component.onlineSales = [
+      { platform: 'Zomato', orderId: 'old', orderAt: tenDaysAgo, orderedItems: [], billSubTotal: 250,
+        packagingCharges: 0, discountAmount: 0, payout: 100, platformDeduction: 30 },
+      { platform: 'Zomato', orderId: 'today', orderAt: today, orderedItems: [], billSubTotal: 150,
+        packagingCharges: 0, discountAmount: 0, payout: 80, platformDeduction: 20 },
+      { platform: 'Web Sales', orderId: 'web-old', orderAt: tenDaysAgo, orderedItems: [], billSubTotal: 60,
+        packagingCharges: 0, discountAmount: 10, payout: 50, platformDeduction: 0 },
+      { platform: 'Web Sales', orderId: 'web-today', orderAt: today, orderedItems: [], billSubTotal: 100,
+        packagingCharges: 0, discountAmount: 25, payout: 75, platformDeduction: 0 },
+      { platform: 'Swiggy', orderId: 'other', orderAt: today, orderedItems: [], billSubTotal: 500,
+        packagingCharges: 0, discountAmount: 0, payout: 400, platformDeduction: 0 }
+    ];
+    component.zomatoAdjustments = [{ periodStart: tenDaysAgo, periodEnd: today, additionalDeductions: 25, additionalAdditions: 5 }];
+    component.isLoading = false;
+    component.refreshOverview();
+    fixture.detectChanges();
+
+    const summary = fixture.nativeElement.querySelector('.zomato-sales-summary') as HTMLElement;
+    const combined = fixture.nativeElement.querySelector('.combined-sales-summary') as HTMLElement;
+    const payout = fixture.nativeElement.querySelector('.rev-term.zomato') as HTMLElement;
+    expect(summary.textContent).toContain('₹400.00');
+    expect(combined.textContent).toContain('₹525.00');
+    expect(payout.textContent).toContain('₹160');
+
+    component.setPeriod('7');
+    fixture.detectChanges();
+    expect(summary.textContent).toContain('₹150.00');
+    expect(combined.textContent).toContain('₹225.00');
+    expect(payout.textContent).toContain('₹80');
+    expect(fixture.nativeElement.querySelector('.revenue-breakdown .data-note').textContent)
+      .toContain('weekly additional deductions are not included');
+    fixture.destroy();
+  });
+
   const sampleOrder = (overrides: Partial<Order> = {}): Order => ({
     id: 'tea-order', userId: 'customer', username: 'Customer', customerName: 'Asha',
     items: [{ menuItemId: 'tea', name: 'Tea', categoryName: 'Beverage', quantity: 2, price: 20, total: 40 }],

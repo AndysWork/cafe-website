@@ -58,6 +58,16 @@
         </article>
       </div>
       <section class="revenue-breakdown" aria-label="Total revenue breakdown">
+        <div class="zomato-sales-summary">
+          <span>Total Zomato Sales <small>(item subtotals before discounts and fees)</small></span>
+          <strong>₹{{ revenueBreakdown.zomato.sales | number:'1.2-2' }}</strong>
+          <small>{{ rangeLabel }} · {{ revenueBreakdown.zomato.orders }} orders</small>
+        </div>
+        <div class="zomato-sales-summary combined-sales-summary">
+          <span>Web Sales + Zomato Sales <small>(recorded web sales + Zomato item subtotals)</small></span>
+          <strong>₹{{ revenueBreakdown.webSales + revenueBreakdown.zomato.sales | number:'1.2-2' }}</strong>
+          <small>{{ rangeLabel }}</small>
+        </div>
         <div class="revenue-equation">
           <div class="rev-term"><span>Web Sales</span><strong>₹{{ revenueBreakdown.webSales | number:'1.0-0' }}</strong><small>{{ revenueBreakdown.webOrders }} app orders</small></div>
           <span class="rev-op" aria-hidden="true">+</span>

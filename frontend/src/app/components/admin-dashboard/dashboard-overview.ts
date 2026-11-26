@@ -29,6 +29,7 @@ export interface DashboardRevenueBreakdown {
   webOrders: number;
   zomato: {
     orders: number;
+    sales: number;
     orderPayout: number;
     platformDeductions: number;
     additionalDeductions: number;
@@ -57,7 +58,7 @@ export function calculateRevenueBreakdown(
   const inRange = (date: string) => date >= start && date <= end;
   const result: DashboardRevenueBreakdown = {
     webSales: 0, webOrders: 0, swiggyPayout: 0, otherOnline: 0, offlineSales: 0, total: 0,
-    zomato: { orders: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 }
+    zomato: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 }
   };
   for (const sale of onlineSales) {
     if (!inRange(dateKey(sale.orderAt))) continue;
@@ -66,6 +67,7 @@ export function calculateRevenueBreakdown(
     if (platform === 'web sales') { result.webSales += payout; result.webOrders++; }
     else if (platform === 'zomato') {
       result.zomato.orders++;
+      result.zomato.sales += Number(sale.billSubTotal) || 0;
       result.zomato.orderPayout += payout;
       result.zomato.platformDeductions += Number(sale.platformDeduction) || 0;
     } else if (platform === 'swiggy') result.swiggyPayout += payout;

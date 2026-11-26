@@ -47,6 +47,9 @@
   .command-kpis { display: grid; grid-template-columns: 1.15fr .85fr 1fr 1.2fr 1fr 1fr .95fr 1.2fr 1.2fr; gap: 7px; margin-bottom: 10px; }
   .collection-panel { margin-bottom: 10px; }
   .revenue-breakdown { margin-bottom: 10px; padding: 10px; border: 1px solid #e0e9fa; border-radius: 10px; background: linear-gradient(145deg, #fff, #effbf3); box-shadow: 0 2px 4px #265ca512; }
+  .zomato-sales-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 10px; margin-bottom: 9px; color: var(--muted); font-size: 10px; font-weight: 700; }
+  .zomato-sales-summary strong { color: var(--ink); font-size: 16px; }
+  .zomato-sales-summary small { font-size: 9px; font-weight: 400; }
   .revenue-equation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .rev-term { display: flex; flex-direction: column; gap: 2px; min-width: 110px; padding: 7px 10px; border: 1px solid #dce7f8; border-radius: 8px; background: #fff; }
   .rev-term span { font-size: 9px; font-weight: 700; color: var(--muted); }
