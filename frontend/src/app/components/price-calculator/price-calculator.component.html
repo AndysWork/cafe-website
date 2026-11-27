@@ -72,12 +72,12 @@
       <label>Food Cost Threshold (%)
         <input type="number" min="0" max="100" step="0.01" [(ngModel)]="settings.foodCostThreshold" [disabled]="recipeSettingsLoading">
       </label>
-      <label>Opex Threshold (%)
-        <input type="number" min="0" max="100" step="0.01" [(ngModel)]="settings.opexThreshold" [disabled]="recipeSettingsLoading">
+      <label>Opex Contribution (%)
+        <input type="number" min="0" max="99.99" step="0.01" [(ngModel)]="settings.opexThreshold" [disabled]="recipeSettingsLoading">
       </label>
     </div>
-    <p>Aggregator deduction is a percentage of selling price. Thresholds use Cafe selling price or estimated aggregator payout.</p>
-    <p *ngIf="recipeSettingsForm && !recipeSettingsValid" role="alert">Margins and deduction must be at least 0 and below 100%; thresholds must be between 0 and 100%.</p>
+    <p>Aggregator deduction is a percentage of selling price. Food cost threshold and planned Opex contribution use Cafe selling price or estimated aggregator payout. Opex contribution is not an allocation of actual expenses.</p>
+    <p *ngIf="recipeSettingsForm && !recipeSettingsValid" role="alert">Margins, deduction and Opex contribution must be at least 0 and below 100%; food cost threshold must be between 0 and 100%. Each target margin plus Opex contribution must be below 100%.</p>
     <button type="button" class="recipe-settings-save" (click)="saveRecipeSettings()" [disabled]="!recipeSettingsValid || recipeSettingsLoading">Save Recipe Settings</button>
   </section>
 
@@ -275,11 +275,18 @@
                 <tr *ngIf="currentRecipe.ingredients.length === 0"><td colspan="7">Add an ingredient to start the recipe.</td></tr>
                 <tr *ngFor="let ing of currentRecipe.ingredients; let i = index; trackBy: trackByIndex">
                   <td>{{ i + 1 }}</td>
-                  <td>{{ ing.ingredientName }} <small *ngIf="!canEditRecipeIngredient(ing)">Price unit missing or unsupported; remove and add again to edit.</small></td>
+                  <td>{{ ing.ingredientName }}
+                    <small *ngIf="ing.needsPricing || ing.totalCost == null || ing.unitPrice == null">Needs pricing: {{ ing.pricingWarning || 'Link an ingredient and enter its price.' }}</small>
+                    <select *ngIf="ing.needsPricing || ing.totalCost == null || ing.unitPrice == null" [attr.aria-label]="'Link ingredient for ' + ing.ingredientName" (change)="resolveRecipeIngredient(i, $event)">
+                      <option value="">Choose an ingredient to link...</option>
+                      <option *ngFor="let ingredient of allAvailableIngredients" [value]="ingredient.id">{{ ingredient.name }} ({{ ingredient.unit }})</option>
+                    </select>
+                    <small *ngIf="!ing.needsPricing && ing.totalCost != null && !canEditRecipeIngredient(ing)">Price unit missing or unsupported; remove and add again to edit.</small>
+                  </td>
                   <td><input type="number" min="0.001" step="any" [value]="ing.quantity" [disabled]="!canEditRecipeIngredient(ing)" [attr.aria-label]="'Quantity for ' + ing.ingredientName" (change)="updateRecipeIngredient(i, 'quantity', $event)"></td>
                   <td><select [ngModel]="ing.unit" [disabled]="!canEditRecipeIngredient(ing)" [attr.aria-label]="'Unit for ' + ing.ingredientName" (change)="updateRecipeIngredient(i, 'unit', $event)"><option *ngIf="ing.unit !== 'kg' && ing.unit !== 'gm' && ing.unit !== 'ml' && ing.unit !== 'ltr' && ing.unit !== 'pc'" [value]="ing.unit">{{ ing.unit }}</option><option *ngFor="let unit of units; trackBy: trackByIndex" [value]="unit.value">{{ unit.value }}</option></select></td>
-                  <td><div class="price-input"><input type="number" min="0" step="any" [value]="ing.unitPrice" [disabled]="!canEditRecipeIngredient(ing)" [attr.aria-label]="'Price for ' + ing.ingredientName" (change)="updateRecipeIngredient(i, 'unitPrice', $event)"><span *ngIf="ing.priceUnit">/{{ ing.priceUnit }}</span></div></td>
-                  <td>₹{{ing.totalCost | number:'1.2-2'}}</td>
+                  <td><div class="price-input"><input type="number" min="0" step="any" [value]="ing.unitPrice ?? ''" [disabled]="!canEditRecipeIngredient(ing)" [attr.aria-label]="'Price for ' + ing.ingredientName" (change)="updateRecipeIngredient(i, 'unitPrice', $event)"><span *ngIf="ing.priceUnit">/{{ ing.priceUnit }}</span></div></td>
+                  <td>{{ ing.needsPricing || ing.totalCost == null ? '—' : '₹' + (ing.totalCost | number:'1.2-2') }}</td>
                   <td><button type="button" class="ingredient-remove" (click)="removeIngredientFromRecipe(i)" [attr.aria-label]="'Remove ' + ing.ingredientName">×</button></td>
                 </tr>
               </tbody>
@@ -287,8 +294,9 @@
           </div>
           <div class="ingredients-total">
             <strong>Ingredients Subtotal:</strong>
-            <strong>₹{{currentRecipe.totalIngredientCost.toFixed(2)}}</strong>
+            <strong>{{ recipePricingError ? '—' : '₹' + currentRecipe.totalIngredientCost.toFixed(2) }}</strong>
           </div>
+          <p *ngIf="recipePricingError" role="status">{{ recipePricingError }}</p>
         </div>
         <section class="recipe-extra-card details-card" aria-label="Recipe details" *ngIf="recipeDetailsTab !== 'ingredients'">
             <div *ngIf="recipeDetailsTab === 'instructions'">
@@ -298,6 +306,17 @@
             <div *ngIf="recipeDetailsTab === 'notes'">
               <label for="recipe-notes">Notes (optional)</label>
               <textarea id="recipe-notes" [(ngModel)]="currentRecipe.notes" placeholder="Add notes about this recipe" class="form-textarea" rows="5"></textarea>
+              <details *ngIf="currentRecipe.studioSource as source">
+                <summary>Original AI recipe details</summary>
+                <p>{{ source.recipe.description }}</p>
+                <p>{{ source.request.cuisine }} · {{ source.request.category }} · {{ source.request.servings }} {{ source.request.yieldUnit }} · {{ source.recipe.yieldDescription }}</p>
+                <p>Concept: {{ source.request.concept }}</p>
+                <p>Dietary preferences: {{ source.request.dietaryTags.join(', ') }}. Tags: {{ source.recipe.tags.join(', ') }}</p>
+                <p>Method: {{ source.request.cookingMethod }}. Equipment: {{ source.request.equipment.join(', ') }}</p>
+                <p>Allergens: {{ source.recipe.allergens.join(', ') || 'None flagged by AI; verify independently.' }}</p>
+                <p *ngFor="let suggestion of source.recipe.substitutions">{{ suggestion.ingredient }} → {{ suggestion.replacement }}: {{ suggestion.reason }}</p>
+                <p>AI confidence: {{ source.recipe.confidence }}% (self-assessed, not verified). Model: {{ source.model }}</p>
+              </details>
             </div>
             <div *ngIf="recipeDetailsTab === 'nutrition'">
               <p>Enter values per serving manually. These are not calculated or verified from ingredients.</p>
@@ -595,8 +614,8 @@
               <span>{{ ingredient.ingredientName }}</span>
               <span>{{ ingredient.quantity * targetQuantity | number:'1.0-3' }} {{ ingredient.unit }}</span>
             </div>
-            <div><span>Total ingredient cost</span><strong>₹{{ currentRecipe.totalIngredientCost * targetQuantity | number:'1.2-2' }}</strong></div>
-            <div><span>Ingredient cost per item</span><strong>₹{{ currentRecipe.totalIngredientCost | number:'1.2-2' }}</strong></div>
+            <div><span>Total ingredient cost</span><strong>{{ recipePricingError ? '—' : '₹' + (currentRecipe.totalIngredientCost * targetQuantity | number:'1.2-2') }}</strong></div>
+            <div><span>Ingredient cost per item</span><strong>{{ recipePricingError ? '—' : '₹' + (currentRecipe.totalIngredientCost | number:'1.2-2') }}</strong></div>
           </div>
         </section>
 
@@ -616,6 +635,7 @@
             <div><span>Ingredients</span><strong>₹{{ cost.breakdown.ingredientSubtotal | number:'1.2-2' }}</strong></div>
             <div><span>Wastage ({{ currentRecipe.overheadCosts.wastagePercentage }}%)</span><strong>₹{{ cost.breakdown.wastage | number:'1.2-2' }}</strong></div>
             <div><span>Oil</span><strong>₹{{ cost.breakdown.oil | number:'1.2-2' }}</strong></div>
+            <div *ngIf="currentRecipe.studioDirectCosts"><span>Studio direct costs (packaging / extra fuel / other)</span><strong>₹{{ cost.breakdown.studioDirectCosts | number:'1.2-2' }}</strong></div>
             <div><span>Other overheads</span><strong>₹{{ cost.breakdown.labour + cost.breakdown.rent + cost.breakdown.electricity + cost.breakdown.miscellaneous | number:'1.2-2' }}</strong></div>
             <div class="cost-overview-total"><span>Total making cost</span><strong>₹{{ cost.breakdown.makingCost | number:'1.2-2' }}</strong></div>
           </div>
@@ -646,11 +666,11 @@
               </label>
               <div class="pricing-metrics">
                 <div><span>Food cost %</span><strong class="metric-badge food-badge" *ngIf="foodCost !== null && draftCafePrice && draftCafePrice > 0; else noMetric">{{ foodCost! / draftCafePrice * 100 | number:'1.1-1' }}%</strong></div>
-                <div><span>Estimated margin</span><strong class="metric-badge profit-badge" *ngIf="foodCost !== null && monthlyOpex && draftCafePrice && draftCafePrice > 0; else noMetric" [class.negative]="draftCafePrice - foodCost! - monthlyOpex.perItem < 0">{{ (draftCafePrice - foodCost! - monthlyOpex.perItem) / draftCafePrice * 100 | number:'1.1-1' }}%</strong></div>
+                <div><span>Opex contribution</span><strong *ngIf="cafeEstimate.opexContribution != null; else noMetric">₹{{ cafeEstimate.opexContribution | number:'1.2-2' }} ({{ opexContributionPercentage | number:'1.0-2' }}%)</strong></div>
+                <div><span>Estimated margin</span><strong class="metric-badge profit-badge" *ngIf="cafeEstimate.profit != null && cafeEstimate.payout! > 0; else noMetric" [class.negative]="cafeEstimate.profit! < 0">{{ cafeEstimate.profit! / cafeEstimate.payout! * 100 | number:'1.1-1' }}%</strong></div>
                 <div *ngIf="cafeTargetPrice !== null"><span>Target price</span><strong>₹{{ cafeTargetPrice | number:'1.2-2' }}</strong></div>
               </div>
               <p class="threshold-warning" *ngIf="exceedsThreshold(foodCost, draftCafePrice, recipeSettings?.foodCostThreshold)">Food cost exceeds the configured threshold.</p>
-              <p class="threshold-warning" *ngIf="exceedsThreshold(monthlyOpex?.perItem ?? null, draftCafePrice, recipeSettings?.opexThreshold)">Opex exceeds the configured threshold.</p>
             </div>
             <div class="platform-estimate aggregator-estimate">
               <h4><span aria-hidden="true">◆</span> Zomato &amp; Swiggy</h4>
@@ -665,7 +685,7 @@
               <div class="pricing-metrics">
                 <div><span>Estimated payout</span><strong *ngIf="aggregatorEstimate?.payout != null; else noMetric">₹{{ aggregatorEstimate!.payout | number:'1.2-2' }}</strong></div>
                 <div><span>Food cost / payout</span><strong class="metric-badge food-badge" *ngIf="foodCost !== null && aggregatorEstimate?.payout != null && aggregatorEstimate!.payout! > 0; else noMetric">{{ foodCost! / aggregatorEstimate!.payout! * 100 | number:'1.1-1' }}%</strong></div>
-                <div><span>Opex / payout</span><strong *ngIf="monthlyOpex && aggregatorEstimate?.payout != null && aggregatorEstimate!.payout! > 0; else noMetric">{{ monthlyOpex.perItem / aggregatorEstimate!.payout! * 100 | number:'1.1-1' }}%</strong></div>
+                <div><span>Opex contribution</span><strong *ngIf="aggregatorEstimate?.opexContribution != null; else noMetric">₹{{ aggregatorEstimate!.opexContribution | number:'1.2-2' }} ({{ opexContributionPercentage | number:'1.0-2' }}% of payout)</strong></div>
                 <div><span>Estimated profit</span><strong *ngIf="aggregatorEstimate?.profit != null; else noMetric">₹{{ aggregatorEstimate!.profit | number:'1.2-2' }}</strong></div>
                 <div><span>Margin / payout</span><strong class="metric-badge profit-badge" *ngIf="aggregatorEstimate?.profit != null && aggregatorEstimate!.payout! > 0; else noMetric" [class.negative]="aggregatorEstimate!.profit! < 0">{{ aggregatorEstimate!.profit! / aggregatorEstimate!.payout! * 100 | number:'1.1-1' }}%</strong></div>
                 <div *ngIf="aggregatorEstimate?.targetPrice != null"><span>Target price</span><strong>₹{{ aggregatorEstimate!.targetPrice | number:'1.2-2' }}</strong></div>
@@ -678,28 +698,19 @@
               </details>
               <p class="threshold-warning" *ngIf="aggregatorEstimate?.payout != null && aggregatorEstimate!.payout! <= 0">Payout must be positive to calculate percentages.</p>
               <p class="threshold-warning" *ngIf="exceedsThreshold(foodCost, aggregatorEstimate?.payout ?? null, recipeSettings?.foodCostThreshold)">Food cost exceeds the configured threshold.</p>
-              <p class="threshold-warning" *ngIf="exceedsThreshold(monthlyOpex?.perItem ?? null, aggregatorEstimate?.payout ?? null, recipeSettings?.opexThreshold)">Opex exceeds the configured threshold.</p>
             </div>
           </div>
           <ng-template #noMetric><strong class="metric-unavailable">—</strong></ng-template>
           <p *ngIf="!hasSelectedPricingOutlet">Select an outlet to manage prices.</p>
           <p *ngIf="hasSelectedPricingOutlet && !currentLinkedMenuItem">Link this recipe to an existing menu item to manage prices.</p>
-          <p *ngIf="monthlyOpexLoading" role="status">Loading monthly Opex...</p>
-          <p *ngIf="monthlyOpexError" role="alert">Monthly Opex: {{ monthlyOpexError }} <button type="button" (click)="loadMonthlyOpex()">Retry</button></p>
-          <p *ngIf="!monthlyOpex || !calculation">Food cost and monthly Opex are required for estimated profit, margin and target prices.</p>
+          <p *ngIf="contributionSettingsError" role="alert">{{ contributionSettingsError }} <button type="button" (click)="activeTab = 'settings'">Recipe Settings</button></p>
+          <p *ngIf="!calculation">Direct costs are required for estimated profit, margin and target prices.</p>
           <p *ngIf="!aggregatorEstimate">Set the global aggregator deduction to estimate payout.</p>
           <details class="pricing-explanation">
             <summary>About these estimates</summary>
             <p>Cafe Price applies to website, dine-in, takeaway and phone orders. The shared Aggregator Price is an internal reference and does not update platform prices.</p>
-            <p>Aggregator percentage deduction, target margins and thresholds are global Recipe Settings. Previously saved fixed deductions are not used. Aggregator cost percentages and margin use estimated payout; Cafe percentages use selling price. Estimates exclude recipe overheads, packaging, taxes and other unrecorded costs, and are not actual settlements or realized profit.</p>
-            <ng-container *ngIf="monthlyOpex as opex">
-              <p>Opex for {{ monthlyOpexPeriod }}: ₹{{ opex.perItem | number:'1.2-2' }} per item (₹{{ opex.total | number:'1.2-2' }} / {{ opex.units }} items). <span *ngIf="opex.usesExpected">Includes expected or default expenses.</span></p>
-              <details>
-                <summary>Expense categories and sources</summary>
-                <div *ngFor="let category of opex.categories">{{ category.label }}: ₹{{ category.amount | number:'1.2-2' }} ({{ category.source === 'default' ? 'default expected' : category.source }})</div>
-              </details>
-              <p>Zero actual expenses use expected amounts, including genuine zeros; missing records use defaults. Check that recorded sales cover the full month.</p>
-            </ng-container>
+            <p>Aggregator percentage deduction, target margins and thresholds are global Recipe Settings. Previously saved fixed deductions are not used. Aggregator cost percentages and margin use estimated payout; Cafe percentages use selling price. Estimates include any recorded Studio direct costs but exclude other recipe overheads, unrecorded packaging, taxes and other unrecorded costs, and are not actual settlements or realized profit.</p>
+            <p>Opex contribution is Cafe selling price or aggregator payout × the configured Opex percentage. Profit is the remaining amount after direct costs and that contribution. Target prices cover both shares and the target profit margin; target margin plus Opex contribution must be less than 100%. Historical expenses and sales are not used, and this contribution is not an actual operating expense.</p>
           </details>
           <ng-container *ngIf="pricingState as pricing">
             <p *ngIf="pricing.current.cafePrice === null" class="pricing-review">Review the existing prices before choosing the two prices. Nothing is migrated automatically.</p>
@@ -728,10 +739,10 @@
           <div class="profitability-grid">
             <div><span>Making cost</span><strong *ngIf="calculation as cost">₹{{ cost.breakdown.makingCost | number:'1.2-2' }}</strong><strong *ngIf="!calculation">—</strong></div>
             <div><span>Cafe Price</span><strong *ngIf="draftCafePrice">₹{{ draftCafePrice | number:'1.2-2' }}</strong><strong *ngIf="!draftCafePrice">—</strong></div>
-            <div><span>After food &amp; Opex</span><strong *ngIf="calculation && monthlyOpex && draftCafePrice">₹{{ draftCafePrice - calculation.breakdown.ingredientSubtotal - calculation.breakdown.wastage - calculation.breakdown.oil - monthlyOpex.perItem | number:'1.2-2' }}</strong><strong *ngIf="!calculation || !monthlyOpex || !draftCafePrice">—</strong></div>
-            <div><span>Margin on Cafe Price</span><strong *ngIf="calculation && monthlyOpex && draftCafePrice && draftCafePrice > 0">{{ (draftCafePrice - calculation.breakdown.ingredientSubtotal - calculation.breakdown.wastage - calculation.breakdown.oil - monthlyOpex.perItem) / draftCafePrice * 100 | number:'1.1-1' }}%</strong><strong *ngIf="!calculation || !monthlyOpex || !draftCafePrice || draftCafePrice <= 0">—</strong></div>
+            <div><span>After direct costs &amp; Opex contribution</span><strong *ngIf="cafeEstimate.profit != null">₹{{ cafeEstimate.profit | number:'1.2-2' }}</strong><strong *ngIf="cafeEstimate.profit == null">—</strong></div>
+            <div><span>Margin on Cafe Price</span><strong *ngIf="cafeEstimate.profit != null && cafeEstimate.payout! > 0">{{ cafeEstimate.profit! / cafeEstimate.payout! * 100 | number:'1.1-1' }}%</strong><strong *ngIf="cafeEstimate.profit == null">—</strong></div>
           </div>
-          <p>After food &amp; Opex excludes recipe overheads, packaging, taxes and other unrecorded costs.</p>
+          <p>After direct costs &amp; Opex includes any recorded Studio costs but excludes other recipe overheads, unrecorded packaging, taxes and other unrecorded costs.</p>
         </section>
 
         <details class="breakdown-content" *ngIf="calculation">
@@ -761,7 +772,7 @@
               <div class="breakdown-items">
                 <div class="breakdown-item" *ngFor="let ing of calculation.breakdown.ingredients; trackBy: trackByIndex">
                   <span class="item-name">{{ing.ingredientName}} ({{ing.quantity}} {{ing.unit}})</span>
-                  <span class="item-value">₹{{ing.totalCost.toFixed(2)}}</span>
+                  <span class="item-value">{{ ing.totalCost == null ? '—' : '₹' + ing.totalCost.toFixed(2) }}</span>
                 </div>
               </div>
             </div>
@@ -1026,8 +1037,8 @@
         <div class="recipe-card" *ngFor="let recipe of filteredRecipes; trackBy: trackByObjId">
           <div class="card-header"><h4>{{ recipe.menuItemName }}</h4><span class="category-badge">{{ getMenuItemCategory(recipe) }}</span></div>
           <div class="card-body"><div class="recipe-stats">
-            <div class="stat-item"><span class="stat-label">Making cost</span><span class="stat-value">₹{{ recipe.totalMakingCost | number:'1.2-2' }}</span></div>
-            <div class="stat-item"><span class="stat-label">Suggested price ({{ recipe.profitMargin }}% markup)</span><span class="stat-value selling">₹{{ recipe.suggestedSellingPrice | number:'1.2-2' }}</span></div>
+            <div class="stat-item"><span class="stat-label">Making cost</span><span class="stat-value">{{ recipeNeedsPricing(recipe) ? 'Needs pricing' : '₹' + (recipe.totalMakingCost | number:'1.2-2') }}</span></div>
+            <div class="stat-item"><span class="stat-label">Suggested price ({{ recipe.profitMargin }}% markup)</span><span class="stat-value selling">{{ recipeNeedsPricing(recipe) ? '—' : '₹' + (recipe.suggestedSellingPrice | number:'1.2-2') }}</span></div>
           </div></div>
           <div class="card-footer">
             <button type="button" class="btn-edit" (click)="loadRecipe(recipe)">Edit</button>
@@ -1040,7 +1051,7 @@
           <thead><tr><th>Recipe</th><th>Category</th><th>Making cost</th><th>Suggested price (markup)</th><th>Actions</th></tr></thead>
           <tbody><tr *ngFor="let recipe of filteredRecipes; trackBy: trackByObjId">
             <td>{{ recipe.menuItemName }}</td><td>{{ getMenuItemCategory(recipe) }}</td>
-            <td>₹{{ recipe.totalMakingCost | number:'1.2-2' }}</td><td>₹{{ recipe.suggestedSellingPrice | number:'1.2-2' }}</td>
+            <td>{{ recipeNeedsPricing(recipe) ? 'Needs pricing' : '₹' + (recipe.totalMakingCost | number:'1.2-2') }}</td><td>{{ recipeNeedsPricing(recipe) ? '—' : '₹' + (recipe.suggestedSellingPrice | number:'1.2-2') }}</td>
             <td><div class="table-actions"><button type="button" class="btn-edit" (click)="loadRecipe(recipe)" aria-label="Edit recipe">✏️</button><button type="button" class="btn-delete" (click)="deleteRecipe(recipe.id)" aria-label="Delete recipe">🗑️</button></div></td>
           </tr></tbody>
         </table>
@@ -1754,7 +1765,7 @@
                 <strong style="font-size: 0.95rem; color: #1e293b;">{{ recipe.menuItemName }}</strong>
                 <div style="font-size: 0.8rem; color: #64748b; margin-top: 0.25rem;">
                   <span>{{ recipe.ingredients.length }} ingredients</span>
-                  <span style="margin-left: 1rem;">Making Cost: ₹{{ recipe.totalMakingCost.toFixed(2) }}</span>
+                  <span style="margin-left: 1rem;">Making Cost: {{ recipeNeedsPricing(recipe) ? 'Needs pricing' : '₹' + recipe.totalMakingCost.toFixed(2) }}</span>
                 </div>
               </div>
               <span *ngIf="selectedRecipeToCopy?.id === recipe.id" style="color: #8b5cf6; font-size: 1.5rem;">✓</span>

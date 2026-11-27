@@ -7622,7 +7622,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
                     continue;
                 }
 
-                decimal totalIngredientCost = ingredientUsages.Sum(i => i.TotalCost);
+                decimal totalIngredientCost = ingredientUsages.Sum(i => i.TotalCost!.Value);
                 decimal wastageCost = Math.Round((totalIngredientCost * 5) / 100, 2); // 5% wastage
                 decimal totalOverheadCost = baseOverhead + wastageCost;
                 decimal totalMakingCost = totalIngredientCost + totalOverheadCost;

@@ -349,12 +349,17 @@ export class PriceCalculatorService {
   // ===== PRICE CALCULATION =====
 
   calculateRecipePrice(recipe: MenuItemRecipe): PriceCalculation {
+    if (recipe.ingredients.some(ingredient => ingredient.needsPricing || ingredient.unitPrice == null || ingredient.totalCost == null)) {
+      throw new RangeError('Resolve ingredients marked Needs pricing before calculating costs.');
+    }
     // Calculate total ingredient cost
-    const ingredientSubtotal = recipe.ingredients.reduce((sum, ing) => sum + ing.totalCost, 0);
+    const ingredientSubtotal = recipe.ingredients.reduce((sum, ing) => sum + ing.totalCost!, 0);
 
     // Calculate wastage
     const wastageAmount = (ingredientSubtotal * recipe.overheadCosts.wastagePercentage) / 100;
     const oil = recipe.oilUsage?.calculatedOilCost ?? 0;
+    const studioCosts = recipe.studioDirectCosts;
+    const studioDirectCosts = studioCosts ? studioCosts.packagingCost + studioCosts.fuelCost + studioCosts.otherCost : 0;
 
     // Calculate overhead costs
     const overheadSubtotal =
@@ -363,6 +368,7 @@ export class PriceCalculatorService {
       recipe.overheadCosts.electricityCharge +
       wastageAmount +
       oil +
+      studioDirectCosts +
       recipe.overheadCosts.miscellaneous;
 
     // Calculate making cost
@@ -385,6 +391,7 @@ export class PriceCalculatorService {
         electricity: recipe.overheadCosts.electricityCharge,
         wastage: wastageAmount,
         oil,
+        ...(studioCosts ? { studioDirectCosts } : {}),
         miscellaneous: recipe.overheadCosts.miscellaneous,
         overheadSubtotal,
         makingCost,

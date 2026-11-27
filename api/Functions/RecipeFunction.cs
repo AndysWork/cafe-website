@@ -63,10 +63,12 @@ namespace Cafe.Api.Functions
                     !IsValidPercentage(settings.AggregatorTargetMargin) ||
                     !IsValidPercentage(settings.AggregatorDeductionPercentage) ||
                     !IsValidThreshold(settings.FoodCostThreshold) ||
-                    !IsValidThreshold(settings.OpexThreshold))
+                    !IsValidPercentage(settings.OpexThreshold) ||
+                    settings.CafeTargetMargin + settings.OpexThreshold >= 100 ||
+                    settings.AggregatorTargetMargin + settings.OpexThreshold >= 100)
                 {
                     var invalid = req.CreateResponse(HttpStatusCode.BadRequest);
-                    await invalid.WriteAsJsonAsync(new { error = "Margins and deductions must be at least 0 and below 100%; thresholds must be between 0 and 100%." });
+                    await invalid.WriteAsJsonAsync(new { error = "Margins, deduction and Opex contribution must be at least 0 and below 100%; food cost threshold must be between 0 and 100%. Each target margin plus Opex contribution must be below 100%." });
                     return invalid;
                 }
                 var response = req.CreateResponse(HttpStatusCode.OK);
@@ -428,7 +430,13 @@ namespace Cafe.Api.Functions
                     return badRequest;
                 }
 
-                var ingredientSubtotal = recipe.Ingredients.Sum(ing => ing.TotalCost);
+                if (recipe.Ingredients.Any(ing => ing.NeedsPricing || !ing.UnitPrice.HasValue || !ing.TotalCost.HasValue))
+                {
+                    var incomplete = req.CreateResponse(HttpStatusCode.UnprocessableEntity);
+                    await incomplete.WriteAsJsonAsync(new { error = "Resolve ingredients marked Needs pricing before calculating costs." });
+                    return incomplete;
+                }
+                var ingredientSubtotal = recipe.Ingredients.Sum(ing => ing.TotalCost!.Value);
                 var wastageAmount = (ingredientSubtotal * recipe.OverheadCosts.WastagePercentage) / 100;
                 var oil = recipe.OilUsage?.CalculatedOilCost ?? 0;
 

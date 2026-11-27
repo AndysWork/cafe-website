@@ -1,0 +1,115 @@
+<button #openButton type="button" class="sop-button" (click)="open()" [disabled]="disabled">
+  {{ sop ? 'View saved SOP · English / বাংলা' : 'Generate SOP · English / বাংলা' }}
+</button>
+
+<div class="sop-overlay" *ngIf="opened">
+  <section #dialog class="sop-dialog" role="dialog" aria-modal="true" aria-labelledby="sop-title"
+    tabindex="-1" (keydown)="keepFocus($event)">
+    <header>
+      <div><h2 id="sop-title">Recipe SOP · English &amp; বাংলা</h2><p>{{ session.recipe.name }} · {{ model }}</p></div>
+      <button type="button" aria-label="Close SOP" (click)="close()" [disabled]="busy">×</button>
+    </header>
+    <p class="error" role="alert" *ngIf="error">{{ error }}</p>
+    <form *ngIf="editing" (ngSubmit)="generate()">
+      <p>Ingredients, quantities and original preparation steps stay unchanged. Confirm missing oven settings; AI will not invent them.</p>
+      <fieldset [disabled]="busy">
+        <div class="settings-grid">
+          <label>Maximum prep time (minutes)
+            <input type="number" name="maxPrep" [(ngModel)]="settings.maxPrepMinutes" min="1" max="120" required
+              [readonly]="session.request.maxPrepMinutes > 0">
+          </label>
+          <label>Cooking method
+            <input name="method" [(ngModel)]="settings.cookingMethod" maxlength="60" required
+              [readonly]="!!session.request.cookingMethod">
+          </label>
+        </div>
+        <div class="settings-grid oven-inputs" *ngIf="requiresOven">
+          <label>Oven temperature (°C)
+            <input type="number" name="temperature" [(ngModel)]="settings.ovenTemperatureCelsius" min="30" max="350" step="0.1" required>
+          </label>
+          <label>Oven mode
+            <select name="mode" [(ngModel)]="settings.ovenMode" required>
+              <option [ngValue]="null">Choose confirmed mode</option>
+              <option value="Convection">Convection / fan</option>
+              <option value="Conventional">Conventional / no fan</option>
+              <option value="Grill">Grill</option>
+            </select>
+          </label>
+          <label>Preheat time (minutes, 0 if none)
+            <input type="number" name="preheat" [(ngModel)]="settings.ovenPreheatMinutes" min="0"
+              [max]="settings.maxPrepMinutes" required>
+          </label>
+          <label>Oven cooking time (minutes)
+            <input type="number" name="cooking" [(ngModel)]="settings.ovenCookingMinutes" min="1"
+              [max]="settings.maxPrepMinutes" required>
+          </label>
+        </div>
+      </fieldset>
+      <p *ngIf="!configured" class="error">Configure OpenAI on the API server before generating an SOP.</p>
+      <p role="status">{{ busy ? 'Generating and saving both languages…' : validationError }}</p>
+      <div class="actions">
+        <button type="button" *ngIf="sop" (click)="editing = false; dialog.focus()" [disabled]="busy">Back to saved SOP</button>
+        <button type="submit" [disabled]="busy || !configured || !!validationError">
+          {{ busy ? 'Generating…' : sop ? 'Regenerate & save SOP' : 'Generate & save SOP' }}
+        </button>
+      </div>
+      <p class="hint">Generation uses OpenAI API billing. Viewing and printing a saved SOP does not call AI.</p>
+    </form>
+
+    <ng-container *ngIf="sop && !editing">
+      <div class="actions">
+        <button type="button" (click)="editing = true; dialog.focus()" [disabled]="!configured">Change settings / Regenerate</button>
+        <button type="button" (click)="print()">Print / Save PDF</button>
+      </div>
+      <p class="hint">Choose “Save as PDF” in the print dialog. Review both languages before kitchen use.</p>
+      <article #sopDocument class="sop-document">
+        <h1>{{ sop.recipeNameEnglish }}<br><span lang="bn">{{ sop.recipeNameBengali }}</span></h1>
+        <p class="document-meta">Saved {{ sop.generatedAt | date:'medium' }} · {{ sop.model }}</p>
+        <div class="language-pair">
+          <div lang="en">
+            <p><strong>Cooking method:</strong> {{ sop.settings.cookingMethod }}</p>
+            <p><strong>Maximum prep time:</strong> {{ sop.settings.maxPrepMinutes }} minutes</p>
+            <p><strong>Original estimated prep time:</strong> {{ sop.preparationMinutes }} minutes</p>
+          </div>
+          <div lang="bn">
+            <p><strong>রান্নার পদ্ধতি:</strong> {{ sop.cookingMethodBengali }}</p>
+            <p><strong>প্রস্তুতির সর্বোচ্চ সময়:</strong> {{ sop.settings.maxPrepMinutes }} মিনিট</p>
+            <p><strong>রেসিপির আনুমানিক প্রস্তুতির সময়:</strong> {{ sop.preparationMinutes }} মিনিট</p>
+          </div>
+        </div>
+        <h2>Ingredients &amp; quantities / <span lang="bn">উপকরণ ও পরিমাণ</span></h2>
+        <p>Per 1 {{ sop.yieldUnit }} · <span lang="bn">প্রতি 1 পরিবেশনের পরিমাণ। একাধিক পরিবেশনের জন্য একই অনুপাতে বাড়ান।</span></p>
+        <table>
+          <thead><tr><th>Ingredient</th><th lang="bn">উপকরণ</th><th>Quantity / <span lang="bn">পরিমাণ</span></th></tr></thead>
+          <tbody><tr *ngFor="let ingredient of sop.ingredients">
+            <td>{{ ingredient.englishName }}</td><td lang="bn">{{ ingredient.bengaliName }}</td>
+            <td>{{ ingredient.quantity }} {{ ingredient.unit }}</td>
+          </tr></tbody>
+        </table>
+        <section class="oven-settings" *ngIf="sop.settings.ovenMode">
+          <h2>Confirmed oven method / <span lang="bn">নিশ্চিত করা ওভেনের পদ্ধতি</span></h2>
+          <div class="language-pair">
+            <div lang="en">
+              <p>Set oven to {{ sop.settings.ovenTemperatureCelsius }}°C, {{ sop.settings.ovenMode }} mode.</p>
+              <p>Preheat: {{ sop.settings.ovenPreheatMinutes }} minutes (0 means no preheat).</p>
+              <p>Oven cooking: {{ sop.settings.ovenCookingMinutes }} minutes. Follow the preparation steps below.</p>
+            </div>
+            <div lang="bn">
+              <p>ওভেন {{ sop.settings.ovenTemperatureCelsius }}°C তাপমাত্রায়, {{ sop.ovenModeBengali }} মোডে সেট করুন।</p>
+              <p>আগে গরম করার সময়: {{ sop.settings.ovenPreheatMinutes }} মিনিট (0 হলে আগে গরম করার প্রয়োজন নেই)।</p>
+              <p>ওভেনে রান্নার সময়: {{ sop.settings.ovenCookingMinutes }} মিনিট। নিচের প্রস্তুতির ধাপগুলি অনুসরণ করুন।</p>
+            </div>
+          </div>
+        </section>
+        <h2>Preparation method / <span lang="bn">প্রস্তুতির পদ্ধতি</span></h2>
+        <ol><li *ngFor="let step of sop.steps">
+          <div class="language-pair"><p lang="en">{{ step.english }}</p><p lang="bn">{{ step.bengali }}</p></div>
+        </li></ol>
+        <footer class="review-note">
+          <p>AI-assisted translation. A responsible chef must verify both languages, oven settings, allergens and food-safety requirements before kitchen use. This SOP does not approve or publish a recipe.</p>
+          <p lang="bn">এটি AI-এর সহায়তায় অনুবাদ করা হয়েছে। রান্নাঘরে ব্যবহারের আগে দায়িত্বপ্রাপ্ত রাঁধুনিকে দুই ভাষার নির্দেশ, ওভেনের সেটিংস, অ্যালার্জেন ও খাদ্যনিরাপত্তার প্রয়োজনীয়তা যাচাই করতে হবে। এই SOP রেসিপি অনুমোদন বা প্রকাশ করে না।</p>
+        </footer>
+      </article>
+    </ng-container>
+  </section>
+</div>

@@ -1,0 +1,104 @@
+@baseUrl = http://localhost:7071/api
+@token = replace-with-your-local-admin-token
+@outletId = replace-with-an-outlet-id
+@sessionId = replace-with-a-generated-session-id
+@menuItemId = replace-with-a-menu-item-id-from-the-selected-outlet
+
+### Configuration (also works when OpenAI is not configured)
+GET {{baseUrl}}/ai-recipes/configuration
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+
+### Generate: creates a history entry, not a live menu item
+POST {{baseUrl}}/ai-recipes/generate
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+Content-Type: application/json
+
+{
+  "menuItemId": "{{menuItemId}}",
+  "concept": "Add peri peri flavour and house sauce",
+  "cuisine": "Indian",
+  "category": "Snacks & Starters",
+  "servings": 1,
+  "yieldUnit": "Plate",
+  "dietaryTags": ["Non-Vegetarian", "Spicy"],
+  "useInventory": true,
+  "maxPrepMinutes": 20,
+  "cookingMethod": "Tawa / Oven",
+  "equipment": ["Oven", "Deep Fryer"],
+  "wastagePercentage": 3,
+  "packagingCost": 0,
+  "fuelCost": 0,
+  "otherDirectCost": 0
+}
+
+### History (20 entries per page)
+GET {{baseUrl}}/ai-recipes?page=1&savedOnly=false
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+
+### Reopen
+GET {{baseUrl}}/ai-recipes/{{sessionId}}
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+
+### Save draft
+PUT {{baseUrl}}/ai-recipes/{{sessionId}}/draft
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+
+### Calculator handoff (includes unresolved ingredients marked Needs pricing)
+GET {{baseUrl}}/ai-recipes/{{sessionId}}/calculator
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+
+### Approve after human review; repeat requests do not duplicate the recipe
+POST {{baseUrl}}/ai-recipes/{{sessionId}}/approve
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+Content-Type: application/json
+
+{"reviewConfirmed": true}
+
+### Generate and save English/Bengali SOP (replace example oven values with kitchen-confirmed settings)
+POST {{baseUrl}}/ai-recipes/{{sessionId}}/sop
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+Content-Type: application/json
+
+{
+  "maxPrepMinutes": 20,
+  "cookingMethod": "Tawa / Oven",
+  "ovenTemperatureCelsius": 200,
+  "ovenMode": "Convection",
+  "ovenPreheatMinutes": 5,
+  "ovenCookingMinutes": 10
+}
+
+### Read saved SOP (404 if not generated or not in the selected outlet)
+GET {{baseUrl}}/ai-recipes/{{sessionId}}/sop
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+
+### Select an existing image from this outlet
+PUT {{baseUrl}}/ai-recipes/{{sessionId}}/image
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+Content-Type: application/json
+
+{"menuItemId": "replace-with-a-menu-item-id"}
+
+### Upload raw image bytes (replace the local image path)
+POST {{baseUrl}}/ai-recipes/{{sessionId}}/image
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+Content-Type: image/jpeg
+X-File-Name: recipe.jpg
+
+< ./recipe.jpg
+
+### Invalid ID: 400, no data from another outlet is exposed
+GET {{baseUrl}}/ai-recipes/00000000000000000000000x
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}

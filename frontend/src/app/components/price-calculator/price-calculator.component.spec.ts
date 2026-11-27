@@ -1,24 +1,30 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { of, Subject, throwError } from 'rxjs';
+import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { of, ReplaySubject, Subject, throwError } from 'rxjs';
 import { Ingredient } from '../../models/ingredient.model';
+import { Outlet } from '../../models/outlet.model';
 import { FrozenItemService } from '../../services/frozen-item.service';
 import { InventoryService } from '../../services/inventory.service';
 import { MenuPricingState, MenuService } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
-import { OperationalExpense, OperationalExpenseService } from '../../services/operational-expense.service';
+import { OperationalExpenseService } from '../../services/operational-expense.service';
 import { OrderService } from '../../services/order.service';
 import { OverheadCostService } from '../../services/overhead-cost.service';
 import { PriceCalculatorService } from '../../services/price-calculator.service';
 import { PriceForecastService } from '../../services/price-forecast.service';
 import { UIStore } from '../../store/ui.store';
 import { PriceCalculatorComponent } from './price-calculator.component';
+import { AiRecipeStudioService } from '../../services/ai-recipe-studio.service';
 
 describe('recipe cost calculation', () => {
   let service: PriceCalculatorService;
   let component: PriceCalculatorComponent;
   let warnings: jasmine.Spy;
   let menu: jasmine.SpyObj<MenuService>;
+  let outletChanges: ReplaySubject<Outlet | null>;
+  let studio: jasmine.SpyObj<AiRecipeStudioService>;
+  let routeSnapshot: { queryParamMap: ReturnType<typeof convertToParamMap> };
   const ingredient = (unit: Ingredient['unit'], marketPrice: number): Ingredient => ({
     id: 'ingredient', name: 'Ingredient', category: 'others', unit, marketPrice
   });
@@ -27,14 +33,19 @@ describe('recipe cost calculation', () => {
     warnings = jasmine.createSpy('warning');
     menu = jasmine.createSpyObj<MenuService>('MenuService', ['getMenuItems', 'getPricingState', 'savePricingDraft', 'publishPricingDraft']);
     menu.getMenuItems.and.returnValue(of([]));
+    outletChanges = new ReplaySubject<Outlet | null>(1);
+    studio = jasmine.createSpyObj<AiRecipeStudioService>('Studio', ['calculator']);
+    routeSnapshot = { queryParamMap: convertToParamMap({}) };
     TestBed.configureTestingModule({
       imports: [PriceCalculatorComponent],
       providers: [
+        { provide: ActivatedRoute, useValue: { snapshot: routeSnapshot } },
+        { provide: AiRecipeStudioService, useValue: studio },
         { provide: HttpClient, useValue: { get: () => of([]) } },
-        { provide: OutletService, useValue: { getSelectedOutletId: () => 'recipe-cost-test', selectedOutlet$: new Subject() } },
+        { provide: OutletService, useValue: { getSelectedOutletId: () => 'recipe-cost-test', selectedOutlet$: outletChanges } },
         { provide: UIStore, useValue: { warning: warnings } },
         { provide: InventoryService, useValue: {} },
-        { provide: OperationalExpenseService, useValue: { getOperationalExpenseByMonthYear: () => of(null) } },
+        { provide: OperationalExpenseService, useValue: { getOperationalExpensesByYear: () => of([]) } },
         { provide: OrderService, useValue: { getDashboardOrders: () => of([]) } },
         { provide: MenuService, useValue: menu },
         { provide: OverheadCostService, useValue: {} },
@@ -144,7 +155,7 @@ describe('recipe cost calculation', () => {
     expect(buttons[2].getAttribute('aria-current')).toBe('location');
   });
 
-  it('keeps the dietary selector enabled and reports Opex errors without a separate panel', () => {
+  it('keeps the dietary selector enabled and directs missing contribution settings to Recipe Settings', () => {
     const fixture = TestBed.createComponent(PriceCalculatorComponent);
     const editor = fixture.componentInstance;
     spyOn(editor, 'loadRecipeSettings');
@@ -156,7 +167,7 @@ describe('recipe cost calculation', () => {
     spyOn(editor, 'loadOutlets');
     spyOn(editor, 'loadCurrentOutlet');
     fixture.detectChanges();
-    editor.monthlyOpexError = 'Sales quantities are missing.';
+    editor.recipeSettings = { cafeTargetMargin: 40, aggregatorTargetMargin: 20, aggregatorDeductionPercentage: 50, foodCostThreshold: 35, opexThreshold: null };
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
     const dietary = root.querySelector<HTMLSelectElement>('#recipe-dietary-type')!;
@@ -164,11 +175,10 @@ describe('recipe cost calculation', () => {
     expect(getComputedStyle(dietary).opacity).toBe('1');
     expect(getComputedStyle(dietary).cursor).not.toBe('not-allowed');
     expect(root.querySelector('.monthly-opex')).toBeNull();
-    const retry = spyOn(editor, 'loadMonthlyOpex');
     const alert = root.querySelector<HTMLElement>('.pricing-card [role="alert"]')!;
-    expect(alert.textContent).toContain('Sales quantities are missing.');
+    expect(alert.textContent).toContain('Set an Opex contribution percentage');
     alert.querySelector('button')!.click();
-    expect(retry).toHaveBeenCalled();
+    expect(editor.activeTab).toBe('settings');
   });
 
   it('converts ingredient prices correctly in both directions', () => {
@@ -415,32 +425,57 @@ describe('recipe cost calculation', () => {
     expect(warnings).toHaveBeenCalledWith('Nutrition values must be non-negative numbers.');
   });
 
+  it('keeps the selected menu item ID when saving a recipe with duplicate menu names', () => {
+    component.menuItems = [
+      { id: 'first', name: 'Tea', categoryId: 'c', onlinePrice: 100 },
+      { id: 'second', name: 'Tea', categoryId: 'other', onlinePrice: 100 }
+    ];
+    component.currentRecipe.menuItemName = 'Tea';
+    component.currentRecipe.menuItemId = 'second';
+    component.currentRecipe.ingredients = [{
+      ingredientId: 'tea', ingredientName: 'Tea', quantity: 1, unit: 'pc',
+      unitPrice: 5, totalCost: 5
+    }];
+    const save = spyOn(service, 'saveRecipe').and.callFake(recipe => of(recipe));
+    spyOn(component, 'loadRecipes');
+    spyOn(component, 'showAlert');
+    component.saveCurrentRecipe();
+    expect(save).toHaveBeenCalled();
+    expect(save.calls.mostRecent().args[0].menuItemId).toBe('second');
+  });
+
   it('estimates platform payout and target price without double-counting recipe overheads', () => {
     component.selectedIngredient = ingredient('kg', 200);
     component.ingredientQuantity = 500;
     component.ingredientUnit = 'gm';
     component.addIngredientToRecipe();
-    component.monthlyOpex = { perItem: 40, total: 400, units: 10, categories: [], usesExpected: false };
     component.draftAggregatorPrice = 300;
     component.recipeSettings = { cafeTargetMargin: 30, aggregatorTargetMargin: 20, aggregatorDeductionPercentage: 25, foodCostThreshold: 40, opexThreshold: 10 };
     component.pricingAssumptions.aggregator.deductionPercentage = 50;
     component.pricingAssumptions.aggregator.fixedDeduction = 10;
 
-    expect(component.aggregatorEstimate).toEqual({ payout: 225, profit: 80, targetPrice: 241.67 });
+    expect(component.aggregatorEstimate).toEqual({ payout: 225, opexContribution: 22.5, profit: 97.5, targetPrice: 200 });
     component.pricingAssumptions.aggregator.fixedDeduction = null;
-    expect(component.aggregatorEstimate).toEqual({ payout: 225, profit: 80, targetPrice: 241.67 });
-    expect(component.cafeTargetPrice).toBe(207.15);
+    expect(component.aggregatorEstimate).toEqual({ payout: 225, opexContribution: 22.5, profit: 97.5, targetPrice: 200 });
+    expect(component.cafeTargetPrice).toBe(175);
     component.draftAggregatorPrice = null;
-    expect(component.aggregatorEstimate!.targetPrice).toBe(241.67);
-    component.monthlyOpex = null;
+    expect(component.aggregatorEstimate!.targetPrice).toBe(200);
+    component.recipeSettings.opexThreshold = null;
     expect(component.aggregatorEstimate!.targetPrice).toBeNull();
     component.recipeSettings.aggregatorTargetMargin = 75;
-    component.monthlyOpex = { perItem: 40, total: 400, units: 10, categories: [], usesExpected: false };
-    expect(component.aggregatorEstimate!.targetPrice).toBe(773.34);
+    component.recipeSettings.opexThreshold = 10;
+    expect(component.aggregatorEstimate!.targetPrice).toBe(933.34);
     component.recipeSettings.aggregatorDeductionPercentage = null;
     expect(component.aggregatorEstimate).toBeNull();
     component.recipeSettings.aggregatorDeductionPercentage = 0;
-    expect(component.aggregatorEstimate!.targetPrice).toBe(580);
+    expect(component.aggregatorEstimate!.targetPrice).toBe(700);
+    component.recipeSettings.aggregatorTargetMargin = 90;
+    expect(component.aggregatorEstimate!.targetPrice).toBeNull();
+    expect(component.contributionSettingsError).toContain('less than 100%');
+    component.recipeSettings.opexThreshold = 0;
+    component.draftCafePrice = 200;
+    expect(component.cafeEstimate.opexContribution).toBe(0);
+    expect(component.cafeEstimate.profit).toBe(95);
   });
 
   it('shows aggregator contributions and warnings relative to positive payout', () => {
@@ -459,7 +494,6 @@ describe('recipe cost calculation', () => {
     view.ingredientQuantity = 500;
     view.ingredientUnit = 'gm';
     view.addIngredientToRecipe();
-    view.monthlyOpex = { perItem: 40, total: 400, units: 10, categories: [], usesExpected: false };
     view.draftAggregatorPrice = 300;
     view.recipeSettings = { cafeTargetMargin: 30, aggregatorTargetMargin: 20, aggregatorDeductionPercentage: 25, foodCostThreshold: 40, opexThreshold: 15 };
     view.pricingAssumptions.aggregator.fixedDeduction = 10;
@@ -467,10 +501,11 @@ describe('recipe cost calculation', () => {
     const card = fixture.nativeElement.querySelector('.aggregator-estimate') as HTMLElement;
     const text = card.textContent!.replace(/\s+/g, ' ');
     expect(text).toContain('Food cost / payout46.7%');
-    expect(text).toContain('Opex / payout17.8%');
-    expect(text).toContain('Margin / payout35.6%');
+    expect(text).toContain('₹33.75');
+    expect(text).toContain('15% of payout');
+    expect(text).toContain('Margin / payout38.3%');
     expect(card.querySelector('input[aria-label*="fixed deduction"]')).toBeNull();
-    expect(card.querySelectorAll('.threshold-warning').length).toBe(2);
+    expect(card.querySelectorAll('.threshold-warning').length).toBe(1);
     view.draftAggregatorPrice = 0;
     fixture.detectChanges();
     expect(card.querySelectorAll('.metric-unavailable').length).toBe(5);
@@ -573,46 +608,110 @@ describe('recipe cost calculation', () => {
     expect(component.pricingAssumptions.zomato.deductionPercentage).toBe(25);
   });
 
-  it('loads the last closed month and ignores a cancelled outlet request', () => {
-    const keys = ['staffSalaries', 'rent', 'electricity', 'lpgCookingGas', 'water', 'internetCctv', 'localMarketing', 'emi'];
-    const expense: OperationalExpense = {
-      id: 'one', month: 1, year: 2026,
-      costInputs: keys.map(key => ({ key, label: key, actualValue: 10, expectedValue: 0 })),
-      totalOperationalCost: 80, notes: '', recordedBy: '', createdAt: '', updatedAt: '', transactionType: 'Cash'
+  it('loads once for an outlet and preserves edits when its metadata is refreshed', () => {
+    const outlet: Outlet = {
+      id: 'recipe-cost-test', outletCode: 'TEST', outletName: 'Test Cafe',
+      address: '', city: '', state: '', isActive: true,
+      settings: {
+        openingTime: '', closingTime: '', acceptsOnlineOrders: true,
+        acceptsDineIn: true, acceptsTakeaway: true, acceptsCounterSales: true, taxPercentage: 0
+      }
     };
-    const pending = new Subject<OperationalExpense>();
-    const expenseRequest = spyOn(TestBed.inject(OperationalExpenseService), 'getOperationalExpenseByMonthYear')
-      .and.returnValues(pending, of(expense));
-    const orders = spyOn(TestBed.inject(OrderService), 'getDashboardOrders').and.returnValue(of([]));
-    spyOn(TestBed.inject(HttpClient), 'get').and.returnValue(of({
-      unavailableSources: [], offlineSales: [],
-      onlineSales: [{ platform: 'Zomato', orderAt: '', payout: 0, orderedItems: [{ itemName: 'Tea', quantity: 2 }] }]
-    }));
-
-    component.loadMonthlyOpex();
-    expect(component.monthlyOpexLoading).toBeTrue();
-    component.loadMonthlyOpex();
-    expect(component.monthlyOpex!.perItem).toBe(40);
-    pending.next({ ...expense, costInputs: expense.costInputs.map(cost => ({ ...cost, actualValue: 100 })) });
-    pending.complete();
-    expect(component.monthlyOpex!.perItem).toBe(40);
-    const dates = component.monthlyOpexPeriod.split(' to ');
-    expect(dates[0].endsWith('-01')).toBeTrue();
-    expect(expenseRequest.calls.mostRecent().args).toEqual([Number(dates[0].slice(0, 4)), Number(dates[0].slice(5, 7))]);
-    expect(orders.calls.mostRecent().args).toEqual([dates[0], dates[1].replace(' IST', '')]);
+    outletChanges.next(outlet);
+    spyOn(component, 'loadRecipeSettings');
+    const ingredients = spyOn(component, 'loadIngredients');
+    const recipes = spyOn(component, 'loadRecipes');
+    spyOn(component, 'loadOutlets');
+    const inventory = spyOn(component, 'loadInventoryItems');
+    const overhead = spyOn(component, 'loadOverheadCosts');
+    const frozen = spyOn(component, 'loadFrozenItems');
+    const menuLoad = spyOn(component, 'loadMenuItems');
+    const expenses = spyOn(TestBed.inject(OperationalExpenseService), 'getOperationalExpensesByYear');
+    const orders = spyOn(TestBed.inject(OrderService), 'getDashboardOrders');
+    const dashboard = spyOn(TestBed.inject(HttpClient), 'get');
+    const reload = spyOn(service, 'reloadData');
+    component.ngOnInit();
+    component.currentRecipe.menuItemName = 'Unsaved recipe';
+    outletChanges.next({ ...outlet, outletName: 'Updated Cafe' });
+    expect(component.currentOutlet!.outletName).toBe('Updated Cafe');
+    expect(component.currentRecipe.menuItemName).toBe('Unsaved recipe');
+    for (const load of [ingredients, recipes, inventory, overhead, frozen, menuLoad, reload]) {
+      expect(load).toHaveBeenCalledTimes(1);
+    }
+    outletChanges.next({ ...outlet, id: 'another-outlet' });
+    expect(component.currentRecipe.menuItemName).toBe('');
+    expect(menuLoad).toHaveBeenCalledTimes(2);
+    expect(expenses).not.toHaveBeenCalled();
+    expect(orders).not.toHaveBeenCalled();
+    expect(dashboard).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(ingredients).toHaveBeenCalledTimes(1);
+    expect(recipes).toHaveBeenCalledTimes(1);
+    component.ngOnDestroy();
   });
 
-  it('uses default expected costs when the monthly expense record is missing', () => {
-    spyOn(TestBed.inject(OperationalExpenseService), 'getOperationalExpenseByMonthYear')
-      .and.returnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
-    spyOn(TestBed.inject(HttpClient), 'get').and.returnValue(of({
-      unavailableSources: [], offlineSales: [],
-      onlineSales: [{ platform: 'Zomato', orderAt: '', payout: 0, orderedItems: [{ itemName: 'Tea', quantity: 2 }] }]
-    }));
-    component.loadMonthlyOpex();
-    expect(component.monthlyOpexError).toBeNull();
-    expect(component.monthlyOpex!.perItem).toBe(73500);
-    expect(component.monthlyOpex!.categories.every(category => category.source === 'default')).toBeTrue();
+  it('includes imported Studio direct costs once in Cafe and Aggregator estimates', () => {
+    component.currentRecipe.ingredients = [{
+      ingredientId: 'paneer', ingredientName: 'Paneer', quantity: 100, unit: 'gm',
+      unitPrice: 1000, priceUnit: 'kg', totalCost: 100
+    }];
+    component.currentRecipe.overheadCosts = {
+      labourCharge: 0, rentAllocation: 0, electricityCharge: 0, wastagePercentage: 3, miscellaneous: 0
+    };
+    component.currentRecipe.studioDirectCosts = { packagingCost: 10, fuelCost: 2, otherCost: 3 };
+    component.recipeSettings = {
+      cafeTargetMargin: 40, aggregatorTargetMargin: 20, aggregatorDeductionPercentage: 50,
+      foodCostThreshold: null, opexThreshold: 20
+    };
+    component.calculatePrice();
+    expect(component.calculation!.breakdown.makingCost).toBe(118);
+    expect(component.foodCost).toBe(103);
+    expect(component.directCost).toBe(118);
+    expect(component.cafeTargetPrice).toBe(295);
+    expect(component.aggregatorEstimate!.targetPrice).toBe(393.34);
+  });
+
+  it('loads all handoff fields and keeps unresolved lines unavailable until linked', () => {
+    const recipe = {
+      ...component.getEmptyRecipe(), menuItemName: 'AI paneer bites',
+      instructions: '1. Grill paneer.', notes: 'AI-assisted.', preparationTimeMinutes: 15,
+      imageUrl: 'https://example.invalid/recipe.webp', nutrition: { calories: 300 },
+      studioDirectCosts: { packagingCost: 10, fuelCost: 2, otherCost: 3 },
+      ingredients: [{ ingredientId: '', ingredientName: 'Paneer', quantity: 100, unit: 'gm' as const,
+        unitPrice: null, totalCost: null, needsPricing: true, pricingWarning: 'No local price found.' }]
+    };
+    routeSnapshot.queryParamMap = convertToParamMap({ studioRecipe: 'studio-one' });
+    studio.calculator.and.returnValue(of(recipe));
+    outletChanges.next({
+      id: 'recipe-cost-test', outletCode: 'TEST', outletName: 'Test Cafe', address: '', city: '', state: '', isActive: true,
+      settings: { openingTime: '', closingTime: '', acceptsOnlineOrders: true, acceptsDineIn: true,
+        acceptsTakeaway: true, acceptsCounterSales: true, taxPercentage: 0 }
+    });
+    for (const method of ['loadRecipeSettings', 'loadIngredients', 'loadRecipes', 'loadOutlets',
+      'loadInventoryItems', 'loadOverheadCosts', 'loadFrozenItems', 'loadMenuItems'] as const) {
+      spyOn(component, method);
+    }
+    spyOn(service, 'reloadData');
+    component.ngOnInit();
+    expect(studio.calculator).toHaveBeenCalledOnceWith('studio-one');
+    expect(component.currentRecipe.instructions).toBe(recipe.instructions);
+    expect(component.currentRecipe.nutrition?.calories).toBe(300);
+    expect(component.preparationTimeMinutes).toBe(15);
+    expect(component.currentRecipe.imageUrl).toBe(recipe.imageUrl);
+    expect(component.currentRecipe.studioDirectCosts).toEqual(recipe.studioDirectCosts);
+    expect(component.currentRecipe.ingredients[0].quantity).toBe(100);
+    expect(component.calculation).toBeNull();
+    expect(component.recipePricingError).toContain('Needs pricing');
+    expect(() => service.calculateRecipePrice(component.currentRecipe)).toThrowError(/Needs pricing/);
+    component.ingredients = [{ ...ingredient('kg', 1000), id: 'paneer', name: 'Paneer' }];
+    const select = document.createElement('select');
+    select.add(new Option('Paneer', 'paneer'));
+    select.addEventListener('change', event => component.resolveRecipeIngredient(0, event));
+    select.dispatchEvent(new Event('change'));
+    expect(component.currentRecipe.ingredients[0].needsPricing).toBeFalse();
+    expect(component.currentRecipe.ingredients[0].totalCost).toBe(100);
+    expect(component.calculation).not.toBeNull();
+    component.ngOnDestroy();
   });
 
   it('identifies expected categories supplied by normalization as defaults', () => {

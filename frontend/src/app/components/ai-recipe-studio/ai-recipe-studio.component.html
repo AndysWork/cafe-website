@@ -1,0 +1,148 @@
+<svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <defs>
+    <symbol id="studio-spark" viewBox="0 0 24 24"><path d="m12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/><path d="M3 2v4M1 4h4M21 18v4M19 20h4"/></symbol>
+    <symbol id="studio-gear" viewBox="0 0 24 24"><path d="m9 3 1-2h4l1 2 3 2 2 1 2 4-2 2v3l-1 3-3 1-2 3h-4l-2-3-3-1-2-3v-3L1 10l2-4 3-1Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="studio-pencil" viewBox="0 0 24 24"><path d="m16 3 5 5-12 12-6 1 1-6Z"/><path d="m13 6 5 5M3 21l5-5"/></symbol>
+    <symbol id="studio-bowl" viewBox="0 0 24 24"><path d="M3 10h18c0 8-4 10-9 10S3 18 3 10ZM2 6h20M7 3h10M6 22h12"/></symbol>
+    <symbol id="studio-chef" viewBox="0 0 24 24"><path d="M6 13a5 5 0 0 1-2-9 5 5 0 0 1 8-1 5 5 0 0 1 8 1 5 5 0 0 1-2 9v8H6Z"/><path d="M6 17h12M10 8v5M14 8v5"/></symbol>
+    <symbol id="studio-file" viewBox="0 0 24 24"><path d="M5 2h10l4 4v16H5Z"/><path d="M14 2v5h5M8 11h8M8 15h8M8 19h5"/></symbol>
+    <symbol id="studio-history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l3 2"/></symbol>
+    <symbol id="studio-chart" viewBox="0 0 24 24"><path d="M3 3v18h18M6 15l5-6 4 3 6-7M17 5h4v4"/></symbol>
+    <symbol id="studio-alert" viewBox="0 0 24 24"><path d="m12 2 10 19H2Z"/><path d="M12 8v5M12 17h.01"/></symbol>
+    <symbol id="studio-box" viewBox="0 0 24 24"><path d="m12 2 10 5v11l-10 5-10-5V7Z"/><path d="m2 7 10 5 10-5M12 12v11M7 4l10 5"/></symbol>
+    <symbol id="studio-refresh" viewBox="0 0 24 24"><path d="M3 11a9 9 0 0 1 15-7l3 3M21 2v5h-5M21 13A9 9 0 0 1 6 20l-3-3M3 22v-5h5"/></symbol>
+    <symbol id="studio-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m7 12 3 3 7-8"/></symbol>
+    <symbol id="studio-calc" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 11h1M12 11h1M16 11h1M8 15h1M12 15h1M16 15h1M8 19h1M12 19h1M16 19h1"/></symbol>
+    <symbol id="studio-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="m12 12 10-10M16 2h6v6"/></symbol>
+    <symbol id="studio-nutrition" viewBox="0 0 24 24"><path d="M3 12h4v10H3ZM10 6h4v16h-4ZM17 2h4v20h-4Z"/></symbol>
+  </defs>
+</svg>
+
+<main class="studio">
+  <header class="studio-header">
+    <div class="brand">
+      <svg class="brand-icon"><use href="#studio-spark"/></svg>
+      <div><div class="brand-title"><h1>AI Recipe Studio</h1><span class="powered">✧ Powered by AI</span></div>
+        <p>Generate new cafe recipes, optimize cost, and create menu-ready recipes for {{ outletName }}.</p>
+      </div>
+    </div>
+    <nav class="header-actions" aria-label="AI recipe actions">
+      <button type="button" class="button light" (click)="openHistory('saved')" [disabled]="!outletId || !!busy"><svg><use href="#studio-file"/></svg>My AI Recipes</button>
+      <button type="button" class="button light" (click)="openHistory('history')" [disabled]="!outletId || !!busy"><svg><use href="#studio-history"/></svg>AI History</button>
+      <button type="button" class="button lime" (click)="newRecipe()" [disabled]="!!busy"><span class="plus">＋</span>Create with AI</button>
+    </nav>
+  </header>
+
+  <div class="notice" *ngIf="!outletId" role="status">Select an outlet to start your recipe.</div>
+  <div class="notice error" *ngIf="error" role="alert">{{ error }} <button type="button" (click)="loadConfiguration()" *ngIf="!configuration && !loading">Retry</button></div>
+  <div class="notice" *ngIf="loading" role="status">Loading Recipe Settings and outlet data…</div>
+  <div class="notice" *ngIf="configuration && !configuration.aiConfigured" role="status">OpenAI is not configured on the API server. Configure OpenAI__ApiKey to enable generation. Drafts and history remain available.</div>
+
+  <div class="studio-grid">
+    <section class="panel configuration-panel" aria-labelledby="configuration-title">
+      <header class="panel-heading"><svg><use href="#studio-gear"/></svg><div><h2 id="configuration-title">Recipe Configuration</h2><p>Tell AI what you want to create</p></div></header>
+      <form (ngSubmit)="generate()" #recipeForm="ngForm">
+        <fieldset [disabled]="!!busy || loading">
+          <label for="studio-menu-item">Menu Item <span class="required">*</span></label>
+          <select #menuItemInput id="studio-menu-item" name="menuItemId" [(ngModel)]="form.menuItemId" (ngModelChange)="selectMenuItem()" required>
+            <option value="">Choose an existing menu item</option>
+            <option *ngFor="let item of menuItems" [value]="item.id">{{ item.name }}{{ item.categoryName ? ' · ' + item.categoryName : '' }}</option>
+          </select>
+          <p class="menu-hint" *ngIf="!menuItems.length && !loading">No menu items found for this outlet.</p>
+          <label class="concept-label" for="studio-concept">Recipe Concept <span class="optional">(optional)</span></label>
+          <div class="concept-field"><textarea id="studio-concept" name="concept" [(ngModel)]="form.concept" maxlength="250" placeholder="Add flavour, preparation or other guidance for this menu item."></textarea><small>{{ form.concept.length }} / 250</small></div>
+          <div class="field-grid">
+            <label>Cuisine<select name="cuisine" [(ngModel)]="form.cuisine"><option *ngFor="let cuisine of cuisines">{{ cuisine }}</option></select></label>
+            <label>Category<select name="category" [(ngModel)]="form.category"><option *ngFor="let category of categories">{{ category }}</option></select></label>
+            <div><label for="studio-servings">Servings / Yield</label><div class="segmented"><input id="studio-servings" name="servings" type="number" min="1" max="100" required [(ngModel)]="form.servings"><select name="yieldUnit" aria-label="Yield unit" [(ngModel)]="form.yieldUnit"><option>Plate</option><option>Bowl</option><option>Piece</option><option>Glass</option></select></div></div>
+            <label>Target Margin <span class="info" title="Cafe target margin; Aggregator margin comes from Recipe Settings.">ⓘ</span><div class="percent-field"><input name="cafeTargetMargin" type="number" min="0" max="99.99" step="0.1" [(ngModel)]="form.cafeTargetMargin" placeholder="Set globally"><span>%</span></div></label>
+          </div>
+          <div class="tag-section"><h3>Dietary Tags</h3><div class="tag-options"><button *ngFor="let tag of dietaryTags" type="button" class="diet-tag" [class.selected]="form.dietaryTags.includes(tag)" [attr.aria-pressed]="form.dietaryTags.includes(tag)" (click)="toggleTag(tag)"><span>{{ form.dietaryTags.includes(tag) ? '✓' : '○' }}</span>{{ tag }}</button></div></div>
+          <label class="inventory-toggle"><span><svg><use href="#studio-spark"/></svg><strong>Use Available Inventory</strong><small>Prefer ingredients that are currently in stock</small></span><input name="useInventory" type="checkbox" class="switch" [(ngModel)]="form.useInventory"></label>
+          <div class="constraints"><h3><svg><use href="#studio-chef"/></svg>Preparation Constraints</h3>
+            <div class="field-grid">
+              <label>Max Prep Time<select name="maxPrepMinutes" [(ngModel)]="form.maxPrepMinutes"><option *ngFor="let minutes of prepLimits" [ngValue]="minutes">≤ {{ minutes }} minutes</option></select></label>
+              <label>Cooking Method<select name="cookingMethod" [(ngModel)]="form.cookingMethod"><option *ngFor="let method of methods">{{ method }}</option></select></label>
+            </div>
+            <h4>Equipment Available</h4><div class="equipment-options" role="group" aria-label="Equipment available"><button *ngFor="let item of equipmentOptions" type="button" [class.chosen]="form.equipment.includes(item)" [attr.aria-pressed]="form.equipment.includes(item)" (click)="toggleEquipment(item)">{{ item }} <span>{{ form.equipment.includes(item) ? '×' : '+' }}</span></button></div>
+          </div>
+          <details class="cost-assumptions"><summary>Direct cost assumptions</summary><p>Per item. Enter packaging and incremental fuel or utilities directly incurred by preparing this item.</p>
+            <div class="field-grid">
+              <label>Wastage (%)<input name="wastagePercentage" type="number" min="0" max="100" required [(ngModel)]="form.wastagePercentage"></label>
+              <label>Packaging (₹)<input name="packagingCost" type="number" min="0" max="100000" step="0.01" required [(ngModel)]="form.packagingCost"></label>
+              <label>Extra fuel / utilities (₹)<input name="fuelCost" type="number" min="0" max="100000" step="0.01" required [(ngModel)]="form.fuelCost"></label>
+              <label>Other direct cost (₹)<input name="otherDirectCost" type="number" min="0" max="100000" step="0.01" required [(ngModel)]="form.otherDirectCost"></label>
+            </div>
+          </details>
+          <button class="button lime generate-button" type="submit" [disabled]="!canGenerate || recipeForm.invalid"><svg [class.spinning]="busy === 'generate'"><use href="#studio-spark"/></svg>{{ busy === 'generate' ? 'Creating your recipe…' : 'Generate Recipe with AI' }}</button>
+        </fieldset>
+      </form>
+    </section>
+
+    <section class="panel generated-panel" aria-labelledby="generated-title" [attr.aria-busy]="busy === 'generate'">
+      <header class="panel-heading"><svg><use href="#studio-pencil"/></svg><h2 id="generated-title">AI Generated Recipe</h2><span class="generated-badge" *ngIf="session">✓ Generated in {{ session.generationMilliseconds / 1000 | number:'1.1-1' }}s</span></header>
+      <ng-container *ngIf="session as result; else emptyRecipe">
+        <div class="generated-content">
+          <div class="recipe-hero">
+            <div class="recipe-photo"><img *ngIf="result.imageUrl && !imageFailed; else noPhoto" [src]="result.imageThumbnailUrl || result.imageUrl" [alt]="result.recipe.name" (error)="imageFailed = true"><ng-template #noPhoto><div class="photo-placeholder"><svg><use href="#studio-bowl"/></svg><span>{{ imageFailed ? 'Photo unavailable' : 'Add a recipe photo' }}</span></div></ng-template><label class="photo-upload" *ngIf="result.status !== 'approved'" title="Upload a photo"><span>＋</span><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" aria-label="Upload recipe photo" [disabled]="!!busy" (change)="uploadImage($event)"></label></div>
+            <div class="recipe-intro"><h2>{{ result.recipe.name }}</h2><p>{{ result.recipe.description }}</p><div class="recipe-tags"><span class="warm-tag">{{ result.recipe.dietaryType }}</span><span class="warm-tag" *ngFor="let tag of result.recipe.tags">{{ tag }}</span></div><span class="yield-badge">✓ Yield: {{ result.request.servings }} {{ result.request.yieldUnit }}{{ result.request.servings > 1 ? 's' : '' }} · {{ result.recipe.yieldDescription }}</span></div>
+          </div>
+          <div class="existing-photo" *ngIf="menuImages.length && result.status !== 'approved'"><label>Existing menu photo<select aria-label="Existing menu photo" [(ngModel)]="selectedImage" [disabled]="!!busy" (change)="useMenuImage()"><option value="">Choose a photo…</option><option *ngFor="let item of menuImages" [value]="item.id">{{ item.name }}</option></select></label></div>
+          <div class="recipe-details-grid">
+            <section class="mini-panel ingredient-panel"><h3><svg><use href="#studio-bowl"/></svg>Ingredients &amp; Quantity <small>(Per {{ result.request.yieldUnit }})</small></h3>
+              <div class="table-scroll"><table class="ingredient-table"><thead><tr><th>#</th><th>Ingredient</th><th>Qty</th><th>Unit</th><th>Cost (₹)</th></tr></thead><tbody><tr *ngFor="let line of result.estimate.lines; let i = index" [class.unpriced]="line.cost == null" [title]="line.warning || ''"><td>{{ i + 1 }}</td><td>{{ line.name }}</td><td>{{ line.quantity | number:'1.0-3' }}</td><td>{{ line.unit }}</td><td>{{ line.cost == null ? '—' : (line.cost | number:'1.2-2') }}</td></tr></tbody></table></div>
+              <div class="subtotal cream"><strong>Ingredient Cost (A)</strong><strong>{{ money(result.estimate.ingredientCost) }}</strong></div>
+            </section>
+            <section class="mini-panel method-panel"><h3><svg><use href="#studio-chef"/></svg>Preparation Method</h3><ol><li *ngFor="let step of result.recipe.steps; let i = index"><span>{{ i + 1 }}</span>{{ step }}</li></ol><p class="prep-note">{{ result.recipe.preparationMinutes }} minutes · quantities are per serving</p></section>
+            <section class="mini-panel cost-panel"><h3><svg><use href="#studio-file"/></svg>Cost Breakdown <small>(Per {{ result.request.yieldUnit }})</small></h3>
+              <dl class="cost-list"><div><dt>Ingredient Cost (A)</dt><dd>{{ money(result.estimate.ingredientCost) }}</dd></div><div><dt>Wastage / Prep Loss ({{ result.request.wastagePercentage }}%)</dt><dd>{{ money(result.estimate.wastageCost) }}</dd></div><div><dt>Packaging (Box + Liner)</dt><dd>{{ money(result.request.packagingCost) }}</dd></div><div><dt>Extra Fuel / Utilities</dt><dd>{{ money(result.request.fuelCost) }}</dd></div><div><dt>Other Direct Cost</dt><dd>{{ money(result.request.otherDirectCost) }}</dd></div></dl>
+              <div class="subtotal cream"><strong>Direct Production Cost</strong><strong>{{ money(result.estimate.directCost) }}</strong></div>
+              <div class="opex-row"><span>Cafe Opex Contribution <span class="info" title="Cafe selling price × the Opex contribution percentage in Recipe Settings. This is a planned contribution, not an actual expense allocation.">ⓘ</span></span><strong>{{ money(directChannel?.opexContribution) }}</strong></div>
+              <div class="subtotal blue"><strong>Direct Cost + Cafe Opex Share</strong><strong>{{ money(result.estimate.totalCost) }}</strong></div>
+            </section>
+            <section class="mini-panel pricing-panel"><h3><svg><use href="#studio-pencil"/></svg>Pricing Recommendations</h3>
+              <div class="table-scroll"><table class="pricing-table"><thead><tr><th>Channel</th><th>Selling Price</th><th>Net Payout</th><th>Opex Share</th><th>Profit</th><th>Margin</th></tr></thead><tbody><tr *ngFor="let channel of result.estimate.channels; let i = index"><td><span class="channel-dot" [class.zomato]="i === 1" [class.swiggy]="i === 2">{{ i === 0 ? '⌂' : i === 1 ? 'Z' : 'S' }}</span>{{ channel.channel }}<small *ngIf="i > 0">{{ channel.deductionPercentage == null ? 'Deduction not set' : channel.deductionPercentage + '% deduction' }}</small></td><td>{{ money(channel.sellingPrice) }}</td><td>{{ money(channel.netPayout) }}</td><td>{{ money(channel.opexContribution) }}</td><td>{{ money(channel.profit) }}</td><td><span class="margin-badge" *ngIf="channel.margin != null; else unknownMargin">{{ channel.margin | number:'1.1-1' }}%</span><ng-template #unknownMargin>—</ng-template></td></tr></tbody></table></div>
+              <div class="profitability"><svg><use href="#studio-chart"/></svg><div><h4>Estimated Profitability (Dine-in)</h4><p>Profit per {{ result.request.yieldUnit }}: <strong>{{ money(directChannel?.profit) }}</strong> <span>│</span> Margin: <strong>{{ directChannel?.margin == null ? '—' : (directChannel?.margin | number:'1.1-1') + '%' }}</strong></p></div></div>
+            </section>
+          </div>
+          <p class="snapshot-note">Opex contribution: {{ result.estimate.opexContributionPercentage == null ? 'Not set' : result.estimate.opexContributionPercentage + '%' }} of Cafe price or aggregator payout, using Recipe Settings. No monthly sales or expense allocation.</p>
+          <p class="snapshot-note">Ingredient prices and stock are snapshots from {{ result.createdAt | date:'medium' }}. Regenerate to refresh; pricing contributions use current settings when opened.</p>
+          <p class="estimate-warning" *ngFor="let warning of result.estimate.warnings">{{ warning }}</p>
+          <p class="estimate-warning" *ngFor="let line of result.estimate.lines"><ng-container *ngIf="line.warning">{{ line.name }}: {{ line.warning }}</ng-container></p>
+        </div>
+      </ng-container>
+      <ng-template #emptyRecipe><div class="empty-recipe"><div class="empty-art"><svg><use href="#studio-bowl"/></svg><svg class="small-spark"><use href="#studio-spark"/></svg></div><h3>{{ busy === 'generate' ? 'Your next cafe favourite is on its way' : 'Your next cafe favourite starts here' }}</h3><p>{{ busy === 'generate' ? 'AI is preparing the recipe. Local prices and inventory will be checked on the server.' : 'Describe your idea, choose your constraints and generate a recipe to see ingredients, preparation and pricing.' }}</p><span>Real recipes. Local costs. Your final review.</span></div></ng-template>
+    </section>
+
+    <aside class="panel insights-panel" aria-labelledby="insights-title">
+      <header class="panel-heading"><svg><use href="#studio-spark"/></svg><h2 id="insights-title">AI Review &amp; Insights</h2></header>
+      <div class="insights-content">
+        <section class="confidence insight-block"><h3><svg><use href="#studio-target"/></svg>AI Confidence <strong *ngIf="session">{{ session.recipe.confidence }}%</strong></h3><div class="confidence-track" role="progressbar" aria-label="AI self-assessed confidence" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="session?.recipe?.confidence || 0"><span [style.width.%]="session?.recipe?.confidence || 0"></span></div><p>{{ session ? 'AI self-assessment, not a verified probability. Review before use.' : 'Generate a recipe to see AI review and local stock checks.' }}</p></section>
+        <section class="insight-block allergen-block"><h3><svg><use href="#studio-alert"/></svg>Allergen Warnings</h3><div class="allergen-tags" *ngIf="session"><span *ngFor="let allergen of session.recipe.allergens">{{ allergen }}</span></div><p *ngIf="session && !session.recipe.allergens.length">No allergens flagged by AI. This is not an allergen-free guarantee.</p><p class="muted" *ngIf="!session">Likely allergens will appear here.</p></section>
+        <section class="insight-block stock-block"><h3><svg><use href="#studio-box"/></svg>Missing Ingredients <small>(from Inventory)</small></h3><p class="available" *ngIf="session && !missingIngredients.length">✓ All ingredients have stock for the requested yield.</p><ul *ngIf="missingIngredients.length"><li *ngFor="let item of missingIngredients">{{ item }}</li></ul><p class="muted" *ngIf="!session">Checked against the selected outlet's stock.</p></section>
+        <section class="insight-block substitutions"><h3><svg><use href="#studio-refresh"/></svg>Substitution Suggestions</h3><div class="substitution" *ngFor="let suggestion of session?.recipe?.substitutions"><span>{{ suggestion.ingredient }}</span><span class="arrow">→</span><div><strong>{{ suggestion.replacement }}</strong><small>{{ suggestion.reason }}</small></div></div><p class="muted" *ngIf="!session?.recipe?.substitutions?.length">Alternative ingredients will appear here when suggested.</p></section>
+        <section class="insight-block nutrition-block"><h3><svg><use href="#studio-nutrition"/></svg>Nutrition Estimate <small>(Per {{ session?.request?.yieldUnit || form.yieldUnit }})</small></h3><div class="nutrition-grid"><div><span>♨</span><small>Calories</small><strong>{{ session?.recipe?.nutrition?.calories == null ? '—' : (session?.recipe?.nutrition?.calories | number:'1.0-0') + ' kcal' }}</strong></div><div><span>♧</span><small>Protein</small><strong>{{ session?.recipe?.nutrition?.proteinGrams == null ? '—' : '≈ ' + (session?.recipe?.nutrition?.proteinGrams | number:'1.0-1') + ' g' }}</strong></div><div><span>♧</span><small>Carbs</small><strong>{{ session?.recipe?.nutrition?.carbohydratesGrams == null ? '—' : '≈ ' + (session?.recipe?.nutrition?.carbohydratesGrams | number:'1.0-1') + ' g' }}</strong></div><div><span>♢</span><small>Fat</small><strong>{{ session?.recipe?.nutrition?.fatGrams == null ? '—' : '≈ ' + (session?.recipe?.nutrition?.fatGrams | number:'1.0-1') + ' g' }}</strong></div></div></section>
+      </div>
+      <footer class="studio-actions">
+        <div class="action-pair"><button type="button" class="button lime" (click)="generate()" [disabled]="!canGenerate"><svg><use href="#studio-refresh"/></svg>Regenerate</button><button type="button" class="button light" (click)="saveDraft()" [disabled]="!session || !!busy || session.status !== 'generated'"><svg><use href="#studio-file"/></svg>{{ busy === 'save' ? 'Saving…' : 'Save Draft' }}</button></div>
+        <button type="button" class="button primary" (click)="approve()" [disabled]="!canUseRecipe || !!busy || session?.status === 'approved'"><svg><use href="#studio-check"/></svg>{{ session?.status === 'approved' ? 'Recipe Approved' : busy === 'approve' ? 'Approving…' : 'Approve Recipe' }}</button>
+        <button type="button" class="button outline" (click)="openCalculator()" [disabled]="!session || !canUseRecipe || !!busy"><svg><use href="#studio-calc"/></svg>Open in Recipe Calculator</button>
+        <app-recipe-sop *ngIf="session as recipe" [session]="recipe"
+          [configured]="configuration?.aiConfigured || false" [disabled]="!!busy"
+          [model]="configuration?.sopModel || 'gpt-6.1-terra'" (sopSaved)="recipe.sop = $event" />
+        <p>Clicking Approve confirms review and saves the generated recipe. Missing prices can be resolved in Recipe Calculator. Menu items and prices remain unpublished.</p>
+        <a routerLink="/admin/price-calculator" [queryParams]="{ tab: 'settings' }">Recipe Settings ↗</a>
+      </footer>
+    </aside>
+  </div>
+</main>
+
+<div class="history-overlay" *ngIf="historyMode" (click)="historyMode = null">
+  <section class="history-dialog" role="dialog" aria-modal="true" aria-labelledby="history-title" (click)="$event.stopPropagation()" (keydown.escape)="historyMode = null">
+    <header><div><h2 id="history-title">{{ historyMode === 'saved' ? 'My AI Recipes' : 'AI History' }}</h2><p>{{ outletName }} · drafts, generated recipes and approvals</p></div><button type="button" aria-label="Close history" (click)="historyMode = null">×</button></header>
+    <p *ngIf="historyLoading" role="status">Loading recipes…</p><p *ngIf="historyError" role="alert">{{ historyError }} <button type="button" (click)="loadHistory()">Retry</button></p>
+    <p *ngIf="!historyLoading && !historyError && !history.length">No recipes found on this page.</p>
+    <button type="button" class="history-recipe" *ngFor="let recipe of history" (click)="reopen(recipe.id)" [disabled]="!!busy || historyLoading"><div><strong>{{ recipe.recipe.name }}</strong><p>{{ recipe.createdAt | date:'medium' }}</p></div><span [class.approved]="recipe.status === 'approved'">{{ recipe.status }}</span><span>→</span></button>
+    <footer><button type="button" class="button light" (click)="historyNext(-1)" [disabled]="historyPage === 1 || historyLoading">Previous</button><span>Page {{ historyPage }}</span><button type="button" class="button light" (click)="historyNext(1)" [disabled]="history.length < 20 || historyLoading">Next</button></footer>
+  </section>
+</div>

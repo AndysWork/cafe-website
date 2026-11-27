@@ -1,3 +1,5 @@
+import type { AiRecipeRequest, AiRecipeSession } from '../services/ai-recipe-studio.service';
+
 export interface Ingredient {
   id?: string;
   outletId?: string;
@@ -47,9 +49,11 @@ export interface IngredientUsage {
   ingredientName: string;
   quantity: number; // Amount used
   unit: 'kg' | 'gm' | 'ml' | 'pc' | 'ltr';
-  unitPrice: number; // Price per unit at time of calculation
+  unitPrice: number | null; // Unknown prices remain unresolved, not zero
   priceUnit?: string;
-  totalCost: number; // quantity * unitPrice (converted)
+  totalCost: number | null; // quantity * unitPrice (converted)
+  needsPricing?: boolean;
+  pricingWarning?: string;
 }
 
 export interface PlatformPricingAssumptions {
@@ -77,6 +81,10 @@ export interface MenuItemRecipe {
   outletId?: string;
   menuItemId?: string;
   menuItemName: string;
+  imageUrl?: string;
+  imageThumbnailUrl?: string;
+  studioDirectCosts?: { packagingCost: number; fuelCost: number; otherCost: number };
+  studioSource?: { sessionId: string; model: string; request: AiRecipeRequest; recipe: AiRecipeSession['recipe'] };
   dietaryType?: 'veg' | 'non-veg' | 'egg' | 'vegan' | string;
   ingredients: IngredientUsage[];
   overheadCosts: {
@@ -153,6 +161,7 @@ export interface PriceCalculation {
     electricity: number;
     wastage: number;
     oil: number;
+    studioDirectCosts?: number;
     miscellaneous: number;
     overheadSubtotal: number;
     makingCost: number;

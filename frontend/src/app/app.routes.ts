@@ -68,6 +68,7 @@ export const routes: Routes = [
       { path: 'discount-mapping', loadComponent: () => import('./components/discount-mapping/discount-mapping.component').then(m => m.DiscountMappingComponent) },
       { path: 'price-forecasting', redirectTo: 'price-calculator', pathMatch: 'full' },
       { path: 'price-calculator', loadComponent: () => import('./components/price-calculator/price-calculator.component').then(m => m.PriceCalculatorComponent) },
+      { path: 'ai-recipe-studio', loadComponent: () => import('./components/ai-recipe-studio/ai-recipe-studio.component').then(m => m.AiRecipeStudioComponent) },
       { path: 'inventory', loadComponent: () => import('./inventory-management/inventory-management.component').then(m => m.InventoryManagementComponent) },
       { path: 'outlets', loadComponent: () => import('./components/outlet-management/outlet-management.component').then(m => m.OutletManagementComponent) },
       { path: 'staff', loadComponent: () => import('./components/staff-management/staff-management.component').then(m => m.StaffManagementComponent) },

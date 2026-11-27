@@ -1,9 +1,10 @@
 import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { forkJoin, of, Subject, Subscription, takeUntil } from 'rxjs';
-import { catchError } from 'rxjs/operators';
+import { Subject, Subscription, takeUntil } from 'rxjs';
+import { distinctUntilChanged } from 'rxjs/operators';
 import { PriceCalculatorService, BulkUploadRecipeResult } from '../../services/price-calculator.service';
 import { MenuService, MenuItem, MenuPricingState } from '../../services/menu.service';
 import { InventoryService, Inventory } from '../../services/inventory.service';
@@ -25,11 +26,7 @@ import {
   MEASUREMENT_UNITS
 } from '../../models/ingredient.model';
 import { getIstInputDate, getIstIsoString } from '../../utils/date-utils';
-import { OperationalExpenseService } from '../../services/operational-expense.service';
-import { OrderService } from '../../services/order.service';
-import { Sales } from '../../services/sales.service';
-import { DashboardOnlineSale } from '../admin-dashboard/dashboard-overview';
-import { calculateMonthlyOpex, MonthlyOpex } from './monthly-opex';
+import { AiRecipeStudioService } from '../../services/ai-recipe-studio.service';
 
 @Component({
   selector: 'app-price-calculator',
@@ -39,12 +36,13 @@ import { calculateMonthlyOpex, MonthlyOpex } from './monthly-opex';
   styleUrls: ['./price-calculator.component.scss']
 })
 export class PriceCalculatorComponent implements OnInit, OnDestroy {
+  private readonly route = inject(ActivatedRoute);
+  private readonly studio = inject(AiRecipeStudioService);
+  private studioHandoffSubscription?: Subscription;
+  private studioRecipeRequested = false;
   private uiStore = inject(UIStore);
   private inventoryService = inject(InventoryService);
-  private operationalExpenseService = inject(OperationalExpenseService);
-  private orderService = inject(OrderService);
   private destroy$ = new Subject<void>();
-  private monthlyOpexSubscription?: Subscription;
   private pricingSubscription?: Subscription;
   private menuSubscription?: Subscription;
 
@@ -82,10 +80,6 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   overheadCosts: OverheadCost[] = [];
   overheadForm: OverheadCost = this.getEmptyOverheadCost();
   overheadAllocation: OverheadAllocation | null = null;
-  monthlyOpex: MonthlyOpex | null = null;
-  monthlyOpexLoading = false;
-  monthlyOpexError: string | null = 'Select an outlet to calculate monthly Opex.';
-  monthlyOpexPeriod = '';
 
   // Frozen Items Management
   showFrozenModal = false;
@@ -190,18 +184,19 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   ) {}
 
   ngOnInit(): void {
+    if (this.route.snapshot.queryParamMap.get('tab') === 'settings') this.activeTab = 'settings';
     this.loadRecipeSettings();
     this.loadIngredients();
-    this.loadInventoryItems();
     this.loadRecipes();
-    this.loadOverheadCosts();
-    this.loadFrozenItems();
     this.loadOutlets();
     this.loadCurrentOutlet();
 
     // Subscribe to outlet changes and reload data
     this.outletService.selectedOutlet$
-      .pipe(takeUntil(this.destroy$))
+      .pipe(
+        distinctUntilChanged((previous, current) =>
+          (previous?._id || previous?.id || null) === (current?._id || current?.id || null)),
+        takeUntil(this.destroy$))
       .subscribe(outlet => {
         // Reset data before loading new outlet data
         this.ingredients = [];
@@ -213,25 +208,34 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
         this.currentRecipe = this.getEmptyRecipe();
         this.clearPricingState();
         this.menuSubscription?.unsubscribe();
+        this.studioHandoffSubscription?.unsubscribe();
         if (!outlet) return;
 
         // Reload data from API with new outlet context
         this.priceCalculatorService.reloadData();
 
-        this.loadIngredients();
         this.loadInventoryItems();
-        this.loadRecipes();
         this.loadMenuItems();
         this.loadOverheadCosts();
         this.loadFrozenItems();
+        const studioId = this.route.snapshot.queryParamMap.get('studioRecipe');
+        if (studioId && !this.studioRecipeRequested) {
+          this.studioRecipeRequested = true;
+          this.studioHandoffSubscription = this.studio.calculator(studioId)
+            .pipe(takeUntil(this.destroy$))
+            .subscribe({
+              next: recipe => this.loadRecipe(recipe),
+              error: error => {
+                console.error('Unable to load Studio recipe', error);
+                this.showAlert('Unable to open the Studio recipe. Check this outlet and ingredient prices.', 'error');
+              }
+            });
+        }
       });
-    this.outletService.selectedOutlet$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(() => this.loadMonthlyOpex());
   }
 
   ngOnDestroy(): void {
-    this.monthlyOpexSubscription?.unsubscribe();
+    this.studioHandoffSubscription?.unsubscribe();
     this.pricingSubscription?.unsubscribe();
     this.menuSubscription?.unsubscribe();
     this.destroy$.next();
@@ -262,8 +266,11 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     return !!form && this.validPercentage(form.cafeTargetMargin) &&
       this.validPercentage(form.aggregatorTargetMargin) &&
       this.validPercentage(form.aggregatorDeductionPercentage) &&
-      [form.foodCostThreshold, form.opexThreshold].every(value =>
-        value == null || (Number.isFinite(value) && value >= 0 && value <= 100));
+      (form.foodCostThreshold == null || (Number.isFinite(form.foodCostThreshold) &&
+        form.foodCostThreshold >= 0 && form.foodCostThreshold <= 100)) &&
+      this.validPercentage(form.opexThreshold) &&
+      [form.cafeTargetMargin, form.aggregatorTargetMargin].every(margin =>
+        margin == null || form.opexThreshold == null || margin + form.opexThreshold < 100);
   }
 
   saveRecipeSettings(): void {
@@ -474,22 +481,44 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
           (Number.isFinite(platform.fixedDeduction) && platform.fixedDeduction >= 0)));
   }
 
-  get aggregatorEstimate(): { payout: number | null; profit: number | null; targetPrice: number | null } | null {
-    const price = this.draftAggregatorPrice;
+  get aggregatorEstimate(): { payout: number | null; opexContribution: number | null; profit: number | null; targetPrice: number | null } | null {
     const rate = this.recipeSettings?.aggregatorDeductionPercentage;
     if (rate == null || !this.validPercentage(rate)) return null;
+    return this.channelEstimate(this.draftAggregatorPrice, this.recipeSettings?.aggregatorTargetMargin, rate);
+  }
+
+  get cafeEstimate(): { payout: number | null; opexContribution: number | null; profit: number | null; targetPrice: number | null } {
+    return this.channelEstimate(this.draftCafePrice, this.recipeSettings?.cafeTargetMargin, 0);
+  }
+
+  get opexContributionPercentage(): number | null {
+    const rate = this.recipeSettings?.opexThreshold;
+    return rate != null && this.validPercentage(rate) ? rate : null;
+  }
+
+  get contributionSettingsError(): string | null {
+    if (this.recipeSettingsLoading || !this.recipeSettings) return null;
+    const rate = this.opexContributionPercentage;
+    if (rate == null) return 'Set an Opex contribution percentage in Recipe Settings (zero is valid).';
+    if ([this.recipeSettings.cafeTargetMargin, this.recipeSettings.aggregatorTargetMargin]
+        .some(margin => margin != null && margin + rate >= 100)) {
+      return 'Each target margin plus Opex contribution must be less than 100%.';
+    }
+    return null;
+  }
+
+  private channelEstimate(price: number | null, target: number | null | undefined, deduction: number) {
     const payout = price != null && Number.isFinite(price) && price > 0
-      ? price * (1 - rate / 100) : null;
-    const cost = this.calculation && this.monthlyOpex
-      ? this.calculation.breakdown.ingredientSubtotal + this.calculation.breakdown.wastage +
-        this.calculation.breakdown.oil + this.monthlyOpex.perItem
-      : null;
-    const target = this.recipeSettings?.aggregatorTargetMargin;
+      ? price * (1 - deduction / 100) : null;
+    const rate = this.opexContributionPercentage;
+    const opexContribution = payout == null || rate == null ? null : payout * rate / 100;
+    const cost = this.directCost;
     return {
-      payout,
-      profit: cost == null || payout == null ? null : payout - cost,
-      targetPrice: cost == null || target == null || !this.validPercentage(target)
-        ? null : Math.ceil((cost / (1 - target / 100) / (1 - rate / 100)) * 100 - 1e-9) / 100
+      payout, opexContribution,
+      profit: cost == null || payout == null || opexContribution == null ? null : payout - cost - opexContribution,
+      targetPrice: cost == null || cost <= 0 || target == null || !this.validPercentage(target) ||
+        rate == null || target + rate >= 100 ? null :
+        Math.ceil((cost / (1 - (target + rate) / 100) / (1 - deduction / 100)) * 100 - 1e-9) / 100
     };
   }
 
@@ -498,10 +527,12 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     return cost ? cost.ingredientSubtotal + cost.wastage + cost.oil : null;
   }
 
+  get directCost(): number | null {
+    return this.foodCost == null ? null : this.foodCost + (this.calculation?.breakdown.studioDirectCosts ?? 0);
+  }
+
   get cafeTargetPrice(): number | null {
-    const target = this.recipeSettings?.cafeTargetMargin;
-    if (this.foodCost == null || !this.monthlyOpex || target == null || !this.validPercentage(target)) return null;
-    return Math.ceil(((this.foodCost + this.monthlyOpex.perItem) / (1 - target / 100)) * 100 - 1e-9) / 100;
+    return this.cafeEstimate.targetPrice;
   }
 
   exceedsThreshold(cost: number | null, price: number | null, threshold: number | null | undefined): boolean {
@@ -579,7 +610,8 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
 
   get currentRecipeImageUrl(): string {
     const menuItem = this.currentLinkedMenuItem;
-    return menuItem?.imageThumbnailUrl || menuItem?.imageUrl || '';
+    return menuItem?.imageThumbnailUrl || menuItem?.imageUrl ||
+      this.currentRecipe.imageThumbnailUrl || this.currentRecipe.imageUrl || '';
   }
 
   onRecipeImageSelected(event: Event): void {
@@ -696,57 +728,6 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   }
 
   // ===== OVERHEAD COST MANAGEMENT =====
-
-  loadMonthlyOpex(): void {
-    this.monthlyOpexSubscription?.unsubscribe();
-    this.monthlyOpex = null;
-    this.monthlyOpexError = null;
-    this.monthlyOpexLoading = false;
-    this.monthlyOpexPeriod = '';
-    if (!this.outletService.getSelectedOutletId()) {
-      this.monthlyOpexError = 'Select an outlet to calculate monthly Opex.';
-      return;
-    }
-    const today = getIstInputDate(new Date());
-    const year = Number(today.slice(0, 4));
-    const month = Number(today.slice(5, 7));
-    const lastMonth = new Date(Date.UTC(year, month - 2, 1));
-    const previousYear = lastMonth.getUTCFullYear();
-    const previousMonth = lastMonth.getUTCMonth() + 1;
-    const start = `${previousYear}-${String(previousMonth).padStart(2, '0')}-01`;
-    const end = new Date(Date.UTC(previousYear, previousMonth, 0)).toISOString().slice(0, 10);
-    this.monthlyOpexPeriod = `${start} to ${end} IST`;
-    this.monthlyOpexLoading = true;
-    this.monthlyOpexSubscription = forkJoin({
-      expense: this.operationalExpenseService.getOperationalExpenseByMonthYear(previousYear, previousMonth).pipe(
-        catchError(error => {
-          if (error instanceof HttpErrorResponse && error.status === 404) return of(null);
-          throw error;
-        })),
-      dashboard: this.http.get<{ onlineSales: DashboardOnlineSale[]; offlineSales: Sales[]; unavailableSources: string[] }>(
-        `${environment.apiUrl}/manage/dashboard/range`, { params: { from: start, to: end } }),
-      orders: this.orderService.getDashboardOrders(start, end)
-    }).pipe(takeUntil(this.destroy$)).subscribe({
-      next: ({ expense, dashboard, orders }) => {
-        this.monthlyOpexLoading = false;
-        if (dashboard.unavailableSources.includes('Zomato parser reports')) {
-          this.monthlyOpexError = 'Zomato reports are unavailable; monthly Opex cannot be calculated.';
-          return;
-        }
-        try {
-          this.monthlyOpex = calculateMonthlyOpex(expense, orders, dashboard.onlineSales, dashboard.offlineSales);
-        } catch (error) {
-          if (!(error instanceof Error)) throw error;
-          this.monthlyOpexError = error.message;
-        }
-      },
-      error: error => {
-        console.error('Unable to load monthly Opex', error);
-        this.monthlyOpexLoading = false;
-        this.monthlyOpexError = 'Unable to load monthly Opex data. Please retry.';
-      }
-    });
-  }
 
   getTotalPerDayOverheadCost(): number {
     return this.overheadCosts.reduce((total, cost) => {
@@ -1695,6 +1676,42 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
       .includes((ingredient.priceUnit || '').trim().toLowerCase());
   }
 
+  recipeNeedsPricing(recipe: MenuItemRecipe): boolean {
+    return recipe.ingredients.some(ingredient =>
+      ingredient.needsPricing || ingredient.unitPrice == null || ingredient.totalCost == null);
+  }
+
+  get recipePricingError(): string | null {
+    return this.recipeNeedsPricing(this.currentRecipe)
+      ? 'Ingredients marked Needs pricing must be linked and priced before totals and recommendations are available. You can still save this recipe.'
+      : null;
+  }
+
+  resolveRecipeIngredient(index: number, event: Event): void {
+    const input = event.target;
+    if (!(input instanceof HTMLSelectElement)) return;
+    const ingredient = this.currentRecipe.ingredients[index];
+    const linked = this.allAvailableIngredients.find(item => item.id === input.value);
+    if (!ingredient || !linked?.id) {
+      this.uiStore.warning('Choose an ingredient to link this recipe line.');
+      return;
+    }
+    Object.assign(ingredient, {
+      ingredientId: linked.id, ingredientName: linked.name,
+      unitPrice: linked.marketPrice, priceUnit: linked.unit, totalCost: null, needsPricing: true
+    });
+    try {
+      ingredient.totalCost = this.priceCalculatorService.calculateIngredientCost(ingredient.quantity, ingredient.unit, linked);
+      ingredient.needsPricing = false;
+      ingredient.pricingWarning = undefined;
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      ingredient.pricingWarning = error.message;
+      this.uiStore.warning(error.message);
+    }
+    this.calculatePrice();
+  }
+
   updateRecipeIngredient(index: number, field: 'quantity' | 'unit' | 'unitPrice', event: Event): void {
     const input = event.target as HTMLInputElement | HTMLSelectElement;
     const ingredient = this.currentRecipe.ingredients[index];
@@ -1706,6 +1723,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
 
     try {
       if (!input.value.trim()) throw new RangeError('Enter a valid quantity and price.');
+      if (unitPrice == null) throw new RangeError('Enter a known unit price before calculating this ingredient.');
       if (field === 'unit') {
         const selected = input.value;
         if (selected !== 'kg' && selected !== 'gm' && selected !== 'ml' &&
@@ -1718,7 +1736,10 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
         marketPrice: unitPrice,
         unit: ingredient.priceUnit || ''
       });
-      Object.assign(ingredient, { quantity, unit, unitPrice, totalCost });
+      Object.assign(ingredient, {
+        quantity, unit, unitPrice, totalCost, needsPricing: !ingredient.ingredientId,
+        pricingWarning: !ingredient.ingredientId ? 'Link this ingredient before using its cost.' : undefined
+      });
       this.calculatePrice();
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
@@ -1737,7 +1758,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   }
 
   calculatePrice(): void {
-    if (this.oilConfigurationError) {
+    if (this.oilConfigurationError || this.recipePricingError) {
       this.calculation = null;
       return;
     }
@@ -1828,9 +1849,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     }
 
     // Set menuItemId if the menu item exists
-    const matchingMenuItem = this.menuItems.find(m =>
-      m.name.toLowerCase() === this.currentRecipe.menuItemName.toLowerCase()
-    );
+    const matchingMenuItem = this.currentLinkedMenuItem;
     if (matchingMenuItem) {
       this.currentRecipe.menuItemId = matchingMenuItem.id;
       this.currentRecipe.dietaryType = this.normalizeDietaryType(this.currentRecipe.dietaryType || matchingMenuItem.dietaryType);

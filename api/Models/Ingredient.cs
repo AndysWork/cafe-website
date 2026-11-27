@@ -76,14 +76,20 @@ namespace Cafe.Api.Models
         public required string Unit { get; set; }
 
         [BsonElement("unitPrice")]
-        public decimal UnitPrice { get; set; }
+        public decimal? UnitPrice { get; set; }
 
         [BsonElement("priceUnit")]
         [BsonIgnoreIfNull]
         public string? PriceUnit { get; set; }
 
         [BsonElement("totalCost")]
-        public decimal TotalCost { get; set; }
+        public decimal? TotalCost { get; set; }
+
+        [BsonIgnoreIfDefault]
+        public bool NeedsPricing { get; set; }
+
+        [BsonIgnoreIfNull]
+        public string? PricingWarning { get; set; }
     }
 
     public class OverheadCosts
@@ -279,6 +285,18 @@ namespace Cafe.Api.Models
         [BsonElement("menuItemId")]
         public string? MenuItemId { get; set; }
 
+        [BsonIgnoreIfNull]
+        public string? ImageUrl { get; set; }
+
+        [BsonIgnoreIfNull]
+        public string? ImageThumbnailUrl { get; set; }
+
+        [BsonIgnoreIfNull]
+        public RecipeStudioDirectCosts? StudioDirectCosts { get; set; }
+
+        [BsonIgnoreIfNull]
+        public RecipeStudioSource? StudioSource { get; set; }
+
         [BsonElement("menuItemName")]
         public required string MenuItemName { get; set; }
 
@@ -360,6 +378,13 @@ namespace Cafe.Api.Models
         public decimal? ShopPrice { get; set; }
         public decimal? OnlinePrice { get; set; }
         public string? Notes { get; set; }
+    }
+
+    public sealed class RecipeStudioDirectCosts
+    {
+        public decimal PackagingCost { get; set; }
+        public decimal FuelCost { get; set; }
+        public decimal OtherCost { get; set; }
     }
 
     public class BulkUploadRecipeResult

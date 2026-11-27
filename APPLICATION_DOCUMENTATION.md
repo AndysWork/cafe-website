@@ -365,17 +365,122 @@ Dine-in orders have zero platform charge, including generic order creation, Admi
 5. **Auto Reorder Setup** → Operations → Auto Reorder → Items below reorder level auto-generate purchase orders
 6. **Review Alerts** → Inventory → "Alerts" tab → Resolve low stock / expiring alerts
 
-The Price Calculator uses a reference Opex per item for the previous closed IST month:
-selected values from the outlet's monthly Operational Expenses (staff salaries,
-rent, electricity, gas, water, internet/CCTV, promotions and EMI) divided by sold item
-quantities. It counts served/delivered non-refunded app orders, recorded aggregator sales
-and separately recorded offline sales; web sales derived from app orders are not counted
-again. Per category, a zero actual is treated as missing and replaced with the recorded
-expected amount; this also applies to genuine zero expenses. If the monthly record does not
-exist, or an expected category is missing, the application's default expected amounts are
-used instead. The pricing estimate details show each source. Missing item quantities prevent calculation. This reference does not change the
-recipe's existing making cost or automatically publish prices. Check source coverage and
-expense assumptions before relying on it.
+Recipe Calculator and AI Recipe Studio use the global **Opex Contribution (%)**
+in Recipe Settings (`opexThreshold` remains the API/database field for compatibility).
+This is the planned share each item contributes toward operating expenses, not an
+allocation of actual expenses. Cafe contribution = Cafe price × Opex percentage;
+aggregator contribution = estimated net payout × Opex percentage. No historical
+sales, dashboard reports or monthly expenses are fetched for these calculations.
+Profit is the remaining amount after direct costs and that contribution.
+Recommended Cafe price = direct cost / (1 - target margin - Opex share);
+recommended aggregator price additionally divides by (1 - aggregator deduction).
+Percentages in these formulas are fractions. Prices round upward to the next paisa.
+Each target margin plus Opex percentage must be below 100%; missing settings leave
+recommendations unavailable, while an explicit zero contribution is valid.
+These estimates do not change making costs or automatically publish prices.
+
+Outlet-list metadata refreshes do not reset the recipe or restart requests; outlet-specific
+data reloads only when the selected outlet ID changes.
+
+#### AI Recipe Studio
+
+Open **Tools → AI Recipe Studio** (`/admin/ai-recipe-studio`) to generate recipes
+for an existing item in the selected outlet's menu. Select the menu item first;
+Recipe Concept is optional additional guidance, alongside cuisine, category, dietary
+preferences, yield, cooking method and equipment. Its selected menu identity and name
+are preserved in the Calculator handoff; saving a recipe does not publish prices.
+Older history without a selected item can still be opened, but requires a menu
+selection before regeneration. The page includes per-serving ingredient quantities, preparation steps,
+local cost breakdown, Cafe/Zomato/Swiggy price recommendations, likely allergens,
+substitution ideas and estimated nutrition.
+
+The API uses OpenAI chat completions. Set `OpenAI__ApiKey` in server environment
+variables (or the untracked local Functions settings); optionally set
+`OpenAI__RecipeModel` (default `gpt-4.1-mini`, requiring JSON-object output support).
+Never put the key in frontend configuration or commit it. Restart the API after
+configuration changes. Missing configuration returns an explicit 503, not a sample
+recipe. Provider refusals, invalid output, timeouts and quota errors are surfaced.
+Generation incurs provider usage charges.
+
+Only culinary constraints and available food names are sent to OpenAI. Inventory
+quantities, prices, outlet/user identifiers and sales data remain on the server.
+Costs use exact local ingredient/inventory matches and compatible unit dimensions;
+piece weights and densities are never inferred. Unknown prices remain unavailable.
+Inventory coverage is checked for the requested batch, while quantities, nutrition
+and financial estimates are shown per serving.
+
+Pricing inherits global Recipe Settings, with an optional Cafe margin override for
+the generation. Aggregator profit margins use estimated payout after the global
+deduction. Each channel shows its Opex contribution from Recipe Settings; profit
+subtracts direct cost and this planned share. Wastage and additional packaging,
+incremental fuel/utilities and other direct costs are explicit generation inputs.
+These extra costs are preserved in calculator handoff. Missing ingredient prices
+or incompatible units still leave pricing unavailable.
+
+Successful generations are stored in outlet-scoped `AiRecipeSessions`. **AI History**
+shows all generations; **My AI Recipes** shows saved drafts and approvals, 20 per
+page. **Regenerate** creates a new history entry. **Save Draft** does not create a
+live recipe or menu item. **Approve Recipe** saves an ordinary recipe, including
+unresolved ingredients, without publishing menu items or
+prices. Approval is retry-safe and does not overwrite an existing named recipe.
+**Open in Recipe Calculator** opens all generated data, before or after approval,
+including ingredients with missing prices or links. **Approve Recipe** itself confirms
+review and saves the generated recipe; there is no separate review checkbox.
+Unknown line prices/costs remain nullable and marked **Needs pricing**, not zero.
+The calculator can link unresolved lines to existing ingredients and retain the
+generated quantities while prices or incompatible units are corrected. Totals and
+recommendations remain unavailable until every unresolved line is corrected.
+Instructions, nutrition, dietary type, preparation time, photos, additional direct
+costs and the original AI request/content (including tags, allergens, substitutions
+and yield) are preserved in the saved recipe model. Approved handoffs reopen the
+saved recipe so later calculator edits are not overwritten by the original generation.
+Saving/publishing there remains explicit. Approved Studio records are
+read-only. Photos can be selected from the outlet's menu or uploaded (JPEG, PNG,
+WebP or GIF, up to 5 MB) through existing Blob Storage processing.
+
+AI confidence is self-assessed, not a verified probability or food-safety
+certification. Nutrition and allergen lists are estimates, not exhaustive or
+medical guarantees. Check supplier labels, allergens, preparation safety and costs
+before operational use. Saved estimates retain their generation-time ingredient
+price/stock snapshot; regenerate for current inventory values. Pricing contributions
+are recalculated with current Recipe Settings when loading saved records, including
+older records that previously depended on monthly Opex; no new AI call is needed.
+There are no seeded/demo recipe results.
+Endpoint examples are in `api/ai-recipe-studio.http`.
+
+### Bilingual kitchen SOP (AI Recipe Studio only)
+
+**Generate SOP · English / বাংলা** opens a confirmation dialog for the selected
+Studio recipe, including approved recipes. Original ingredient names, per-serving
+quantities/units, English preparation steps, cooking method and maximum preparation
+time are retained. A missing preparation limit or method must be entered; known
+values are read-only. Recipes using an oven require kitchen-confirmed temperature
+(30–350°C), mode, preheat minutes (zero if none) and cooking minutes. Preheat plus
+cooking must fit within the original maximum preparation time.
+
+The server uses `gpt-6.1-terra` by default for Bengali translation, with the existing
+`OpenAI__ApiKey`. Optional `OpenAI__SopModel` overrides only SOP generation, leaving
+`OpenAI__RecipeModel` unchanged. For local execution, add it inside `"Values"` in
+the ignored Functions local settings file and restart the API. No frontend key is
+needed. Only culinary source data and confirmed preparation settings are sent;
+prices, inventory counts and audit identities remain local.
+
+Both languages are saved together in the outlet's `AiRecipeSessions` record.
+Reopening the recipe from history restores **View saved SOP** without another AI
+call. Explicit regeneration replaces the saved SOP and incurs API billing; failures
+keep the previous SOP. It does not approve recipes, alter ingredients, publish menu
+items/prices or update later Recipe Calculator edits. SOPs describe the original
+Studio recipe, not subsequent calculator changes.
+
+The server rejects missing translations, wrong ingredient/step counts, English-only
+translations and changed numeric/scientific-unit tokens. Quantities, English steps,
+time limits and oven values are rendered from trusted source/confirmed values,
+not AI-generated replacements. A chef must still verify Bengali meaning, allergens,
+oven settings and food-safety requirements before operational use.
+
+**Print / Save PDF** opens a clean bilingual A4 document with Bengali-compatible
+system-font fallbacks. Allow pop-ups and choose **Save as PDF** in the browser print
+dialog. Viewing and printing saved SOPs do not call OpenAI.
 
 The calculator's scaling preview multiplies per-item ingredient quantities and ingredient
 cost by a whole-number target without changing the saved recipe. Preparation instructions,
@@ -405,18 +510,20 @@ Settings. Set it explicitly (zero is valid) to estimate payout. Previous per-rec
 percentages and fixed deductions remain stored but are not used in estimates; differing
 platform-specific values are shown for review. Save Recipe does not publish either price.
 Estimated payout is Aggregator Price less the percentage deduction. Estimated profit additionally
-subtracts food cost and the selected monthly Opex reference. Aggregator food cost, Opex,
+subtracts direct cost and the planned Opex contribution. Aggregator food cost, Opex,
 and profit margin percentages use positive estimated payout as their denominator; they
 are unavailable when payout is zero or negative. The aggregator target selling price
 is rounded up to the next paisa and targets profit as a percentage of payout, and is
-unavailable when required settings or monthly Opex are missing. Estimates exclude costs
+unavailable when required contribution settings are missing or their total is invalid. Estimates exclude costs
 not entered and are not actual settlements.
 Recipe Settings stores separate Cafe and Aggregator target margins, the shared
-aggregator deduction, and food cost and Opex warning thresholds globally for all
+aggregator deduction, food cost warning threshold and Opex contribution percentage globally for all
 outlets. Values can be left unconfigured. Earlier per-recipe target margins remain stored
 but are not used; configure global margins explicitly. Warnings compare food cost
-(ingredients, wastage and oil) or monthly Opex per item against Cafe selling price or
-estimated aggregator payout respectively; they do not block pricing publication.
+(ingredients, wastage and oil) against Cafe selling price or estimated aggregator
+payout; they do not block pricing publication. Opex is a planned percentage rather
+than a warning threshold. Both calculators include any recorded Studio direct costs
+alongside food cost when estimating profit.
 Changing settings does not change published prices.
 The Overhead Costs and Frozen Items management tabs are hidden; existing records and
 the recipe calculator's use of them remain unchanged. The preparation, overhead, oil

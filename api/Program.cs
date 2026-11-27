@@ -45,6 +45,11 @@ var host = new HostBuilder()
         s.AddSingleton<IOfferRepository>(sp => sp.GetRequiredService<MongoService>());
         s.AddSingleton<IFinanceRepository>(sp => sp.GetRequiredService<MongoService>());
         s.AddSingleton<IPricingRepository>(sp => sp.GetRequiredService<MongoService>());
+        s.AddSingleton<IAiRecipeStudioRepository, AiRecipeStudioRepository>();
+        s.AddSingleton<IAiRecipeStudioService, AiRecipeStudioService>();
+        s.AddHttpClient<IAiRecipeGenerator, OpenAiRecipeGenerator>(client => client.Timeout = TimeSpan.FromSeconds(90));
+        s.AddSingleton<IRecipeSopService, RecipeSopService>();
+        s.AddHttpClient<IAiRecipeSopGenerator, OpenAiRecipeGenerator>(client => client.Timeout = TimeSpan.FromSeconds(90));
         s.AddSingleton<IInventoryRepository>(sp => sp.GetRequiredService<MongoService>());
         s.AddSingleton<IStaffRepository>(sp => sp.GetRequiredService<MongoService>());
         s.AddSingleton<IOutletRepository>(sp => sp.GetRequiredService<MongoService>());

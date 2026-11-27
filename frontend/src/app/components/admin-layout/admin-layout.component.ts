@@ -286,6 +286,11 @@ export class AdminLayoutComponent implements OnDestroy {
           route: '/admin/price-calculator'
         },
         {
+          icon: '✨',
+          label: 'AI Recipe Studio',
+          route: '/admin/ai-recipe-studio'
+        },
+        {
           icon: '🏷️',
           label: 'Discount Mapping',
           route: '/admin/discount-mapping'
