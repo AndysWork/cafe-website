@@ -22,11 +22,19 @@ public sealed class AiRecipeStudioRepository(IMongoDatabase database) : IAiRecip
     private readonly IMongoCollection<AiRecipeSession> sessions = database.GetCollection<AiRecipeSession>("AiRecipeSessions");
     private readonly IMongoCollection<MenuItemRecipe> recipes = database.GetCollection<MenuItemRecipe>("Recipes");
 
+    private FilterDefinition<AiRecipeSession> SessionFilter(string outletId, string id) =>
+        Builders<AiRecipeSession>.Filter.And(
+            Builders<AiRecipeSession>.Filter.Eq("_id", ObjectId.Parse(id)),
+            Builders<AiRecipeSession>.Filter.Eq(session => session.OutletId, outletId));
+
     public Task InsertAsync(AiRecipeSession session, CancellationToken ct) =>
         sessions.InsertOneAsync(session, cancellationToken: ct);
 
-    public Task<AiRecipeSession?> GetAsync(string outletId, string id, CancellationToken ct) =>
-        sessions.Find(session => session.OutletId == outletId && session.Id == id).FirstOrDefaultAsync(ct)!;
+    public Task<AiRecipeSession?> GetAsync(string outletId, string id, CancellationToken ct)
+    {
+        var filter = SessionFilter(outletId, id);
+        return sessions.Find(filter).FirstOrDefaultAsync(ct)!;
+    }
 
     public Task<List<AiRecipeSession>> ListAsync(string outletId, int page, bool savedOnly, CancellationToken ct)
     {
@@ -38,20 +46,22 @@ public sealed class AiRecipeStudioRepository(IMongoDatabase database) : IAiRecip
 
     public async Task<bool> DeleteAsync(string outletId, string id, CancellationToken ct)
     {
-        var result = await sessions.DeleteOneAsync(session => session.OutletId == outletId && session.Id == id, ct);
+        var result = await sessions.DeleteOneAsync(SessionFilter(outletId, id), ct);
         return result.DeletedCount > 0;
     }
 
     public async Task SaveDraftAsync(string outletId, string id, CancellationToken ct)
     {
-        await sessions.UpdateOneAsync(session => session.OutletId == outletId && session.Id == id &&
-            session.Status == "generated", Builders<AiRecipeSession>.Update.Set(session => session.Status, "draft")
-                .Set(session => session.UpdatedAt, DateTime.UtcNow), cancellationToken: ct);
+        var filter = Builders<AiRecipeSession>.Filter.And(
+            SessionFilter(outletId, id),
+            Builders<AiRecipeSession>.Filter.Eq(session => session.Status, "generated"));
+        await sessions.UpdateOneAsync(filter, Builders<AiRecipeSession>.Update.Set(session => session.Status, "draft")
+            .Set(session => session.UpdatedAt, DateTime.UtcNow), cancellationToken: ct);
     }
 
     public async Task SaveSopAsync(string outletId, string id, RecipeSopResponse sop, CancellationToken ct)
     {
-        var result = await sessions.UpdateOneAsync(session => session.OutletId == outletId && session.Id == id,
+        var result = await sessions.UpdateOneAsync(SessionFilter(outletId, id),
             Builders<AiRecipeSession>.Update.Set(session => session.Sop, sop)
                 .Set(session => session.UpdatedAt, DateTime.UtcNow), cancellationToken: ct);
         if (result.MatchedCount == 0)
@@ -60,9 +70,11 @@ public sealed class AiRecipeStudioRepository(IMongoDatabase database) : IAiRecip
 
     public async Task SaveImageAsync(string outletId, string id, string url, string thumbnail, CancellationToken ct)
     {
-        var result = await sessions.UpdateOneAsync(session => session.OutletId == outletId && session.Id == id &&
-            session.Status != "approved", Builders<AiRecipeSession>.Update.Set(session => session.ImageUrl, url)
-                .Set(session => session.ImageThumbnailUrl, thumbnail).Set(session => session.UpdatedAt, DateTime.UtcNow),
+        var filter = Builders<AiRecipeSession>.Filter.And(
+            SessionFilter(outletId, id),
+            Builders<AiRecipeSession>.Filter.Ne(session => session.Status, "approved"));
+        var result = await sessions.UpdateOneAsync(filter, Builders<AiRecipeSession>.Update.Set(session => session.ImageUrl, url)
+            .Set(session => session.ImageThumbnailUrl, thumbnail).Set(session => session.UpdatedAt, DateTime.UtcNow),
             cancellationToken: ct);
         if (result.MatchedCount == 0)
             throw new RecipeStudioException(409, "The recipe was approved while the image was being uploaded.");
@@ -87,7 +99,7 @@ public sealed class AiRecipeStudioRepository(IMongoDatabase database) : IAiRecip
             if (!await recipes.Find(item => item.Id == recipe.Id && item.OutletId == session.OutletId).AnyAsync(ct))
                 throw;
         }
-        await sessions.UpdateOneAsync(item => item.Id == session.Id && item.OutletId == session.OutletId,
+        await sessions.UpdateOneAsync(SessionFilter(session.OutletId, session.Id),
             Builders<AiRecipeSession>.Update.Set(item => item.Status, "approved")
                 .Set(item => item.RecipeId, recipe.Id).Set(item => item.UpdatedAt, DateTime.UtcNow), cancellationToken: ct);
     }
