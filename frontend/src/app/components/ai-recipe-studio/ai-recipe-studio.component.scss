@@ -185,7 +185,10 @@ dd { font-weight: 650; white-space: nowrap; }
 .history-dialog h2 { font-size: 20px; }
 .history-dialog p { font-size: 11px; color: #617396; margin-top: 6px; }
 .history-dialog header > button { font-size: 25px; color: #173b6b; border: 0; background: none; cursor: pointer; }
-.history-recipe { display: flex; width: 100%; text-align: left; gap: 12px; align-items: center; padding: 14px; border: 1px solid #dbe7fa; border-radius: 9px; margin-bottom: 7px; background: #fff; color: #152a54; cursor: pointer; }
+.history-row { display: flex; align-items: stretch; gap: 8px; margin-bottom: 7px; }
+.history-recipe { display: flex; flex: 1; min-width: 0; text-align: left; gap: 12px; align-items: center; padding: 14px; border: 1px solid #dbe7fa; border-radius: 9px; background: #fff; color: #152a54; cursor: pointer; }
+.history-delete { padding: 8px; border: 1px solid #e8c5c5; border-radius: 9px; background: #fff; color: #a12c2c; cursor: pointer; }
+.history-delete:disabled { opacity: .5; cursor: default; }
 .history-recipe > div { flex: 1; }
 .history-recipe > span:first-of-type { padding: 4px 8px; background: #e9f1fe; border-radius: 15px; text-transform: capitalize; font-size: 10px; }
 .history-recipe > span.approved { background: #d9f6de; color: #1a6a34; }

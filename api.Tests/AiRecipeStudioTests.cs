@@ -312,6 +312,29 @@ public sealed class AiRecipeStudioTests
     }
 
     [Fact]
+    public async Task DeleteIsOutletScopedAndDoesNotDeleteTheCalculatorRecipe()
+    {
+        var id = ObjectId.GenerateNewId().ToString();
+        var store = new Mock<IAiRecipeStudioRepository>(MockBehavior.Strict);
+        var pricing = new Mock<IPricingRepository>(MockBehavior.Strict);
+        store.Setup(repo => repo.DeleteAsync("outlet", id, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        store.Setup(repo => repo.DeleteAsync("other-outlet", id, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        var service = new AiRecipeStudioService(Mock.Of<IAiRecipeGenerator>(), store.Object, pricing.Object,
+            Mock.Of<IInventoryRepository>(), Mock.Of<IMenuRepository>(),
+            new BlobStorageService(new BlobServiceClient("UseDevelopmentStorage=true"), NullLogger<BlobStorageService>.Instance));
+
+        await service.DeleteAsync("outlet", id, CancellationToken.None);
+        Assert.Equal(404, (await Assert.ThrowsAsync<RecipeStudioException>(() =>
+            service.DeleteAsync("other-outlet", id, CancellationToken.None))).StatusCode);
+        Assert.Equal(400, (await Assert.ThrowsAsync<RecipeStudioException>(() =>
+            service.DeleteAsync("outlet", "invalid", CancellationToken.None))).StatusCode);
+        store.Verify(repo => repo.DeleteAsync("outlet", id, It.IsAny<CancellationToken>()), Times.Once);
+        store.Verify(repo => repo.DeleteAsync("other-outlet", id, It.IsAny<CancellationToken>()), Times.Once);
+        store.VerifyNoOtherCalls();
+        pricing.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task ExistingHistoryUsesCurrentContributionSettingsWithoutAnotherAiCall()
     {
         var store = new Mock<IAiRecipeStudioRepository>();

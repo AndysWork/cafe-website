@@ -135,6 +135,10 @@ export class AiRecipeStudioService {
     return this.http.get<AiRecipeSession>(`${this.url}/${encodeURIComponent(id)}`);
   }
 
+  delete(id: string): Observable<void> {
+    return this.http.delete<void>(`${this.url}/${encodeURIComponent(id)}`);
+  }
+
   draft(id: string): Observable<AiRecipeSession> {
     return this.http.put<AiRecipeSession>(`${this.url}/${encodeURIComponent(id)}/draft`, {});
   }

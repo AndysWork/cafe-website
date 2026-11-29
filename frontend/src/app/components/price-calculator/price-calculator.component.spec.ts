@@ -5,7 +5,7 @@ import { of, ReplaySubject, Subject, throwError } from 'rxjs';
 import { Ingredient } from '../../models/ingredient.model';
 import { Outlet } from '../../models/outlet.model';
 import { FrozenItemService } from '../../services/frozen-item.service';
-import { InventoryService } from '../../services/inventory.service';
+import { Inventory, InventoryService } from '../../services/inventory.service';
 import { MenuPricingState, MenuService } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
 import { OperationalExpenseService } from '../../services/operational-expense.service';
@@ -109,6 +109,140 @@ describe('recipe cost calculation', () => {
   afterEach(() => {
     localStorage.removeItem('cafe_ingredients_recipe-cost-test');
     localStorage.removeItem('cafe_recipes_recipe-cost-test');
+  });
+
+  it('shows accurate stock summaries, unknown matches and filters without changing calculator ingredients', () => {
+    component.ingredients = [
+      { ...ingredient('kg', 0), id: 'a', name: 'Apple' },
+      { ...ingredient('kg', 40), id: 'b', name: 'Beans', isActive: false },
+      { ...ingredient('kg', 20), id: 'c', name: 'Carrot' },
+      { ...ingredient('kg', 10), id: 'd', name: 'Dates' }
+    ];
+    const stock = (ingredientId: string, ingredientName: string, currentStock: number): Inventory => ({
+      ingredientId, ingredientName, category: 'others', unit: 'kg', currentStock, minimumStock: 5,
+      maximumStock: 100, reorderQuantity: 10, costPerUnit: 0, totalValue: 0, status: 'InStock', isActive: true
+    });
+    component.inventoryItems = [stock('a', 'Apple', 2), stock('b', 'Beans', 0),
+      stock('c', 'Carrot', 10), stock('c', 'Carrot', 12)];
+    component.inventoryStatus = 'ready';
+    const dashboard = component.ingredientDashboard;
+    expect(dashboard.low).toBe(1);
+    expect(dashboard.out).toBe(1);
+    expect(dashboard.unpriced).toBe(0);
+    expect(dashboard.rows.find(row => row.ingredient.name === 'Carrot')!.stock).toBe('unknown');
+    expect(dashboard.rows.find(row => row.ingredient.name === 'Dates')!.stock).toBe('not-tracked');
+    component.ingredientStatusFilter = 'inactive';
+    expect(component.ingredientDashboard.rows.map(row => row.ingredient.name)).toEqual(['Beans']);
+    expect(component.filteredIngredients.some(item => item.name === 'Apple')).toBeTrue();
+    component.ingredientStatusFilter = '';
+    component.ingredientStockFilter = 'low-stock';
+    expect(component.ingredientDashboard.rows.map(row => row.ingredient.name)).toEqual(['Apple']);
+    component.inventoryStatus = 'error';
+    expect(component.ingredientDashboard.totalFiltered).toBe(0);
+  });
+
+  it('renders the redesigned table, paginates and keeps actions tied to managed ingredients', () => {
+    const fixture = TestBed.createComponent(PriceCalculatorComponent);
+    const editor = fixture.componentInstance;
+    spyOn(editor, 'loadRecipeSettings');
+    spyOn(editor, 'loadIngredients');
+    spyOn(editor, 'loadInventoryItems');
+    spyOn(editor, 'loadRecipes');
+    spyOn(editor, 'loadOverheadCosts');
+    spyOn(editor, 'loadFrozenItems');
+    spyOn(editor, 'loadOutlets');
+    spyOn(editor, 'loadCurrentOutlet');
+    editor.activeTab = 'ingredients';
+    editor.inventoryStatus = 'ready';
+    editor.ingredients = Array.from({ length: 11 }, (_, i) => ({
+      ...ingredient('kg', 10), id: `id-${i}`, name: `Item ${String(i).padStart(2, '0')}`
+    }));
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelectorAll('.ingredient-table tbody tr').length).toBe(10);
+    expect(getComputedStyle(root.querySelector('.ingredient-stats')!).display).toBe('grid');
+    expect(root.querySelector('.ingredient-pagination')!.textContent).toContain('1–10 of 11');
+    (root.querySelector('[aria-label="Next page"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('.ingredient-table tbody tr').length).toBe(1);
+    expect(root.querySelector('.ingredient-pagination')!.textContent).toContain('11–11 of 11');
+    const edit = spyOn(editor, 'openIngredientModal');
+    (root.querySelector('.ingredient-row-actions button') as HTMLButtonElement).click();
+    expect(edit).toHaveBeenCalledWith(editor.ingredients[10]);
+  });
+
+  it('updates auto-update state on the stored ingredient when a displayed row is a merged inventory copy', () => {
+    const stored = { ...ingredient('kg', 10), autoUpdateEnabled: false };
+    const displayed = { ...stored, priceSource: 'inventory' };
+    component.ingredients = [stored];
+    spyOn(component, 'showAlert');
+    spyOn(service, 'toggleAutoUpdate').and.returnValue(of({ success: true, autoUpdateEnabled: true, message: 'Updated' }));
+    component.toggleAutoUpdate(displayed);
+    expect(stored.autoUpdateEnabled).toBeTrue();
+    expect(component.ingredientDashboard.autoUpdate).toBe(1);
+  });
+
+  it('only calculates cafe profit from an unambiguous linked price and a priced recipe', () => {
+    component.menuAvailable = true;
+    component.menuItems = [
+      { id: 'one', name: 'Tea', categoryId: 'c', category: 'Drinks', onlinePrice: 100, cafePrice: 80 },
+      { id: 'two', name: 'Tea', categoryId: 'd', category: 'Other', onlinePrice: 100, cafePrice: 120 }
+    ];
+    const recipe = { ...component.currentRecipe, id: 'r1', menuItemId: 'two', menuItemName: 'Tea',
+      totalMakingCost: 60, suggestedSellingPrice: 90 };
+    const unresolved = { ...recipe, id: 'r2', ingredients: [{
+      ingredientId: 'missing', ingredientName: 'Milk', quantity: 1, unit: 'ltr' as const,
+      unitPrice: null, totalCost: null, needsPricing: true
+    }] };
+    component.recipes = [recipe, unresolved, { ...recipe, id: 'r3', menuItemId: undefined }];
+    const rows = component.savedRecipeDashboard.rows;
+    expect(rows.find(row => row.recipe.id === 'r1')!.profit).toBe(60);
+    expect(rows.find(row => row.recipe.id === 'r1')!.margin).toBe(50);
+    expect(rows.find(row => row.recipe.id === 'r1')!.category).toBe('Other');
+    expect(rows.find(row => row.recipe.id === 'r2')!.profit).toBeNull();
+    expect(rows.find(row => row.recipe.id === 'r3')!.cafePrice).toBeNull();
+    component.recipePricingFilter = 'needs-pricing';
+    expect(component.savedRecipeDashboard.rows.map(row => row.recipe.id)).toEqual(['r2']);
+    component.recipePricingFilter = '';
+    component.recipeCategoryFilter = 'Other';
+    expect(component.savedRecipeDashboard.rows.length).toBe(2);
+    component.menuAvailable = false;
+    expect(component.savedRecipeDashboard.rows.length).toBe(0);
+  });
+
+  it('renders saved recipes in both views and paginates without modifying the saved recipe when duplicated', () => {
+    const fixture = TestBed.createComponent(PriceCalculatorComponent);
+    const editor = fixture.componentInstance;
+    spyOn(editor, 'loadRecipeSettings');
+    spyOn(editor, 'loadIngredients');
+    spyOn(editor, 'loadInventoryItems');
+    spyOn(editor, 'loadRecipes');
+    spyOn(editor, 'loadOverheadCosts');
+    spyOn(editor, 'loadFrozenItems');
+    spyOn(editor, 'loadOutlets');
+    spyOn(editor, 'loadCurrentOutlet');
+    editor.activeTab = 'recipes';
+    editor.recipes = Array.from({ length: 11 }, (_, i) => ({
+      ...editor.currentRecipe, id: `r-${i}`, menuItemName: `Recipe ${String(i).padStart(2, '0')}`,
+      ingredients: [], totalMakingCost: 20, suggestedSellingPrice: 30
+    }));
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(getComputedStyle(root.querySelector('.saved-recipe-stats')!).display).toBe('grid');
+    expect(root.querySelectorAll('.saved-table tbody tr').length).toBe(10);
+    (root.querySelector('[aria-label="Next recipe page"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelector('.saved-pagination')!.textContent).toContain('11–11 of 11');
+    (root.querySelector('[aria-label="Grid view"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('.saved-card').length).toBe(1);
+    const load = spyOn(editor, 'loadRecipe');
+    spyOn(editor, 'showAlert');
+    (root.querySelectorAll<HTMLButtonElement>('.saved-card .saved-actions button')[1]).click();
+    const copy = load.calls.mostRecent().args[0];
+    expect(copy.id).toBeUndefined();
+    expect(copy.menuItemName).toBe('Recipe 10 (Copy)');
+    expect(editor.recipes[10].id).toBe('r-10');
   });
 
   it('navigates to each section and keeps the editor tabs and active indicator in sync', () => {

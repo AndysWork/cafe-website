@@ -10,6 +10,7 @@ public interface IAiRecipeStudioRepository
     Task InsertAsync(AiRecipeSession session, CancellationToken ct);
     Task<AiRecipeSession?> GetAsync(string outletId, string id, CancellationToken ct);
     Task<List<AiRecipeSession>> ListAsync(string outletId, int page, bool savedOnly, CancellationToken ct);
+    Task<bool> DeleteAsync(string outletId, string id, CancellationToken ct);
     Task SaveDraftAsync(string outletId, string id, CancellationToken ct);
     Task SaveImageAsync(string outletId, string id, string url, string thumbnail, CancellationToken ct);
     Task ApproveAsync(AiRecipeSession session, MenuItemRecipe recipe, CancellationToken ct);
@@ -33,6 +34,12 @@ public sealed class AiRecipeStudioRepository(IMongoDatabase database) : IAiRecip
         if (savedOnly) filter &= Builders<AiRecipeSession>.Filter.In(session => session.Status, ["draft", "approved"]);
         return sessions.Find(filter).SortByDescending(session => session.CreatedAt).ThenByDescending(session => session.Id)
             .Skip((page - 1) * 20).Limit(20).ToListAsync(ct);
+    }
+
+    public async Task<bool> DeleteAsync(string outletId, string id, CancellationToken ct)
+    {
+        var result = await sessions.DeleteOneAsync(session => session.OutletId == outletId && session.Id == id, ct);
+        return result.DeletedCount > 0;
     }
 
     public async Task SaveDraftAsync(string outletId, string id, CancellationToken ct)

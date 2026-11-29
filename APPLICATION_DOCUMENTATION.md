@@ -420,7 +420,9 @@ or incompatible units still leave pricing unavailable.
 Successful generations are stored in outlet-scoped `AiRecipeSessions`. **AI History**
 shows all generations; **My AI Recipes** shows saved drafts and approvals, 20 per
 page. **Regenerate** creates a new history entry. **Save Draft** does not create a
-live recipe or menu item. **Approve Recipe** saves an ordinary recipe, including
+live recipe or menu item. Delete in either Studio list removes the Studio entry and
+its SOP; an approved copy in Recipe Calculator and its photo are retained.
+**Approve Recipe** saves an ordinary recipe, including
 unresolved ingredients, without publishing menu items or
 prices. Approval is retry-safe and does not overwrite an existing named recipe.
 **Open in Recipe Calculator** opens all generated data, before or after approval,
@@ -493,6 +495,21 @@ When adding an ingredient, select its price unit independently of the recipe qua
 unit. Changing the price unit clears the price so it can be entered for that unit; it
 does not change the stored ingredient price. Weight, volume and pieces cannot be
 converted between each other without additional measurements.
+
+The **Ingredients** tab provides a searchable, paginated overview with status and
+inventory filters. Stock indicators use the selected outlet's active inventory;
+unmatched items are **Not tracked**, while ambiguous matches or unavailable inventory
+are **Unknown**. Inventory-only and frozen items are managed in their respective
+screens. Market prices can be edited, refreshed, or reviewed in price history for
+items backed by an ingredient record.
+
+**Saved Recipes** offers table and grid views, category, pricing-status and AI-tag
+filters, sorting and pagination. **Costed** and **Needs pricing** describe recipe
+cost completeness, not publication status. Cafe price comes from the linked menu
+item when available; estimated profit and margin compare that price with the saved
+recipe cost and do not account for costs outside the recipe. Duplicate opens an
+unsaved copy in the calculator. Platform-specific prices and recipe publication
+statuses are not inferred.
 
 For an existing menu item, select its outlet and review the current legacy prices before
 entering both a Cafe Price and an Aggregator Price. Save a pricing draft, then explicitly

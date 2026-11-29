@@ -11,6 +11,7 @@ public interface IAiRecipeStudioService
     Task<AiRecipeSession> GenerateAsync(string outletId, string userId, AiRecipeRequest request, CancellationToken ct);
     Task<AiRecipeSession> GetAsync(string outletId, string id, CancellationToken ct);
     Task<List<AiRecipeSession>> ListAsync(string outletId, int page, bool savedOnly, CancellationToken ct);
+    Task DeleteAsync(string outletId, string id, CancellationToken ct);
     Task<AiRecipeSession> SaveDraftAsync(string outletId, string id, CancellationToken ct);
     Task<AiRecipeSession> ApproveAsync(string outletId, string id, bool reviewConfirmed, CancellationToken ct);
     Task<MenuItemRecipe> CalculatorAsync(string outletId, string id, CancellationToken ct);
@@ -83,6 +84,14 @@ public sealed class AiRecipeStudioService(IAiRecipeGenerator generator, IAiRecip
                 RecipeStudioCosting.ApplyPricing(session.Estimate, session.Request, settings);
         }
         return sessions;
+    }
+
+    public async Task DeleteAsync(string outletId, string id, CancellationToken ct)
+    {
+        if (!MongoDB.Bson.ObjectId.TryParse(id, out _))
+            throw new RecipeStudioException(400, "Invalid Studio recipe ID.");
+        if (!await store.DeleteAsync(outletId, id, ct))
+            throw new RecipeStudioException(404, "Studio recipe not found in this outlet.");
     }
 
     public async Task<AiRecipeSession> SaveDraftAsync(string outletId, string id, CancellationToken ct)

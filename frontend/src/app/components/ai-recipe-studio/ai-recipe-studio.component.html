@@ -142,7 +142,10 @@
     <header><div><h2 id="history-title">{{ historyMode === 'saved' ? 'My AI Recipes' : 'AI History' }}</h2><p>{{ outletName }} · drafts, generated recipes and approvals</p></div><button type="button" aria-label="Close history" (click)="historyMode = null">×</button></header>
     <p *ngIf="historyLoading" role="status">Loading recipes…</p><p *ngIf="historyError" role="alert">{{ historyError }} <button type="button" (click)="loadHistory()">Retry</button></p>
     <p *ngIf="!historyLoading && !historyError && !history.length">No recipes found on this page.</p>
-    <button type="button" class="history-recipe" *ngFor="let recipe of history" (click)="reopen(recipe.id)" [disabled]="!!busy || historyLoading"><div><strong>{{ recipe.recipe.name }}</strong><p>{{ recipe.createdAt | date:'medium' }}</p></div><span [class.approved]="recipe.status === 'approved'">{{ recipe.status }}</span><span>→</span></button>
-    <footer><button type="button" class="button light" (click)="historyNext(-1)" [disabled]="historyPage === 1 || historyLoading">Previous</button><span>Page {{ historyPage }}</span><button type="button" class="button light" (click)="historyNext(1)" [disabled]="history.length < 20 || historyLoading">Next</button></footer>
+    <div class="history-row" *ngFor="let recipe of history">
+      <button type="button" class="history-recipe" (click)="reopen(recipe.id)" [disabled]="!!busy || historyLoading || !!deletingId"><div><strong>{{ recipe.recipe.name }}</strong><p>{{ recipe.createdAt | date:'medium' }}</p></div><span [class.approved]="recipe.status === 'approved'">{{ recipe.status }}</span><span>→</span></button>
+      <button type="button" class="history-delete" (click)="deleteRecipe(recipe)" [disabled]="!!busy || historyLoading || !!deletingId" [attr.aria-label]="'Delete ' + recipe.recipe.name + ' from AI Recipe Studio'">{{ deletingId === recipe.id ? 'Deleting…' : 'Delete' }}</button>
+    </div>
+    <footer><button type="button" class="button light" (click)="historyNext(-1)" [disabled]="historyPage === 1 || historyLoading || !!deletingId">Previous</button><span>Page {{ historyPage }}</span><button type="button" class="button light" (click)="historyNext(1)" [disabled]="history.length < 20 || historyLoading || !!deletingId">Next</button></footer>
   </section>
 </div>

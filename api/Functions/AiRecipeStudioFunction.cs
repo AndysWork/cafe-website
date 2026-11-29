@@ -80,6 +80,16 @@ public sealed class AiRecipeStudioFunction(IAiRecipeStudioService studio, IRecip
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "ai-recipes/{id:length(24)}")] HttpRequestData req, string id, CancellationToken ct) =>
         Run(req, ct, async (outlet, _) => AiRecipeSessionResponse.From(await studio.GetAsync(outlet, id, ct)));
 
+    [Function("DeleteAiRecipe")]
+    [OpenApiOperation("DeleteAiRecipe", ["AI Recipe Studio"], Summary = "Delete a Studio entry without deleting its saved Calculator recipe")]
+    [OpenApiSecurity("Bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiResponseWithoutBody(HttpStatusCode.NoContent, Description = "Studio entry deleted")]
+    [OpenApiResponseWithoutBody(HttpStatusCode.BadRequest, Description = "Invalid Studio recipe ID")]
+    [OpenApiResponseWithoutBody(HttpStatusCode.NotFound, Description = "Studio recipe not found in the selected outlet")]
+    public Task<HttpResponseData> Delete(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "delete", Route = "ai-recipes/{id}")] HttpRequestData req, string id, CancellationToken ct) =>
+        Run(req, ct, async (outlet, _) => { await studio.DeleteAsync(outlet, id, ct); return new object(); }, noContent: true);
+
     [Function("SaveAiRecipeDraft")]
     [OpenApiOperation("SaveAiRecipeDraft", ["AI Recipe Studio"], Summary = "Save a generated recipe as a Studio draft")]
     [OpenApiSecurity("Bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
@@ -131,7 +141,7 @@ public sealed class AiRecipeStudioFunction(IAiRecipeStudioService studio, IRecip
         });
 
     private async Task<HttpResponseData> Run(HttpRequestData req, CancellationToken ct,
-        Func<string, string, Task<object>> action, bool created = false)
+        Func<string, string, Task<object>> action, bool created = false, bool noContent = false)
     {
         var (authorized, user, _, authError) = await AuthorizationHelper.ValidateAdminRole(req, auth);
         if (!authorized) return authError!;
@@ -143,6 +153,7 @@ public sealed class AiRecipeStudioFunction(IAiRecipeStudioService studio, IRecip
             if (await outlets.GetOutletByIdAsync(outletId).WaitAsync(ct) == null)
                 throw new RecipeStudioException(404, "Selected outlet not found.");
             var result = await action(outletId, user ?? "");
+            if (noContent) return req.CreateResponse(HttpStatusCode.NoContent);
             var response = req.CreateResponse(created ? HttpStatusCode.Created : HttpStatusCode.OK);
             if (created && result is AiRecipeSessionResponse session)
                 response.Headers.Add("Location", $"/api/ai-recipes/{session.Id}");

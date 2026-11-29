@@ -50,7 +50,7 @@ describe('AI Recipe Studio', () => {
   });
 
   beforeEach(async () => {
-    api = jasmine.createSpyObj<AiRecipeStudioService>('Studio', ['configuration', 'generate', 'get', 'list', 'draft', 'approve', 'uploadImage', 'useMenuImage', 'generateSop', 'getSop']);
+    api = jasmine.createSpyObj<AiRecipeStudioService>('Studio', ['configuration', 'generate', 'get', 'list', 'delete', 'draft', 'approve', 'uploadImage', 'useMenuImage', 'generateSop', 'getSop']);
     api.configuration.and.returnValue(of({
       settings: { cafeTargetMargin: 40, aggregatorTargetMargin: 20, aggregatorDeductionPercentage: 50,
         foodCostThreshold: 35, opexThreshold: 15 },
@@ -164,6 +164,50 @@ describe('AI Recipe Studio', () => {
     expect(component.session!.status).toBe('draft');
     component.openHistory('saved');
     expect(api.list).toHaveBeenCalledOnceWith(1, true);
+  });
+
+  it('confirms and deletes an approved Studio entry without opening it', () => {
+    const approved: AiRecipeSession = { ...result(), status: 'approved', recipeId: 'approved-one' };
+    api.list.and.returnValues(of([approved]), of([]));
+    api.delete.and.returnValue(of(void 0));
+    const confirmation = spyOn(window, 'confirm').and.returnValue(true);
+    component.session = approved;
+    component.openHistory('saved');
+    fixture.detectChanges();
+    (fixture.nativeElement.querySelector('.history-delete') as HTMLButtonElement).click();
+    expect(confirmation).toHaveBeenCalledWith(jasmine.stringMatching('Recipe Calculator copy will not be deleted'));
+    expect(api.delete).toHaveBeenCalledOnceWith(approved.id);
+    expect(api.get).not.toHaveBeenCalled();
+    expect(component.session).toBeNull();
+    expect(component.history).toEqual([]);
+    expect(api.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the entry on cancellation or deletion failure', () => {
+    const recipe = result();
+    api.list.and.returnValue(of([recipe]));
+    const confirmation = spyOn(window, 'confirm').and.returnValue(false);
+    component.openHistory('history');
+    component.deleteRecipe(recipe);
+    expect(api.delete).not.toHaveBeenCalled();
+    confirmation.and.returnValue(true);
+    api.delete.and.returnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
+    component.deleteRecipe(recipe);
+    expect(component.history).toEqual([recipe]);
+    expect(component.historyError).toBe('Unable to delete the Studio recipe.');
+    expect(component.deletingId).toBeNull();
+  });
+
+  it('reloads the previous page after deleting its last entry', () => {
+    const recipe = result();
+    api.list.and.returnValue(of([]));
+    api.delete.and.returnValue(of(void 0));
+    spyOn(window, 'confirm').and.returnValue(true);
+    component.historyMode = 'history';
+    component.historyPage = 2;
+    component.history = [recipe];
+    component.deleteRecipe(recipe);
+    expect(api.list).toHaveBeenCalledOnceWith(1, false);
   });
 
   it('requires an outlet menu item but allows an empty concept and applies its dietary type', () => {

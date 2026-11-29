@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Subject, Subscription, takeUntil } from 'rxjs';
+import { Subject, Subscription, finalize, takeUntil } from 'rxjs';
 import { distinctUntilChanged } from 'rxjs/operators';
 import { PriceCalculatorService, BulkUploadRecipeResult } from '../../services/price-calculator.service';
 import { MenuService, MenuItem, MenuPricingState } from '../../services/menu.service';
@@ -28,6 +28,25 @@ import {
 import { getIstInputDate, getIstIsoString } from '../../utils/date-utils';
 import { AiRecipeStudioService } from '../../services/ai-recipe-studio.service';
 
+type IngredientStock = 'in-stock' | 'low-stock' | 'out-of-stock' | 'not-tracked' | 'unknown';
+interface IngredientTableRow {
+  ingredient: Ingredient;
+  managed: Ingredient | undefined;
+  inventory: Inventory | undefined;
+  stock: IngredientStock;
+  priceAvailable: boolean;
+}
+interface SavedRecipeRow {
+  recipe: MenuItemRecipe;
+  category: string;
+  image: string | undefined;
+  cafePrice: number | null;
+  suggestedPrice: number | null;
+  profit: number | null;
+  margin: number | null;
+  needsPricing: boolean;
+}
+
 @Component({
   selector: 'app-price-calculator',
   standalone: true,
@@ -43,6 +62,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   private uiStore = inject(UIStore);
   private inventoryService = inject(InventoryService);
   private destroy$ = new Subject<void>();
+  private inventoryOutletChange$ = new Subject<void>();
   private pricingSubscription?: Subscription;
   private menuSubscription?: Subscription;
 
@@ -59,6 +79,13 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   recipeSearchTerm = '';
   recipeSortBy: 'name' | 'price' | 'category' = 'name';
   recipeSortDir: 'asc' | 'desc' = 'asc';
+  recipeCategoryFilter = '';
+  recipePricingFilter = '';
+  recipeTagFilter = '';
+  recipePage = 1;
+  recipePageSize = 10;
+  menuLoadError = false;
+  menuAvailable = false;
 
   // Recipe Bulk Upload Management
   showRecipeUploadModal = false;
@@ -73,6 +100,11 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   ingredientForm: Ingredient = this.getEmptyIngredient();
   ingredientSearchTerm = '';
   selectedCategory = '';
+  ingredientStatusFilter = '';
+  ingredientStockFilter = '';
+  ingredientPage = 1;
+  ingredientPageSize = 10;
+  inventoryStatus: 'loading' | 'ready' | 'error' | 'unavailable' = 'unavailable';
 
   // Overhead Cost Management
   showOverheadModal = false;
@@ -100,6 +132,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   priceTrends: any = {};
   isRefreshingPrice = false;
   refreshingIngredientId: string | null = null;
+  autoUpdatePendingId: string | null = null;
   priceAlerts: Array<{message: string, type: 'success' | 'warning' | 'error', timestamp: Date}> = [];
 
   // Recipe/Calculator
@@ -199,8 +232,14 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
         takeUntil(this.destroy$))
       .subscribe(outlet => {
         // Reset data before loading new outlet data
+        this.inventoryOutletChange$.next();
         this.ingredients = [];
         this.inventoryItems = [];
+        this.inventoryStatus = outlet ? 'loading' : 'unavailable';
+        this.ingredientPage = 1;
+        this.recipePage = 1;
+        this.menuLoadError = false;
+        this.menuAvailable = false;
         this.recipes = [];
         this.menuItems = [];
         this.overheadCosts = [];
@@ -240,6 +279,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     this.menuSubscription?.unsubscribe();
     this.destroy$.next();
     this.destroy$.complete();
+    this.inventoryOutletChange$.complete();
   }
 
   // ===== DATA LOADING =====
@@ -298,14 +338,17 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   }
 
   loadInventoryItems(): void {
+    this.inventoryStatus = 'loading';
     this.inventoryService.getActiveInventory()
-      .pipe(takeUntil(this.destroy$))
+      .pipe(takeUntil(this.destroy$), takeUntil(this.inventoryOutletChange$))
       .subscribe({
         next: (items) => {
           this.inventoryItems = items || [];
+          this.inventoryStatus = 'ready';
         },
         error: (err) => {
           console.error('Error loading inventory items in Price Calculator:', err);
+          this.inventoryStatus = 'error';
         }
       });
   }
@@ -339,10 +382,14 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
       .subscribe({
         next: items => {
           this.menuItems = items;
+          this.menuLoadError = false;
+          this.menuAvailable = true;
           if (!this.pricingState && !this.pricingBusy && !this.pricingError) this.loadPricingState();
         },
         error: error => {
           console.error('Unable to load menu items', error);
+          this.menuLoadError = true;
+          this.menuAvailable = false;
           this.pricingError = 'Unable to load menu items. Retry before saving pricing.';
         }
       });
@@ -1158,6 +1205,60 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     return filtered.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }
 
+  get ingredientDashboard() {
+    const managedById = new Map(this.ingredients.filter(item => !!item.id).map(item => [item.id, item]));
+    const inventoryById = new Map<string, Inventory[]>();
+    const inventoryByName = new Map<string, Inventory[]>();
+    for (const item of this.inventoryItems.filter(item => item.isActive)) {
+      if (item.ingredientId) {
+        const matches = inventoryById.get(item.ingredientId) ?? [];
+        matches.push(item);
+        inventoryById.set(item.ingredientId, matches);
+      }
+      const name = item.ingredientName.trim().toLowerCase();
+      const matches = inventoryByName.get(name) ?? [];
+      matches.push(item);
+      inventoryByName.set(name, matches);
+    }
+    const rows: IngredientTableRow[] = this.allAvailableIngredients.map(ingredient => {
+      const managed = ingredient.id ? managedById.get(ingredient.id) : undefined;
+      const byId = managed?.id ? inventoryById.get(managed.id) ?? [] : [];
+      const byName = inventoryByName.get(ingredient.name.trim().toLowerCase()) ?? [];
+      const matches = byId.length ? byId : byName;
+      const item = matches.length === 1 ? matches[0] : undefined;
+      let stock: IngredientStock = 'unknown';
+      if (this.inventoryStatus === 'ready') {
+        if (matches.length > 1) stock = 'unknown';
+        else if (!item) stock = 'not-tracked';
+        else if (item.currentStock <= 0) stock = 'out-of-stock';
+        else if (item.currentStock <= item.minimumStock) stock = 'low-stock';
+        else stock = 'in-stock';
+      }
+      return { ingredient, managed, inventory: item, stock,
+        priceAvailable: ingredient.marketPrice != null && Number.isFinite(ingredient.marketPrice) };
+    });
+    const search = this.ingredientSearchTerm.trim().toLowerCase();
+    const filtered = rows.filter(row =>
+      (!search || row.ingredient.name.toLowerCase().includes(search)) &&
+      (!this.selectedCategory || row.ingredient.category?.toLowerCase() === this.selectedCategory.toLowerCase()) &&
+      (!this.ingredientStatusFilter || (this.ingredientStatusFilter === 'active' ? row.ingredient.isActive !== false : row.ingredient.isActive === false)) &&
+      (!this.ingredientStockFilter || row.stock === this.ingredientStockFilter)
+    ).sort((a, b) => a.ingredient.name.localeCompare(b.ingredient.name, undefined, { sensitivity: 'base' }));
+    const pageCount = Math.max(1, Math.ceil(filtered.length / this.ingredientPageSize));
+    const page = Math.min(this.ingredientPage, pageCount);
+    const start = (page - 1) * this.ingredientPageSize;
+    return {
+      total: rows.length,
+      active: rows.filter(row => row.ingredient.isActive !== false).length,
+      low: rows.filter(row => row.stock === 'low-stock').length,
+      out: rows.filter(row => row.stock === 'out-of-stock').length,
+      unpriced: rows.filter(row => !row.priceAvailable).length,
+      autoUpdate: rows.filter(row => row.managed?.autoUpdateEnabled).length,
+      totalFiltered: filtered.length, page, pageCount, start,
+      rows: filtered.slice(start, start + this.ingredientPageSize)
+    };
+  }
+
   // ===== PRICE TRACKING METHODS =====
 
   refreshIngredientPrice(ingredient: Ingredient): void {
@@ -1224,14 +1325,17 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   }
 
   toggleAutoUpdate(ingredient: Ingredient): void {
-    if (!ingredient.id) return;
+    if (!ingredient.id || this.autoUpdatePendingId) return;
 
+    this.autoUpdatePendingId = ingredient.id;
     this.priceCalculatorService.toggleAutoUpdate(ingredient.id)
-      .pipe(takeUntil(this.destroy$))
+      .pipe(takeUntil(this.destroy$), finalize(() => { this.autoUpdatePendingId = null; }))
       .subscribe({
         next: (result) => {
           if (result.success) {
             ingredient.autoUpdateEnabled = result.autoUpdateEnabled;
+            const stored = this.ingredients.find(item => item.id === ingredient.id);
+            if (stored) stored.autoUpdateEnabled = result.autoUpdateEnabled;
             this.showAlert(result.message, 'success');
           } else {
             this.showAlert(`Failed to toggle auto-update: ${result.error}`, 'error');
@@ -1241,6 +1345,11 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
           this.showAlert('Error toggling auto-update', 'error');
         }
       });
+  }
+
+  onIngredientAutoUpdateChange(ingredient: Ingredient, event: Event): void {
+    if (event.target instanceof HTMLInputElement) event.target.checked = !!ingredient.autoUpdateEnabled;
+    this.toggleAutoUpdate(ingredient);
   }
 
   openPriceHistory(ingredient: Ingredient): void {
@@ -1548,13 +1657,17 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
   }
 
   getMenuItemCategory(recipe: MenuItemRecipe): string {
-    const match = this.menuItems.find(m =>
-      (recipe.menuItemId && m.id === recipe.menuItemId) ||
-      m.name.toLowerCase() === recipe.menuItemName.toLowerCase()
-    );
+    const match = this.getRecipeMenuItem(recipe);
     if (!match) return '—';
-    // API returns 'category' (string) on CafeMenuItem; categoryName is an optional mapped field
     return match.categoryName || match.category || '—';
+  }
+
+  private getRecipeMenuItem(recipe: MenuItemRecipe): MenuItem | undefined {
+    if (!this.menuAvailable) return undefined;
+    if (recipe.menuItemId) return this.menuItems.find(item => item.id === recipe.menuItemId);
+    const name = recipe.menuItemName.trim().toLowerCase();
+    const matches = this.menuItems.filter(item => item.name.trim().toLowerCase() === name);
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   get filteredRecipes(): MenuItemRecipe[] {
@@ -1579,6 +1692,66 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     });
 
     return filtered;
+  }
+
+  get savedRecipeDashboard() {
+    const rows: SavedRecipeRow[] = this.filteredRecipes.map(recipe => {
+      const menuItem = this.getRecipeMenuItem(recipe);
+      const needsPricing = this.recipeNeedsPricing(recipe) || !Number.isFinite(recipe.totalMakingCost);
+      const cafePrice = menuItem?.cafePrice != null && Number.isFinite(menuItem.cafePrice) ? menuItem.cafePrice : null;
+      const profit = !needsPricing && cafePrice != null ? cafePrice - recipe.totalMakingCost : null;
+      return {
+        recipe, category: menuItem?.categoryName || menuItem?.category || '—',
+        image: recipe.imageThumbnailUrl || recipe.imageUrl || menuItem?.imageThumbnailUrl || menuItem?.imageUrl,
+        cafePrice, suggestedPrice: !needsPricing && Number.isFinite(recipe.suggestedSellingPrice) ? recipe.suggestedSellingPrice : null,
+        needsPricing, profit, margin: profit != null && cafePrice != null && cafePrice > 0 ? profit / cafePrice * 100 : null
+      };
+    });
+    const filtered = rows.filter(row =>
+      (!this.recipeCategoryFilter || row.category === this.recipeCategoryFilter) &&
+      (!this.recipePricingFilter || (this.recipePricingFilter === 'needs-pricing' ? row.needsPricing : !row.needsPricing)) &&
+      (!this.recipeTagFilter || (row.recipe.studioSource?.recipe?.tags ?? []).includes(this.recipeTagFilter))
+    );
+    const pageCount = Math.max(1, Math.ceil(filtered.length / this.recipePageSize));
+    const page = Math.min(this.recipePage, pageCount);
+    const start = (page - 1) * this.recipePageSize;
+    return { rows: filtered.slice(start, start + this.recipePageSize), totalFiltered: filtered.length,
+      page, pageCount, start };
+  }
+
+  get recipeCategories(): string[] {
+    return [...new Set(this.recipes.map(recipe => this.getMenuItemCategory(recipe)))].sort((a, b) => a.localeCompare(b));
+  }
+
+  get recipeTags(): string[] {
+    return [...new Set(this.recipes.flatMap(recipe => recipe.studioSource?.recipe?.tags ?? []).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b));
+  }
+
+  get pricedRecipeCount(): number {
+    return this.recipes.filter(recipe => !this.recipeNeedsPricing(recipe) && Number.isFinite(recipe.totalMakingCost)).length;
+  }
+
+  get savedRecipeSummary() {
+    const costed = this.pricedRecipeCount;
+    return {
+      total: this.recipes.length, costed, needsPricing: this.recipes.length - costed,
+      cafePrice: this.recipes.filter(recipe => {
+        const price = this.getRecipeMenuItem(recipe)?.cafePrice;
+        return price != null && Number.isFinite(price);
+      }).length,
+      withPhoto: this.recipes.filter(recipe => !!(recipe.imageThumbnailUrl || recipe.imageUrl ||
+        this.getRecipeMenuItem(recipe)?.imageThumbnailUrl || this.getRecipeMenuItem(recipe)?.imageUrl)).length
+    };
+  }
+
+  hideBrokenRecipeImage(event: Event): void {
+    if (event.target instanceof HTMLImageElement) event.target.hidden = true;
+  }
+
+  duplicateSavedRecipe(recipe: MenuItemRecipe): void {
+    this.selectedRecipeToCopy = recipe;
+    this.copyFromRecipe();
   }
 
   copyFromRecipe(): void {

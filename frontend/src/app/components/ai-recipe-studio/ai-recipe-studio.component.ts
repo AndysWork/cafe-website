@@ -45,6 +45,7 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
   historyPage = 1;
   historyLoading = false;
   historyError: string | null = null;
+  deletingId: string | null = null;
 
   readonly cuisines = ['Indian', 'Indo-Chinese', 'Chinese', 'Italian', 'Continental', 'Fusion'];
   readonly categories = ['Snacks & Starters', 'Main Course', 'Burgers & Sandwiches', 'Pasta & Pizza', 'Desserts', 'Beverages'];
@@ -207,7 +208,7 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
   }
 
   openHistory(mode: 'saved' | 'history'): void {
-    if (this.busy) return;
+    if (this.busy || this.deletingId) return;
     this.historyMode = mode;
     this.historyPage = 1;
     this.loadHistory();
@@ -234,9 +235,34 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
   }
 
   reopen(id: string): void {
-    if (this.busy) return;
+    if (this.busy || this.deletingId) return;
     this.historyMode = null;
     this.run(this.api.get(id), 'open');
+  }
+
+  deleteRecipe(recipe: AiRecipeSession): void {
+    if (this.busy || this.historyLoading || this.deletingId) return;
+    const savedCopy = recipe.status === 'approved'
+      ? ' The saved Recipe Calculator copy will not be deleted.' : '';
+    if (!confirm(`Delete "${recipe.recipe.name}" from AI Recipe Studio?${savedCopy} This cannot be undone.`)) return;
+    this.deletingId = recipe.id;
+    this.historyError = null;
+    this.api.delete(recipe.id).pipe(
+      takeUntil(this.cancel$),
+      finalize(() => { this.deletingId = null; })
+    ).subscribe({
+      next: () => {
+        if (this.session?.id === recipe.id) this.newRecipe();
+        if (this.history.length === 1 && this.historyPage > 1) this.historyPage--;
+        this.history = this.history.filter(item => item.id !== recipe.id);
+        this.loadHistory();
+        this.ui.success('Studio recipe deleted.');
+      },
+      error: error => {
+        this.historyError = 'Unable to delete the Studio recipe.';
+        this.fail(error, this.historyError);
+      }
+    });
   }
 
   money(value: number | null | undefined): string {

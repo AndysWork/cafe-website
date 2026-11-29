@@ -1,11 +1,11 @@
-<div class="price-calculator-container">
+<div class="price-calculator-container" [class.ingredients-active]="activeTab === 'ingredients'" [class.recipes-active]="activeTab === 'recipes'">
   <!-- Header -->
   <div class="calculator-header">
     <div class="header-left">
-      <span class="header-icon">👨‍🍳</span>
+      <span class="header-icon">{{ activeTab === 'ingredients' ? '▤' : '👨‍🍳' }}</span>
       <div class="header-text">
-        <h1>Recipe Calculator</h1>
-        <p>Create, cost and price your café recipes with cafe and aggregator pricing.</p>
+        <h1>{{ activeTab === 'ingredients' ? 'Ingredients' : activeTab === 'recipes' ? 'Saved Recipes' : 'Recipe Calculator' }}</h1>
+        <p>{{ activeTab === 'ingredients' ? 'Manage raw materials, prices, units and inventory for your café recipes.' : activeTab === 'recipes' ? 'Manage and edit saved café recipes with cost and pricing details.' : 'Create, cost and price your café recipes with cafe and aggregator pricing.' }}</p>
       </div>
     </div>
     <div class="header-right-actions">
@@ -843,237 +843,134 @@
 
   <!-- INGREDIENTS TAB -->
   <div class="tab-content" *ngIf="activeTab === 'ingredients'">
-    <div class="ingredients-management">
-      <div class="management-header">
-        <div class="search-filter">
-          <input
-            type="text"
-            [(ngModel)]="ingredientSearchTerm"
-            placeholder="🔍 Search ingredients..."
-            class="search-input">
-          <select class="filter-select" [(ngModel)]="selectedCategory">
-            <option value="">All Categories</option>
-            <option *ngFor="let cat of categories; trackBy: trackByIndex" [value]="cat.value">
-              {{cat.label}}
-            </option>
-          </select>
+    <div class="ingredients-dashboard" *ngIf="ingredientDashboard as dashboard">
+      <div class="ingredient-stats" aria-label="Ingredient overview">
+        <div class="ingredient-stat blue"><span class="stat-icon">▣</span><div><span>Total ingredients</span><strong>{{ dashboard.total }}</strong></div></div>
+        <div class="ingredient-stat green"><span class="stat-icon">✓</span><div><span>Active</span><strong>{{ dashboard.active }}</strong></div></div>
+        <div class="ingredient-stat amber"><span class="stat-icon">△</span><div><span>Low stock</span><strong>{{ inventoryStatus === 'ready' ? dashboard.low : '—' }}</strong></div></div>
+        <div class="ingredient-stat red"><span class="stat-icon">⊗</span><div><span>Out of stock</span><strong>{{ inventoryStatus === 'ready' ? dashboard.out : '—' }}</strong></div></div>
+        <div class="ingredient-stat purple"><span class="stat-icon">◇</span><div><span>Price unavailable</span><strong>{{ dashboard.unpriced }}</strong></div></div>
+        <div class="ingredient-stat green"><span class="stat-icon">↻</span><div><span>Auto update on</span><strong>{{ dashboard.autoUpdate }}</strong></div></div>
+      </div>
+      <p class="ingredient-notice" *ngIf="inventoryStatus === 'loading'" role="status">Loading inventory status…</p>
+      <p class="ingredient-notice" *ngIf="inventoryStatus === 'unavailable'" role="status">Select an outlet to view inventory status.</p>
+      <p class="ingredient-notice error" *ngIf="inventoryStatus === 'error'" role="alert">Inventory status could not be loaded. <button type="button" (click)="loadInventoryItems()">Retry</button></p>
+
+      <div class="ingredient-toolbar">
+        <div class="ingredient-filters">
+          <label class="ingredient-search"><span aria-hidden="true">⌕</span><input type="search" aria-label="Search ingredients" placeholder="Search ingredients..." [(ngModel)]="ingredientSearchTerm" (ngModelChange)="ingredientPage = 1"></label>
+          <select aria-label="Filter by category" [(ngModel)]="selectedCategory" (ngModelChange)="ingredientPage = 1"><option value="">All Categories</option><option *ngFor="let cat of categories; trackBy: trackByIndex" [value]="cat.value">{{ cat.label }}</option></select>
+          <select aria-label="Filter by status" [(ngModel)]="ingredientStatusFilter" (ngModelChange)="ingredientPage = 1"><option value="">All Status</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+          <select aria-label="Filter by inventory" [(ngModel)]="ingredientStockFilter" (ngModelChange)="ingredientPage = 1"><option value="">All Inventory</option><option value="in-stock">In stock</option><option value="low-stock">Low stock</option><option value="out-of-stock">Out of stock</option><option value="not-tracked">Not tracked</option><option value="unknown">Unknown</option></select>
         </div>
-        <div class="management-actions">
-          <button class="btn-primary" (click)="openIngredientModal()">
-            <span>➕</span> Add Ingredient
+        <div class="ingredient-toolbar-actions">
+          <button type="button" class="ingredient-primary" (click)="openIngredientModal()">
+            <span class="add-ingredient-icon" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="M8 3v10M3 8h10" /></svg></span>
+            Add Ingredient
           </button>
-          <button class="btn-secondary" (click)="bulkRefreshPrices()" [disabled]="isRefreshingPrice">
-            <span>{{ isRefreshingPrice ? '⏳' : '🔄' }}</span> Bulk Refresh Prices
-          </button>
-          <button class="btn-secondary" (click)="resetIngredients()">
-            <span>🔄</span> Reset to Defaults
-          </button>
+          <button type="button" (click)="bulkRefreshPrices()" [disabled]="isRefreshingPrice"><span aria-hidden="true">↻</span> {{ isRefreshingPrice ? 'Refreshing…' : 'Bulk Refresh Prices' }}</button>
+          <button type="button" (click)="resetIngredients()"><span aria-hidden="true">↻</span> Reset to Defaults</button>
         </div>
       </div>
 
-      <div class="ingredients-grid">
-        <div class="ingredient-card" *ngFor="let ing of filteredIngredients; trackBy: trackByIngredientId">
-          <div class="card-header">
-            <h4>{{ing.name || 'Unnamed Ingredient'}}</h4>
-            <div class="card-badges">
-              <span class="category-badge">{{getCategoryLabel(ing.category)}}</span>
-              <span class="source-badge" [ngClass]="getPriceSourceBadge(ing.priceSource).class">
-                {{getPriceSourceBadge(ing.priceSource).label}}
-              </span>
-            </div>
-          </div>
-          <div class="card-body">
-            <!-- Inline Edit Mode -->
-            <div class="inline-edit-mode" *ngIf="isEditingInline(ing)">
-              <div class="inline-edit-form">
-                <div class="form-group">
-                  <label>Price (₹)</label>
-                  <input type="number"
-                         [(ngModel)]="inlineEditForm.price"
-                         min="0"
-                         step="0.5"
-                         class="form-input"
-                         (keyup.enter)="saveInlineEdit(ing)"
-                         (keyup.escape)="cancelInlineEdit()">
-                </div>
-                <div class="form-group">
-                  <label>Unit</label>
-                  <select [(ngModel)]="inlineEditForm.unit" class="form-input">
-                    <option *ngFor="let unit of measurementUnits; trackBy: trackByIndex" [value]="unit.value">
-                      {{unit.label}}
-                    </option>
-                  </select>
-                </div>
-                <div class="inline-edit-actions">
-                  <button class="btn-save" (click)="saveInlineEdit(ing)">
-                    ✓ Save
-                  </button>
-                  <button class="btn-cancel" (click)="cancelInlineEdit()">
-                    ✕ Cancel
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Display Mode -->
-            <div class="price-display" *ngIf="!isEditingInline(ing)">
-              <span class="price-label">Market Price:</span>
-              <span class="price-amount">₹{{(ing.marketPrice || 0).toFixed(2)}}/{{ing.unit || 'kg'}}</span>
-              <span *ngIf="ing.priceChangePercentage"
-                    class="price-change"
-                    [ngClass]="getPriceChangeClass(ing.priceChangePercentage)">
-                {{ing.priceChangePercentage > 0 ? '+' : ''}}{{ing.priceChangePercentage.toFixed(2)}}%
-              </span>
-              <button class="btn-inline-edit" (click)="startInlineEdit(ing)" title="Quick Edit Price">
-                ✏️
-              </button>
-            </div>
-            <div class="meta-info" *ngIf="!isEditingInline(ing)">
-              <span class="meta-item">📏 Unit: {{getUnitLabel(ing.unit)}}</span>
-              <span class="meta-item" *ngIf="ing.lastPriceFetch">
-                🕐 Updated: {{ing.lastPriceFetch | date:'short'}}
-              </span>
-            </div>
-            <div class="auto-update-toggle" *ngIf="ing.id && !isEditingInline(ing)">
-              <label class="toggle-label">
-                <input type="checkbox"
-                       [checked]="ing.autoUpdateEnabled"
-                       (change)="toggleAutoUpdate(ing)">
-                <span class="toggle-text">Auto-update enabled</span>
-              </label>
-            </div>
-          </div>
-          <div class="card-footer" *ngIf="!isEditingInline(ing)">
-            <button class="btn-icon" (click)="openIngredientModal(ing)" title="Full Edit">
-              ⚙️
-            </button>
-            <button class="btn-icon"
-                    (click)="refreshIngredientPrice(ing)"
-                    [disabled]="refreshingIngredientId === ing.id"
-                    title="Refresh Price">
-              {{ refreshingIngredientId === ing.id ? '⏳' : '🔄' }}
-            </button>
-            <button class="btn-icon"
-                    (click)="openPriceHistory(ing)"
-                    title="Price History">
-              📊
-            </button>
-            <button class="btn-icon btn-delete" (click)="deleteIngredient(ing.id)" title="Delete">
-              🗑️
-            </button>
-          </div>
-        </div>
+      <div class="ingredient-table-scroll" tabindex="0" role="region" aria-label="Ingredients table">
+        <table class="ingredient-table">
+          <thead><tr><th scope="col">#</th><th scope="col">Ingredient</th><th scope="col">Category</th><th scope="col">Market Price</th><th scope="col">Unit</th><th scope="col">Inventory</th><th scope="col">Auto Update</th><th scope="col">Last Updated</th><th scope="col">Actions</th></tr></thead>
+          <tbody>
+            <ng-container *ngFor="let row of dashboard.rows; let i = index">
+              <tr>
+                <td>{{ dashboard.start + i + 1 }}</td>
+                <td><div class="ingredient-name"><span class="ingredient-avatar" aria-hidden="true">{{ row.ingredient.name.charAt(0) | uppercase }}</span><div><strong>{{ row.ingredient.name }}</strong><small>{{ getPriceSourceBadge(row.ingredient.priceSource).label }}<span *ngIf="row.ingredient.isActive === false"> · Inactive</span></small></div></div></td>
+                <td><span class="ingredient-category" [attr.data-category]="row.ingredient.category">{{ getCategoryLabel(row.ingredient.category) }}</span></td>
+                <td class="ingredient-price"><ng-container *ngIf="!isEditingInline(row.ingredient); else editPrice">{{ row.priceAvailable ? '₹' + (row.ingredient.marketPrice | number:'1.2-2') : '—' }} <button *ngIf="row.managed" type="button" class="quick-edit" (click)="startInlineEdit(row.managed)" [attr.aria-label]="'Quick edit price for ' + row.ingredient.name" title="Quick edit price">✎</button></ng-container><ng-template #editPrice><input type="number" aria-label="Price" [(ngModel)]="inlineEditForm.price" min="0" step="0.01" (keyup.enter)="saveInlineEdit(row.managed!)" (keyup.escape)="cancelInlineEdit()"></ng-template></td>
+                <td><ng-container *ngIf="!isEditingInline(row.ingredient); else editUnit">{{ row.ingredient.unit }}</ng-container><ng-template #editUnit><select aria-label="Price unit" [(ngModel)]="inlineEditForm.unit"><option *ngFor="let unit of measurementUnits; trackBy: trackByIndex" [value]="unit.value">{{ unit.label }}</option></select></ng-template></td>
+                <td><span class="stock-badge" [class]="'stock-badge ' + row.stock">{{ row.stock === 'in-stock' ? '✓ In stock' : row.stock === 'low-stock' ? '△ Low stock' : row.stock === 'out-of-stock' ? '× Out of stock' : row.stock === 'not-tracked' ? 'Not tracked' : 'Unknown' }}<span *ngIf="row.stock === 'low-stock' && row.inventory"> ({{ row.inventory.currentStock }} {{ row.inventory.unit }})</span></span></td>
+                <td><label class="ingredient-switch" *ngIf="row.managed; else noAutoUpdate"><input type="checkbox" [checked]="row.managed.autoUpdateEnabled" [disabled]="!!autoUpdatePendingId" (change)="onIngredientAutoUpdateChange(row.managed, $event)" [attr.aria-label]="'Auto update for ' + row.ingredient.name"><span></span></label><ng-template #noAutoUpdate>—</ng-template></td>
+                <td>{{ ((row.ingredient.priceSource === 'inventory' ? row.inventory?.updatedAt : (row.ingredient.lastPriceFetch || row.ingredient.lastUpdated)) | date:'medium') || '—' }}</td>
+                <td>
+                  <div class="ingredient-row-actions" *ngIf="row.managed; else sourceManagedElsewhere">
+                    <ng-container *ngIf="!isEditingInline(row.ingredient); else savePrice">
+                      <button type="button" (click)="openIngredientModal(row.managed)" [attr.aria-label]="'Edit ' + row.ingredient.name" title="Edit ingredient">✎</button>
+                      <button type="button" (click)="openPriceHistory(row.managed)" [attr.aria-label]="'Price history for ' + row.ingredient.name" title="Price history">▥</button>
+                      <button type="button" (click)="refreshIngredientPrice(row.managed)" [disabled]="isRefreshingPrice" [attr.aria-label]="'Refresh price for ' + row.ingredient.name" title="Refresh price">↻</button>
+                      <button type="button" class="delete" (click)="deleteIngredient(row.managed.id)" [attr.aria-label]="'Delete ' + row.ingredient.name" title="Delete ingredient">×</button>
+                    </ng-container>
+                    <ng-template #savePrice><button type="button" (click)="saveInlineEdit(row.managed!)" title="Save price">Save</button><button type="button" (click)="cancelInlineEdit()" title="Cancel editing">Cancel</button></ng-template>
+                  </div>
+                  <ng-template #sourceManagedElsewhere><span class="ingredient-external" title="Manage this item in Inventory or Frozen Items">Managed elsewhere</span></ng-template>
+                </td>
+              </tr>
+            </ng-container>
+          </tbody>
+        </table>
+        <div class="ingredient-empty" *ngIf="dashboard.totalFiltered === 0">No ingredients match your filters.</div>
       </div>
-
-      <div class="no-data-state" *ngIf="filteredIngredients.length === 0">
-        <span class="no-data-icon">🥕</span>
-        <p>No ingredients found</p>
+      <div class="ingredient-pagination">
+        <span>Showing {{ dashboard.totalFiltered ? dashboard.start + 1 : 0 }}–{{ Math.min(dashboard.start + ingredientPageSize, dashboard.totalFiltered) }} of {{ dashboard.totalFiltered }} ingredients</span>
+        <div><label>Rows per page: <select [(ngModel)]="ingredientPageSize" (ngModelChange)="ingredientPage = 1"><option [ngValue]="10">10</option><option [ngValue]="20">20</option><option [ngValue]="50">50</option></select></label><button type="button" aria-label="Previous page" (click)="ingredientPage = dashboard.page - 1" [disabled]="dashboard.page === 1">‹</button><span class="ingredient-page">Page {{ dashboard.page }} of {{ dashboard.pageCount }}</span><button type="button" aria-label="Next page" (click)="ingredientPage = dashboard.page + 1" [disabled]="dashboard.page === dashboard.pageCount">›</button></div>
       </div>
     </div>
   </div>
 
   <!-- RECIPES TAB -->
   <div class="tab-content" *ngIf="activeTab === 'recipes'">
-    <div class="recipes-management">
-      <div class="recipes-header">
-        <div class="recipes-header-info">
-          <div class="recipes-header-title-row">
-            <h3>Saved Recipes</h3>
-            <button
-              type="button"
-              class="btn-recipe-upload-toolbar"
-              (click)="openRecipeUploadModal()"
-              title="Bulk Upload Recipes via Excel">
-              <span>📤</span> Upload Bulk Recipes
-            </button>
-          </div>
-          <p>{{filteredRecipes.length}} of {{recipes.length}} recipe{{recipes.length === 1 ? '' : 's'}}</p>
-        </div>
-        <input
-          type="text"
-          [(ngModel)]="recipeSearchTerm"
-          placeholder="🔍 Search recipes..."
-          class="recipes-search-input">
-        <div class="sort-controls" role="group" aria-label="Sort recipes">
-          <select [(ngModel)]="recipeSortBy" class="sort-select" title="Sort by">
-            <option value="name">Name</option>
-            <option value="price">Price</option>
-            <option value="category">Category</option>
-          </select>
-          <button
-            type="button"
-            class="sort-dir-btn"
-            (click)="recipeSortDir = recipeSortDir === 'asc' ? 'desc' : 'asc'"
-            [title]="recipeSortDir === 'asc' ? 'Ascending' : 'Descending'">
-            {{ recipeSortDir === 'asc' ? '↑ Asc' : '↓ Desc' }}
-          </button>
-        </div>
-        <div class="view-toggle" role="group" aria-label="Recipe view mode">
-          <button
-            type="button"
-            class="view-toggle-btn"
-            [class.active]="recipeViewMode === 'grid'"
-            (click)="recipeViewMode = 'grid'">
-            ⬜ Grid
-          </button>
-          <button
-            type="button"
-            class="view-toggle-btn"
-            [class.active]="recipeViewMode === 'table'"
-            (click)="recipeViewMode = 'table'">
-            ▦ Table
-          </button>
-        </div>
-        <button
-          type="button"
-          class="btn-recipe-upload-toolbar"
-          (click)="openRecipeUploadModal()"
-          title="Bulk Upload Recipes via Excel">
-          <span>📤</span> Upload Recipes
-        </button>
+    <div class="saved-recipes" *ngIf="savedRecipeDashboard as dashboard">
+      <div class="saved-recipe-stats" *ngIf="savedRecipeSummary as summary" aria-label="Saved recipe overview">
+        <div class="saved-stat green"><span class="saved-stat-icon">♧</span><div><strong>{{ summary.total }}</strong><span>Total recipes</span></div></div>
+        <div class="saved-stat blue"><span class="saved-stat-icon">✓</span><div><strong>{{ summary.costed }}</strong><span>Costed</span></div></div>
+        <div class="saved-stat amber"><span class="saved-stat-icon">!</span><div><strong>{{ summary.needsPricing }}</strong><span>Needs pricing</span></div></div>
+        <div class="saved-stat purple"><span class="saved-stat-icon">₹</span><div><strong>{{ menuAvailable ? summary.cafePrice : '—' }}</strong><span>Cafe price set</span></div></div>
+        <div class="saved-stat rose"><span class="saved-stat-icon">▣</span><div><strong>{{ menuAvailable ? summary.withPhoto : '—' }}</strong><span>With photo</span></div></div>
       </div>
-
-      <div class="recipes-grid" *ngIf="recipeViewMode === 'grid'">
-        <div class="recipe-card" *ngFor="let recipe of filteredRecipes; trackBy: trackByObjId">
-          <div class="card-header"><h4>{{ recipe.menuItemName }}</h4><span class="category-badge">{{ getMenuItemCategory(recipe) }}</span></div>
-          <div class="card-body"><div class="recipe-stats">
-            <div class="stat-item"><span class="stat-label">Making cost</span><span class="stat-value">{{ recipeNeedsPricing(recipe) ? 'Needs pricing' : '₹' + (recipe.totalMakingCost | number:'1.2-2') }}</span></div>
-            <div class="stat-item"><span class="stat-label">Suggested price ({{ recipe.profitMargin }}% markup)</span><span class="stat-value selling">{{ recipeNeedsPricing(recipe) ? '—' : '₹' + (recipe.suggestedSellingPrice | number:'1.2-2') }}</span></div>
-          </div></div>
-          <div class="card-footer">
-            <button type="button" class="btn-edit" (click)="loadRecipe(recipe)">Edit</button>
-            <button type="button" class="btn-delete" (click)="deleteRecipe(recipe.id)">Delete</button>
+      <p class="saved-recipe-notice" *ngIf="menuLoadError" role="alert">Menu data could not be loaded. Cafe prices and categories may be unavailable. <button type="button" (click)="loadMenuItems()">Retry</button></p>
+      <div class="saved-recipe-toolbar">
+        <div class="saved-recipe-filters">
+          <label class="saved-search"><span aria-hidden="true">⌕</span><input type="search" aria-label="Search recipes by name" placeholder="Search recipe by name..." [(ngModel)]="recipeSearchTerm" (ngModelChange)="recipePage = 1"></label>
+          <select aria-label="Filter recipes by category" [(ngModel)]="recipeCategoryFilter" (ngModelChange)="recipePage = 1"><option value="">All Categories</option><option *ngFor="let category of recipeCategories" [value]="category">{{ category === '—' ? 'Uncategorized' : category }}</option></select>
+          <select aria-label="Filter recipes by pricing status" [(ngModel)]="recipePricingFilter" (ngModelChange)="recipePage = 1"><option value="">All Pricing Status</option><option value="costed">Costed</option><option value="needs-pricing">Needs pricing</option></select>
+          <select aria-label="Filter recipes by tag" [(ngModel)]="recipeTagFilter" (ngModelChange)="recipePage = 1"><option value="">All Tags</option><option *ngFor="let tag of recipeTags" [value]="tag">{{ tag }}</option></select>
+          <select aria-label="Sort recipes by" [(ngModel)]="recipeSortBy" (ngModelChange)="recipePage = 1"><option value="name">Sort by name</option><option value="price">Sort by cost</option><option value="category">Sort by category</option></select>
+          <button type="button" class="saved-sort" (click)="recipeSortDir = recipeSortDir === 'asc' ? 'desc' : 'asc'; recipePage = 1" [attr.aria-label]="recipeSortDir === 'asc' ? 'Sort ascending; switch to descending' : 'Sort descending; switch to ascending'">{{ recipeSortDir === 'asc' ? '↑' : '↓' }}</button>
+        </div>
+        <div class="saved-recipe-controls">
+          <div class="saved-view-toggle" role="group" aria-label="Recipe view mode">
+            <button type="button" [class.active]="recipeViewMode === 'table'" [attr.aria-pressed]="recipeViewMode === 'table'" aria-label="Table view" title="Table view" (click)="recipeViewMode = 'table'">☰</button>
+            <button type="button" [class.active]="recipeViewMode === 'grid'" [attr.aria-pressed]="recipeViewMode === 'grid'" aria-label="Grid view" title="Grid view" (click)="recipeViewMode = 'grid'">▦</button>
           </div>
+          <button type="button" class="saved-create" (click)="newRecipe()"><span aria-hidden="true">＋</span> Create Recipe</button>
         </div>
       </div>
-      <div class="recipes-table-wrapper" *ngIf="recipeViewMode === 'table' && filteredRecipes.length > 0">
-        <table class="recipes-table">
-          <thead><tr><th>Recipe</th><th>Category</th><th>Making cost</th><th>Suggested price (markup)</th><th>Actions</th></tr></thead>
-          <tbody><tr *ngFor="let recipe of filteredRecipes; trackBy: trackByObjId">
-            <td>{{ recipe.menuItemName }}</td><td>{{ getMenuItemCategory(recipe) }}</td>
-            <td>{{ recipeNeedsPricing(recipe) ? 'Needs pricing' : '₹' + (recipe.totalMakingCost | number:'1.2-2') }}</td><td>{{ recipeNeedsPricing(recipe) ? '—' : '₹' + (recipe.suggestedSellingPrice | number:'1.2-2') }}</td>
-            <td><div class="table-actions"><button type="button" class="btn-edit" (click)="loadRecipe(recipe)" aria-label="Edit recipe">✏️</button><button type="button" class="btn-delete" (click)="deleteRecipe(recipe.id)" aria-label="Delete recipe">🗑️</button></div></td>
+      <p class="saved-recipe-note">Cafe price is the linked menu item's published Cafe price. Profit is Cafe price minus saved recipe cost; other costs may apply.</p>
+      <div class="saved-table-scroll" *ngIf="recipeViewMode === 'table' && dashboard.totalFiltered" tabindex="0" role="region" aria-label="Saved recipes table">
+        <table class="saved-table">
+          <thead><tr><th scope="col">#</th><th scope="col">Recipe Name</th><th scope="col">Category</th><th scope="col">Recipe Cost</th><th scope="col">Suggested Price <small>(markup)</small></th><th scope="col">Cafe Price</th><th scope="col">Profit / Item <small>(estimate)</small></th><th scope="col">Margin <small>(estimate)</small></th><th scope="col">Pricing Status</th><th scope="col">Actions</th></tr></thead>
+          <tbody><tr *ngFor="let row of dashboard.rows; let i = index">
+            <td>{{ dashboard.start + i + 1 }}</td>
+            <td><div class="saved-recipe-name"><span class="saved-photo"><span aria-hidden="true">{{ row.recipe.menuItemName.charAt(0) | uppercase }}</span><img *ngIf="row.image" [src]="row.image" alt="" (error)="hideBrokenRecipeImage($event)"></span><strong>{{ row.recipe.menuItemName }}</strong></div></td>
+            <td><span class="saved-category">{{ row.category === '—' ? 'Uncategorized' : row.category }}</span></td>
+            <td>{{ row.needsPricing ? '—' : '₹' + (row.recipe.totalMakingCost | number:'1.2-2') }}</td>
+            <td>{{ row.suggestedPrice == null ? '—' : '₹' + (row.suggestedPrice | number:'1.2-2') }}</td>
+            <td>{{ row.cafePrice == null ? '—' : '₹' + (row.cafePrice | number:'1.2-2') }}</td>
+            <td>{{ row.profit == null ? '—' : '₹' + (row.profit | number:'1.2-2') }}</td>
+            <td><span *ngIf="row.margin != null; else noRecipeMargin" class="saved-margin" [class.negative]="row.margin < 0">{{ row.margin | number:'1.1-1' }}%</span><ng-template #noRecipeMargin>—</ng-template></td>
+            <td><span class="saved-status" [class.needs-pricing]="row.needsPricing">{{ row.needsPricing ? 'Needs pricing' : 'Costed' }}</span></td>
+            <td><div class="saved-actions">
+              <button type="button" (click)="loadRecipe(row.recipe)" [attr.aria-label]="'Edit ' + row.recipe.menuItemName" title="Edit recipe">✎</button>
+              <button type="button" (click)="duplicateSavedRecipe(row.recipe)" [attr.aria-label]="'Duplicate ' + row.recipe.menuItemName" title="Duplicate recipe">▢</button>
+              <button type="button" class="delete" [disabled]="!row.recipe.id" (click)="deleteRecipe(row.recipe.id)" [attr.aria-label]="'Delete ' + row.recipe.menuItemName" title="Delete recipe">×</button>
+            </div></td>
           </tr></tbody>
         </table>
       </div>
-
-      <div class="no-data-state" *ngIf="recipes.length === 0">
-        <span class="no-data-icon">📋</span>
-        <p>No saved recipes yet</p>
-        <div class="empty-state-buttons">
-          <button class="btn-primary" (click)="activeTab = 'calculator'">
-            ➕ Create Your First Recipe
-          </button>
-          <button class="btn-secondary btn-upload-empty" (click)="openRecipeUploadModal()">
-            <span>📤</span> Bulk Upload Recipes via Excel
-          </button>
-        </div>
+      <div class="saved-grid" *ngIf="recipeViewMode === 'grid' && dashboard.totalFiltered">
+        <article class="saved-card" *ngFor="let row of dashboard.rows">
+          <div class="saved-card-header"><div class="saved-recipe-name"><span class="saved-photo"><span aria-hidden="true">{{ row.recipe.menuItemName.charAt(0) | uppercase }}</span><img *ngIf="row.image" [src]="row.image" alt="" (error)="hideBrokenRecipeImage($event)"></span><div><strong>{{ row.recipe.menuItemName }}</strong><span class="saved-card-category">{{ row.category === '—' ? 'Uncategorized' : row.category }}</span></div></div><span class="saved-status" [class.needs-pricing]="row.needsPricing">{{ row.needsPricing ? 'Needs pricing' : 'Costed' }}</span></div>
+          <dl><div><dt>Recipe cost</dt><dd>{{ row.needsPricing ? '—' : '₹' + (row.recipe.totalMakingCost | number:'1.2-2') }}</dd></div><div><dt>Suggested price (markup)</dt><dd>{{ row.suggestedPrice == null ? '—' : '₹' + (row.suggestedPrice | number:'1.2-2') }}</dd></div><div><dt>Cafe price</dt><dd>{{ row.cafePrice == null ? '—' : '₹' + (row.cafePrice | number:'1.2-2') }}</dd></div><div><dt>Estimated profit</dt><dd>{{ row.profit == null ? '—' : '₹' + (row.profit | number:'1.2-2') }}</dd></div></dl>
+          <div class="saved-actions"><button type="button" (click)="loadRecipe(row.recipe)">Edit</button><button type="button" (click)="duplicateSavedRecipe(row.recipe)">Duplicate</button><button type="button" class="delete" [disabled]="!row.recipe.id" (click)="deleteRecipe(row.recipe.id)">Delete</button></div>
+        </article>
       </div>
-
-      <div class="no-data-state" *ngIf="recipes.length > 0 && filteredRecipes.length === 0">
-        <span class="no-data-icon">🔎</span>
-        <p>No recipes match your search</p>
-      </div>
+      <div class="saved-empty" *ngIf="!dashboard.totalFiltered">{{ recipes.length ? 'No recipes match your filters.' : 'No saved recipes yet. Create or upload a recipe to get started.' }}</div>
+      <div class="saved-pagination"><span>Showing {{ dashboard.totalFiltered ? dashboard.start + 1 : 0 }}–{{ Math.min(dashboard.start + recipePageSize, dashboard.totalFiltered) }} of {{ dashboard.totalFiltered }} recipes</span><div><label>Rows per page: <select [(ngModel)]="recipePageSize" (ngModelChange)="recipePage = 1"><option [ngValue]="10">10</option><option [ngValue]="20">20</option><option [ngValue]="50">50</option></select></label><button type="button" aria-label="Previous recipe page" (click)="recipePage = dashboard.page - 1" [disabled]="dashboard.page === 1">‹</button><span>Page {{ dashboard.page }} of {{ dashboard.pageCount }}</span><button type="button" aria-label="Next recipe page" (click)="recipePage = dashboard.page + 1" [disabled]="dashboard.page === dashboard.pageCount">›</button></div></div>
     </div>
   </div>
 
