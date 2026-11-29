@@ -32,7 +32,7 @@ public interface IEmailService
     /// <summary>
     /// Sends a price alert notification email
     /// </summary>
-    Task<bool> SendPriceAlertEmailAsync(string toEmail, string subject, string htmlContent);
+    Task<bool> SendPriceAlertEmailAsync(string toEmail, string subject, string htmlContent, string plainTextContent);
 
     /// <summary>
     /// Sends a welcome email to new users
@@ -40,9 +40,14 @@ public interface IEmailService
     Task<bool> SendWelcomeEmailAsync(string toEmail, string userName);
 
     /// <summary>
-    /// Sends a promotional email
+    /// Sends a promotional email with plain-text message content
     /// </summary>
     Task<bool> SendPromotionalEmailAsync(string toEmail, string userName, string subject, string content);
+
+    /// <summary>
+    /// Sends a non-promotional message as plain text in both email formats
+    /// </summary>
+    Task<bool> SendMessageEmailAsync(string toEmail, string userName, string subject, string content);
 
     /// <summary>
     /// Sends a welcome email to new staff member with employment details

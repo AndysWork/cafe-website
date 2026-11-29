@@ -380,12 +380,12 @@ public class ExternalOrderClaimFunction
                         var user = await _mongo.GetUserByIdAsync(claim.UserId);
                         if (user?.Email != null)
                         {
-                            await _emailService.SendPromotionalEmailAsync(
+                            await _emailService.SendMessageEmailAsync(
                                 user.Email,
                                 user.FirstName ?? user.Username ?? "Customer",
                                 "Your Invoice Claim Has Been Approved! ⭐",
-                                $"Great news! Your {claim.Platform} invoice claim for ₹{claim.ExtractedTotal:N2} has been approved.<br><br>" +
-                                $"<strong>{pointsToAward} loyalty points</strong> have been credited to your account.<br><br>" +
+                                $"Great news! Your {claim.Platform} invoice claim for ₹{claim.ExtractedTotal:N2} has been approved.\n\n" +
+                                $"{pointsToAward} loyalty points have been credited to your account.\n\n" +
                                 $"Keep ordering and earning rewards! 🎉"
                             );
                         }
@@ -404,12 +404,12 @@ public class ExternalOrderClaimFunction
                         var user = await _mongo.GetUserByIdAsync(claim.UserId);
                         if (user?.Email != null)
                         {
-                            await _emailService.SendPromotionalEmailAsync(
+                            await _emailService.SendMessageEmailAsync(
                                 user.Email,
                                 user.FirstName ?? user.Username ?? "Customer",
                                 "Invoice Claim Update",
-                                $"Your {claim.Platform} invoice claim for ₹{claim.ExtractedTotal:N2} was not approved.<br><br>" +
-                                (string.IsNullOrEmpty(reviewReq.AdminNotes) ? "" : $"Reason: {reviewReq.AdminNotes}<br><br>") +
+                                $"Your {claim.Platform} invoice claim for ₹{claim.ExtractedTotal:N2} was not approved.\n\n" +
+                                (string.IsNullOrEmpty(reviewReq.AdminNotes) ? "" : $"Reason: {reviewReq.AdminNotes}\n\n") +
                                 "If you believe this is an error, please submit a new claim with a clearer screenshot."
                             );
                         }

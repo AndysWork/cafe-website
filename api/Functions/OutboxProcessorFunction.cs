@@ -141,12 +141,12 @@ public class OutboxProcessorFunction
             case "OrderEmailCustomer":
             case "OrderEmailAdmin":
                 var emailPayload = JsonSerializer.Deserialize<OrderEmailPayload>(message.Payload);
-                if (emailPayload != null)
-                {
-                    var items = JsonSerializer.Deserialize<List<OrderItem>>(emailPayload.OrderItemsJson ?? "[]") ?? new();
-                    await _email.SendOrderConfirmationEmailAsync(
-                        emailPayload.Email, emailPayload.CustomerName, emailPayload.OrderId, emailPayload.Total, items);
-                }
+                if (emailPayload == null)
+                    throw new InvalidOperationException("Order email payload is missing.");
+                var items = JsonSerializer.Deserialize<List<OrderItem>>(emailPayload.OrderItemsJson ?? "[]") ?? new();
+                if (!await _email.SendOrderConfirmationEmailAsync(
+                        emailPayload.Email, emailPayload.CustomerName, emailPayload.OrderId, emailPayload.Total, items))
+                    throw new InvalidOperationException("Order email delivery failed.");
                 break;
 
             case "OrderNotificationUser":
@@ -295,9 +295,11 @@ public class OutboxProcessorFunction
 
             case "StatusUpdateEmail":
                 var statusEmail = JsonSerializer.Deserialize<StatusUpdateEmailPayload>(message.Payload);
-                if (statusEmail != null)
-                    await _email.SendOrderStatusUpdateEmailAsync(
-                        statusEmail.Email, statusEmail.Username, statusEmail.OrderId, statusEmail.Status);
+                if (statusEmail == null)
+                    throw new InvalidOperationException("Order status email payload is missing.");
+                if (!await _email.SendOrderStatusUpdateEmailAsync(
+                        statusEmail.Email, statusEmail.Username, statusEmail.OrderId, statusEmail.Status))
+                    throw new InvalidOperationException("Order status email delivery failed.");
                 break;
 
             case "StatusUpdateNotification":

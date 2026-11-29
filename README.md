@@ -371,6 +371,10 @@ order ID, account ID, status and redemption flag are retained for enforcement.
 Order confirmation emails use a mobile-friendly item layout. They show the
 item subtotal and final total without presenting the difference as tax, since
 the email payload does not contain a detailed breakdown of charges and savings.
+The initial email confirms receipt, not acceptance. Invoice-claim updates and
+staff messages use non-promotional templates, and ingredient alerts include
+the same price details in HTML and plain text. Failed queued order emails enter
+the outbox retry/dead-letter flow; previously completed messages are not retried.
 
 Guest mobile navigation uses the turquoise/lime theme with Sign In.
 Home and Menu rows are hidden on mobile; the logo still links Home,

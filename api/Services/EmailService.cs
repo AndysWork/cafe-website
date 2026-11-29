@@ -111,7 +111,7 @@ public class EmailService : IEmailService
         }
 
         var subject = "Password Reset Request - Maa Tara Cafe";
-        var resetLink = $"{_baseUrl}/reset-password?token={resetToken}";
+        var resetLink = $"{_baseUrl}/reset-password?token={Uri.EscapeDataString(resetToken)}";
         
         var htmlContent = GetPasswordResetTemplate(userName, resetLink);
         var plainTextContent = $@"
@@ -189,28 +189,33 @@ Maa Tara Cafe Team
             return false;
         }
 
-        var subject = $"Order Confirmed #{orderId} - Maa Tara Cafe";
-        
-        var htmlContent = GetOrderConfirmationTemplate(userName, orderId, total, items);
+        var (subject, htmlContent, plainTextContent) = BuildOrderConfirmationEmail(userName, orderId, total, items);
+        return await SendEmailAsync(toEmail, subject, htmlContent, plainTextContent);
+    }
 
+    private (string Subject, string Html, string PlainText) BuildOrderConfirmationEmail(
+        string userName, string orderId, decimal total, List<Models.OrderItem> items)
+    {
+        var subject = $"Order Received #{orderId} - Maa Tara Cafe";
+        var htmlContent = GetOrderConfirmationTemplate(userName, orderId, total, items);
         var itemLines = string.Join("\n", items.Select(i => $"  - {i.Name} x{i.Quantity}  ₹{i.Total:N2}"));
         var plainTextContent = $@"
 Hi {userName},
 
-Your order #{orderId} has been confirmed!
+We've received your order #{orderId}.
 
 Items:
 {itemLines}
 
 Total: ₹{total:N2}
 
-We'll notify you when your order is ready.
+You can check your order status on the website.
 
 Best regards,
 Maa Tara Cafe Team
 ";
 
-        return await SendEmailAsync(toEmail, subject, htmlContent, plainTextContent);
+        return (subject, htmlContent, plainTextContent);
     }
 
     public async Task<bool> SendOrderStatusUpdateEmailAsync(string toEmail, string userName, string orderId, string status)
@@ -261,15 +266,21 @@ Maa Tara Cafe Team
         return await SendEmailAsync(toEmail, subject, htmlContent, plainTextContent);
     }
 
-    public async Task<bool> SendPromotionalEmailAsync(string toEmail, string userName, string subject, string content)
+    public Task<bool> SendPromotionalEmailAsync(string toEmail, string userName, string subject, string content) =>
+        SendMessageAsync(toEmail, userName, subject, content, promotional: true);
+
+    public Task<bool> SendMessageEmailAsync(string toEmail, string userName, string subject, string content) =>
+        SendMessageAsync(toEmail, userName, subject, content, promotional: false);
+
+    private async Task<bool> SendMessageAsync(string toEmail, string userName, string subject, string content, bool promotional)
     {
         if (!_isEnabled)
         {
-            _logger.LogWarning($"Email service disabled. Promotional email for {toEmail}");
+            _logger.LogWarning("Email service disabled. Message email for {Email}", toEmail);
             return false;
         }
 
-        var htmlContent = GetPromotionalTemplate(userName, content);
+        var htmlContent = GetMessageTemplate(userName, content, promotional);
         var plainTextContent = $@"
 Hi {userName},
 
@@ -376,14 +387,14 @@ Maa Tara Cafe Team
             <h1>🔒 Password Reset Request</h1>
         </div>
         <div class='content'>
-            <p>Hi <strong>{userName}</strong>,</p>
+            <p>Hi <strong>{WebUtility.HtmlEncode(userName)}</strong>,</p>
             
             <p>You requested to reset your password for your Maa Tara Cafe account.</p>
             
             <p>Click the button below to reset your password:</p>
             
             <div style='text-align: center;'>
-                <a href='{resetLink}' class='button'>Reset Password</a>
+                <a href='{WebUtility.HtmlEncode(resetLink)}' class='button'>Reset Password</a>
             </div>
             
             <div class='warning'>
@@ -391,7 +402,7 @@ Maa Tara Cafe Team
             </div>
             
             <p>If the button doesn't work, copy and paste this link into your browser:</p>
-            <p style='word-break: break-all; background-color: #f5f5f5; padding: 10px; border-radius: 5px;'>{resetLink}</p>
+            <p style='word-break: break-all; background-color: #f5f5f5; padding: 10px; border-radius: 5px;'>{WebUtility.HtmlEncode(resetLink)}</p>
             
             <p style='margin-top: 30px;'>If you didn't request this password reset, please ignore this email. Your password will remain unchanged.</p>
             
@@ -430,7 +441,7 @@ Maa Tara Cafe Team
             <h1>✅ Password Changed Successfully</h1>
         </div>
         <div class='content'>
-            <p>Hi <strong>{userName}</strong>,</p>
+            <p>Hi <strong>{WebUtility.HtmlEncode(userName)}</strong>,</p>
             
             <div class='alert'>
                 <strong>✓ Success!</strong> Your password has been changed successfully.
@@ -477,7 +488,7 @@ Maa Tara Cafe Team
             <h1>📝 Profile Updated</h1>
         </div>
         <div class='content'>
-            <p>Hi <strong>{userName}</strong>,</p>
+            <p>Hi <strong>{WebUtility.HtmlEncode(userName)}</strong>,</p>
             
             <p>Your profile has been updated successfully.</p>
             
@@ -525,12 +536,12 @@ Maa Tara Cafe Team
 <body style='font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 8px;'>
     <div class='container' style='background-color: #f9f9f9; padding: 0;'>
         <div class='header' style='background-color: #8B4513; color: #fff; padding: 16px; text-align: center;'>
-            <h1 style='font-size: 24px; line-height: 1.25;'>🎉 Order Confirmed!</h1>
+            <h1 style='font-size: 24px; line-height: 1.25;'>🎉 Order Received!</h1>
         </div>
         <div class='content' style='background-color: #fff; padding: 16px;'>
             <p>Hi <strong>{WebUtility.HtmlEncode(userName)}</strong>,</p>
             
-            <p>Thank you for your order! We've received your order and we're getting it ready.</p>
+            <p>Thank you for your order! We've received it.</p>
             
             <div class='order-box' style='background-color: #f8f9fa; border: 2px solid #8B4513; padding: 12px; margin: 20px 0;'>
                 <p style='overflow-wrap: anywhere; word-break: break-word;'><strong>Order Number:</strong> #{WebUtility.HtmlEncode(orderId)}</p>
@@ -559,7 +570,7 @@ Maa Tara Cafe Team
                 <p style='font-size: 12px; margin: 0;'>Total includes any applicable charges and savings.</p>
             </div>
             
-            <p>We'll notify you when your order status changes.</p>
+            <p>You can check your order status on the website.</p>
             
             <p>Thank you for choosing Maa Tara Cafe!</p>
             
@@ -608,13 +619,13 @@ Maa Tara Cafe Team
             <h1>{statusEmoji} Order Update</h1>
         </div>
         <div class='content'>
-            <p>Hi <strong>{userName}</strong>,</p>
+            <p>Hi <strong>{WebUtility.HtmlEncode(userName)}</strong>,</p>
             
             <p>Your order status has been updated:</p>
             
             <div class='status-box'>
-                <p><strong>Order #</strong>{orderId}</p>
-                <h2 style='margin: 10px 0; color: #28a745;'>{status.ToUpper()}</h2>
+                <p><strong>Order #</strong>{WebUtility.HtmlEncode(orderId)}</p>
+                <h2 style='margin: 10px 0; color: #28a745;'>{WebUtility.HtmlEncode(status.ToUpperInvariant())}</h2>
             </div>
             
             <p>Thank you for your patience!</p>
@@ -654,7 +665,7 @@ Maa Tara Cafe Team
             <h1>☕ Welcome to Maa Tara Cafe!</h1>
         </div>
         <div class='content'>
-            <p>Hi <strong>{userName}</strong>,</p>
+            <p>Hi <strong>{WebUtility.HtmlEncode(userName)}</strong>,</p>
             
             <p>Welcome to the Maa Tara Cafe family! 🎉</p>
             
@@ -689,15 +700,18 @@ Maa Tara Cafe Team
 </html>";
     }
 
-    private string GetPromotionalTemplate(string userName, string content)
+    private static string GetMessageTemplate(string userName, string content, bool promotional)
     {
+        var heading = promotional ? "🎉 Special Offer!" : "Message from Maa Tara Cafe";
+        var unsubscribe = promotional ? "<p>To unsubscribe from promotional emails, please contact us.</p>" : "";
+        var message = WebUtility.HtmlEncode(content).Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "<br>");
         return $@"
 <!DOCTYPE html>
 <html lang='en'>
 <head>
     <meta charset='UTF-8'>
     <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-    <title>Special Offer</title>
+    <title>{heading}</title>
     <style>
         body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 20px; }}
         .container {{ background-color: #f9f9f9; border-radius: 10px; padding: 30px; }}
@@ -709,25 +723,25 @@ Maa Tara Cafe Team
 <body>
     <div class='container'>
         <div class='header'>
-            <h1>🎉 Special Offer!</h1>
+            <h1>{heading}</h1>
         </div>
         <div class='content'>
-            <p>Hi <strong>{userName}</strong>,</p>
+            <p>Hi <strong>{WebUtility.HtmlEncode(userName)}</strong>,</p>
             
-            {content}
+            <p>{message}</p>
             
             <p>Best regards,<br><strong>Maa Tara Cafe Team</strong></p>
         </div>
         <div class='footer'>
             <p>© 2024 Maa Tara Cafe. All rights reserved.</p>
-            <p>To unsubscribe from promotional emails, please contact us.</p>
+            {unsubscribe}
         </div>
     </div>
 </body>
 </html>";
     }
 
-    public async Task<bool> SendPriceAlertEmailAsync(string toEmail, string subject, string htmlContent)
+    public async Task<bool> SendPriceAlertEmailAsync(string toEmail, string subject, string htmlContent, string plainTextContent)
     {
         if (!_isEnabled)
         {
@@ -735,7 +749,6 @@ Maa Tara Cafe Team
             return false;
         }
 
-        var plainTextContent = "Please view this email in HTML format to see the price alert details.";
         return await SendEmailAsync(toEmail, subject, htmlContent, plainTextContent);
     }
 
@@ -749,13 +762,14 @@ Maa Tara Cafe Team
 
         var subject = $"Welcome to Maa Tara Cafe Team! 🎉 - {staff.FirstName} {staff.LastName}";
         
-        var htmlContent = GetStaffWelcomeTemplate(staff);
-        var plainTextContent = GetStaffWelcomePlainText(staff);
+        var bonusInfo = await _mongo.GetBonusDescriptionForStaffAsync(staff);
+        var htmlContent = GetStaffWelcomeTemplate(staff, bonusInfo);
+        var plainTextContent = GetStaffWelcomePlainText(staff, bonusInfo);
 
         return await SendEmailAsync(staff.Email, subject, htmlContent, plainTextContent);
     }
 
-    private string GetStaffWelcomeTemplate(Staff staff)
+    private static string GetStaffWelcomeTemplate(Staff staff, string bonusInfo)
     {
         var workingDays = staff.Shifts.Any() 
             ? string.Join(", ", staff.Shifts.Select(s => s.DayOfWeek).Distinct()) 
@@ -764,9 +778,6 @@ Maa Tara Cafe Team
             ? string.Join(", ", staff.Shifts.Select(s => $"{s.DayOfWeek}: {s.StartTime} - {s.EndTime}").Distinct()) 
             : "To be determined";
         
-        // Get bonus info from database configuration
-        var bonusInfo = _mongo.GetBonusDescriptionForStaffAsync(staff).GetAwaiter().GetResult();
-
         return $@"
 <!DOCTYPE html>
 <html lang='en'>
@@ -798,31 +809,31 @@ Maa Tara Cafe Team
         </div>
         <div class='content'>
             <div class='welcome-message'>
-                <p>Dear <strong>{staff.FirstName} {staff.LastName}</strong>,</p>
+                <p>Dear <strong>{WebUtility.HtmlEncode(staff.FirstName)} {WebUtility.HtmlEncode(staff.LastName)}</strong>,</p>
                 
-                <p>Congratulations and welcome to the Maa Tara Cafe family! We are thrilled to have you join our team as a <strong>{staff.Position}</strong>{(string.IsNullOrEmpty(staff.Department) ? "" : $" in the {staff.Department} department")}.</p>
+                <p>Congratulations and welcome to the Maa Tara Cafe family! We are thrilled to have you join our team as a <strong>{WebUtility.HtmlEncode(staff.Position)}</strong>{(string.IsNullOrEmpty(staff.Department) ? "" : $" in the {WebUtility.HtmlEncode(staff.Department)} department")}.</p>
                 
                 <p>Your skills and enthusiasm will be a valuable addition to our team. We look forward to working with you and achieving great things together!</p>
             </div>
 
             <div class='highlight'>
-                <strong>📋 Employee ID:</strong> {staff.EmployeeId}
+                <strong>📋 Employee ID:</strong> {WebUtility.HtmlEncode(staff.EmployeeId)}
             </div>
 
             <div class='info-section'>
                 <h3>💼 Employment Details</h3>
                 <div class='info-row'>
                     <span class='info-label'>Position:</span>
-                    <span class='info-value'>{staff.Position}</span>
+                    <span class='info-value'>{WebUtility.HtmlEncode(staff.Position)}</span>
                 </div>
                 {(string.IsNullOrEmpty(staff.Department) ? "" : $@"
                 <div class='info-row'>
                     <span class='info-label'>Department:</span>
-                    <span class='info-value'>{staff.Department}</span>
+                    <span class='info-value'>{WebUtility.HtmlEncode(staff.Department)}</span>
                 </div>")}
                 <div class='info-row'>
                     <span class='info-label'>Employment Type:</span>
-                    <span class='info-value'>{staff.EmploymentType}</span>
+                    <span class='info-value'>{WebUtility.HtmlEncode(staff.EmploymentType)}</span>
                 </div>
                 <div class='info-row'>
                     <span class='info-label'>Start Date:</span>
@@ -839,11 +850,11 @@ Maa Tara Cafe Team
                 <h3>⏰ Work Schedule</h3>
                 <div class='info-row'>
                     <span class='info-label'>Working Days:</span>
-                    <span class='info-value'>{workingDays}</span>
+                    <span class='info-value'>{WebUtility.HtmlEncode(workingDays)}</span>
                 </div>
                 <div class='info-row'>
                     <span class='info-label'>Shift Timing:</span>
-                    <span class='info-value'>{shiftTime}</span>
+                    <span class='info-value'>{WebUtility.HtmlEncode(shiftTime)}</span>
                 </div>
             </div>
 
@@ -851,15 +862,15 @@ Maa Tara Cafe Team
                 <h3>💰 Compensation & Benefits</h3>
                 <div class='info-row'>
                     <span class='info-label'>Salary Type:</span>
-                    <span class='info-value'>{staff.SalaryType}</span>
+                    <span class='info-value'>{WebUtility.HtmlEncode(staff.SalaryType)}</span>
                 </div>
                 <div class='info-row'>
                     <span class='info-label'>Compensation:</span>
-                    <span class='info-value'>₹{staff.Salary:N2} ({staff.SalaryType})</span>
+                    <span class='info-value'>₹{staff.Salary:N2} ({WebUtility.HtmlEncode(staff.SalaryType)})</span>
                 </div>
                 <div class='info-row'>
                     <span class='info-label'>Bonus Calculation:</span>
-                    <span class='info-value'>{bonusInfo}</span>
+                    <span class='info-value'>{WebUtility.HtmlEncode(bonusInfo)}</span>
                 </div>
                 <div class='info-row'>
                     <span class='info-label'>Annual Leave:</span>
@@ -879,11 +890,11 @@ Maa Tara Cafe Team
                 <h3>📞 Contact Information</h3>
                 <div class='info-row'>
                     <span class='info-label'>Email:</span>
-                    <span class='info-value'>{staff.Email}</span>
+                    <span class='info-value'>{WebUtility.HtmlEncode(staff.Email)}</span>
                 </div>
                 <div class='info-row'>
                     <span class='info-label'>Phone:</span>
-                    <span class='info-value'>{staff.PhoneNumber}</span>
+                    <span class='info-value'>{WebUtility.HtmlEncode(staff.PhoneNumber)}</span>
                 </div>
             </div>
 
@@ -900,7 +911,7 @@ Maa Tara Cafe Team
             {(string.IsNullOrEmpty(staff.Notes) ? "" : $@"
             <div style='margin-top: 20px; padding: 15px; background-color: #e7f3ff; border-radius: 5px;'>
                 <strong>💡 Additional Information:</strong>
-                <p style='margin: 10px 0 0 0;'>{staff.Notes}</p>
+                <p style='margin: 10px 0 0 0;'>{WebUtility.HtmlEncode(staff.Notes)}</p>
             </div>")}
 
             <p style='margin-top: 30px;'>Once again, welcome aboard! We're excited to have you as part of the Maa Tara Cafe family.</p>
@@ -918,7 +929,7 @@ Maa Tara Cafe Team
 </html>";
     }
 
-    private string GetStaffWelcomePlainText(Staff staff)
+    private static string GetStaffWelcomePlainText(Staff staff, string bonusInfo)
     {
         var workingDays = staff.Shifts.Any() 
             ? string.Join(", ", staff.Shifts.Select(s => s.DayOfWeek).Distinct()) 
@@ -927,9 +938,6 @@ Maa Tara Cafe Team
             ? string.Join(", ", staff.Shifts.Select(s => $"{s.DayOfWeek}: {s.StartTime} - {s.EndTime}").Distinct()) 
             : "To be determined";
         
-        // Get bonus info from database configuration
-        var bonusInfo = _mongo.GetBonusDescriptionForStaffAsync(staff).GetAwaiter().GetResult();
-
         return $@"
 Welcome to Maa Tara Cafe Team!
 

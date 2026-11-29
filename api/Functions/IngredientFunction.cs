@@ -311,12 +311,36 @@ namespace Cafe.Api.Functions
 
         private async Task NotifyMajorPriceChangeAsync(Ingredient ingredient, decimal changePercentage)
         {
+            var subject = $"Major Price Alert: {ingredient.Name}";
+            var (htmlContent, plainTextContent) = BuildPriceAlertContent(ingredient, changePercentage, MongoService.GetIstNow());
+            var adminEmail = "admin@cafemaatara.com";
+            if (!await _emailService.SendPriceAlertEmailAsync(adminEmail, subject, htmlContent, plainTextContent))
+                throw new InvalidOperationException("Price alert email delivery failed.");
+
+            _logger.LogInformation("Price change notification sent for {Name} ({Change:F2}% {Direction})",
+                ingredient.Name, changePercentage, changePercentage > 0 ? "increased" : "decreased");
+        }
+
+        private static (string Html, string PlainText) BuildPriceAlertContent(Ingredient ingredient, decimal changePercentage, DateTime istNow)
+        {
             var direction = changePercentage > 0 ? "increased" : "decreased";
-            var subject = $"?? Major Price Alert: {ingredient.Name}";
-            
+            var previousPrice = ingredient.PreviousPrice.HasValue ? $"₹{ingredient.PreviousPrice.Value:N2}" : "Not available";
+            var newPrice = $"₹{ingredient.MarketPrice:N2}";
+            var plainText = $@"Major Price Alert: {ingredient.Name}
+
+Ingredient: {ingredient.Name} ({ingredient.Category})
+Previous Price: {previousPrice}/{ingredient.Unit}
+New Price: {newPrice}/{ingredient.Unit}
+Change: {Math.Abs(changePercentage):F2}% {direction}
+Source: {ingredient.PriceSource ?? "manual"}
+Updated: {istNow:yyyy-MM-dd HH:mm} IST
+
+Review this price change and consider updating menu prices if necessary.
+This alert is triggered when ingredient prices change by at least {MAJOR_PRICE_CHANGE_THRESHOLD}%.";
             var htmlContent = $@"
 <html>
 <head>
+    <meta charset='UTF-8'>
     <meta name='viewport' content='width=device-width, initial-scale=1.0'>
     <style>
         body {{ font-family: Arial, sans-serif; line-height: 1.6; color: #333; }}
@@ -330,22 +354,22 @@ namespace Cafe.Api.Functions
 </head>
 <body>
     <div class='container'>
-        <h2>?? Price Alert Notification</h2>
+        <h2>Price Alert Notification</h2>
         <div class='alert-box'>
-            <strong>Major price change detected for: {ingredient.Name}</strong>
+            <strong>Major price change detected for: {WebUtility.HtmlEncode(ingredient.Name)}</strong>
         </div>
         <div class='price-details'>
             <div class='price-row'>
                 <span class='label'>Ingredient:</span>
-                <span>{ingredient.Name} ({ingredient.Category})</span>
+                <span>{WebUtility.HtmlEncode(ingredient.Name)} ({WebUtility.HtmlEncode(ingredient.Category)})</span>
             </div>
             <div class='price-row'>
                 <span class='label'>Previous Price:</span>
-                <span>?{ingredient.PreviousPrice}/{ingredient.Unit}</span>
+                <span>{previousPrice}/{WebUtility.HtmlEncode(ingredient.Unit)}</span>
             </div>
             <div class='price-row'>
                 <span class='label'>New Price:</span>
-                <span>?{ingredient.MarketPrice}/{ingredient.Unit}</span>
+                <span>{newPrice}/{WebUtility.HtmlEncode(ingredient.Unit)}</span>
             </div>
             <div class='price-row'>
                 <span class='label'>Change:</span>
@@ -353,24 +377,20 @@ namespace Cafe.Api.Functions
             </div>
             <div class='price-row'>
                 <span class='label'>Source:</span>
-                <span>{ingredient.PriceSource ?? "manual"}</span>
+                <span>{WebUtility.HtmlEncode(ingredient.PriceSource ?? "manual")}</span>
             </div>
             <div class='price-row'>
                 <span class='label'>Updated:</span>
-                <span>{MongoService.GetIstNow():yyyy-MM-dd HH:mm} UTC</span>
+                <span>{istNow:yyyy-MM-dd HH:mm} IST</span>
             </div>
         </div>
         <p><strong>Action Required:</strong> Review this price change and consider updating menu prices if necessary.</p>
-        <p>This is an automated alert triggered when ingredient prices change by more than {MAJOR_PRICE_CHANGE_THRESHOLD}%.</p>
+        <p>This is an automated alert triggered when ingredient prices change by at least {MAJOR_PRICE_CHANGE_THRESHOLD}%.</p>
     </div>
 </body>
 </html>";
 
-            var adminEmail = "admin@cafemaatara.com";
-            await _emailService.SendPriceAlertEmailAsync(adminEmail, subject, htmlContent);
-            
-            _logger.LogInformation("Price change notification sent for {Name} ({Change:F2}% {Direction})", 
-                ingredient.Name, changePercentage, direction);
+            return (htmlContent, plainText);
         }
 
         // DELETE: /api/ingredients/{id}

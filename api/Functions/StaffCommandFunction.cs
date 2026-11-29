@@ -840,7 +840,7 @@ public class StaffCommandFunction
             var staffName = $"{staff.FirstName} {staff.LastName}";
             
             // Send email
-            var emailSent = await _emailService.SendPromotionalEmailAsync(
+            var emailSent = await _emailService.SendMessageEmailAsync(
                 staff.Email,
                 staffName,
                 emailRequest.Subject,
