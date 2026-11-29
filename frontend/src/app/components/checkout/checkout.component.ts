@@ -185,6 +185,7 @@ export class CheckoutComponent implements OnInit, OnDestroy {
       this.cart = cart;
       if (cart.items.length === 0) {
         this.router.navigate(['/cart']);
+        return;
       }
 
       this.recomputeCheckoutAdjustments();
@@ -648,6 +649,7 @@ export class CheckoutComponent implements OnInit, OnDestroy {
           });
         }
 
+        this.cartSub?.unsubscribe();
         this.cartService.clearCart();
 
         if (this.orderType === 'dine-in') {
@@ -808,7 +810,7 @@ export class CheckoutComponent implements OnInit, OnDestroy {
   }
 
   private revalidateCouponIfNeeded(): void {
-    if (!this.couponCode.trim() || this.validatingCoupon) return;
+    if (!this.cart.items.length || !this.couponCode.trim() || this.validatingCoupon) return;
 
     const nextKey = this.buildCouponValidationKey();
     if (nextKey === this.lastCouponValidationKey) return;

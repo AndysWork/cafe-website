@@ -683,6 +683,36 @@ public sealed class DineInCustomerAttributionTests
         Assert.Equal(88, collection.Total);
     }
 
+    [Fact]
+    public async Task ReconciliationPreservesWelcomeRedemptionWhenCouponFieldsAreCleared()
+    {
+        var order = new Order
+        {
+            Id = "welcome-order", OrderType = "pickup", Status = "delivered",
+            CouponCode = "WELCOME15", DiscountAmount = 15, Subtotal = 100, Total = 85,
+            Items = new() { new() { MenuItemId = MenuItemId, Name = "Tea", Quantity = 1, Price = 100, Total = 100 } }
+        };
+        _savedOrders.Add(order);
+        var response = await _orderFunction.AdminReconcileOrder(Request(new
+        {
+            reason = "Correct historical discount", clearCouponAndLoyalty = true
+        }, roleOverride: "admin"), order.Id);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Null(order.CouponCode);
+        Assert.Equal(0, order.DiscountAmount);
+        Assert.True(order.WelcomeCouponRedeemed);
+    }
+
+    [Fact]
+    public async Task SharedDineInBillsRejectWelcomeCoupon()
+    {
+        await PlaceOrder("Asha");
+        var response = await _function.ApplyCoupon(Request(new { couponCode = "WELCOME15" }), SessionId);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(WelcomeCouponPolicy.WebOnlyMessage, ReadBody(response).GetProperty("error").GetString());
+    }
+
     [Theory]
     [InlineData("dine-in", null, 0)]
     [InlineData("dine-in", 9, 0)]

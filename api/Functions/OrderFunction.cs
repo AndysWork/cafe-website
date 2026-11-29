@@ -13,6 +13,7 @@ using Microsoft.Azure.WebJobs.Extensions.OpenApi.Core.Attributes;
 using Microsoft.Azure.WebJobs.Extensions.OpenApi.Core.Enums;
 using Microsoft.OpenApi.Models;
 using MongoDB.Bson;
+using MongoDB.Driver;
 
 namespace Cafe.Api.Functions;
 
@@ -477,8 +478,30 @@ public class OrderFunction
                 }
             }
 
+            if (WelcomeCouponPolicy.IsWelcome(couponCode))
+            {
+                if (channel != "web" || appliedOffer?.Id == null || discountAmount <= 0)
+                {
+                    if (!string.IsNullOrWhiteSpace(idempotencyKey))
+                        await _idempotency.MarkFailedAsync(idempotencyKey, "orders.create", userId, "Welcome coupon unavailable");
+                    var invalid = req.CreateResponse(HttpStatusCode.BadRequest);
+                    await invalid.WriteAsJsonAsync(new { error = channel != "web"
+                        ? WelcomeCouponPolicy.WebOnlyMessage : "WELCOME15 is not available for this order." });
+                    return invalid;
+                }
+                if (await _orderRepo.HasUsedWelcomeCouponAsync(userId))
+                {
+                    if (!string.IsNullOrWhiteSpace(idempotencyKey))
+                        await _idempotency.MarkFailedAsync(idempotencyKey, "orders.create", userId, "Welcome coupon already used");
+                    var conflict = req.CreateResponse(HttpStatusCode.Conflict);
+                    await conflict.WriteAsJsonAsync(new { error = WelcomeCouponPolicy.AlreadyUsedMessage });
+                    return conflict;
+                }
+            }
+
             var couponReserved = false;
             var loyaltyDeducted = false;
+            var orderCreated = false;
             try
             {
                 if (appliedOffer?.Id != null)
@@ -513,6 +536,7 @@ public class OrderFunction
                 }
 
                 var createdOrder = await _orderRepo.CreateOrderAsync(order);
+                orderCreated = true;
                 if (orderRequest.Journey != null && _journeys != null)
                 {
                     try
@@ -582,14 +606,27 @@ public class OrderFunction
             }
             return response;
             }
-            catch
+            catch (WelcomeCouponAlreadyUsedException)
             {
                 if (loyaltyDeducted)
+                    await _loyaltyRepo.RestoreLoyaltyPointsAsync(
+                        userId, loyaltyPointsUsed, $"Order #{plannedOrderId[^6..]} creation failed", plannedOrderId);
+                if (couponReserved && appliedOffer?.Id != null)
+                    await _offerRepo.DecrementOfferUsageAsync(appliedOffer.Id);
+                if (!string.IsNullOrWhiteSpace(idempotencyKey))
+                    await _idempotency.MarkFailedAsync(idempotencyKey, "orders.create", userId, "Welcome coupon already used");
+                var conflict = req.CreateResponse(HttpStatusCode.Conflict);
+                await conflict.WriteAsJsonAsync(new { error = WelcomeCouponPolicy.AlreadyUsedMessage });
+                return conflict;
+            }
+            catch
+            {
+                if (!orderCreated && loyaltyDeducted)
                 {
                     await _loyaltyRepo.RestoreLoyaltyPointsAsync(
                         userId, loyaltyPointsUsed, $"Order #{plannedOrderId[^6..]} creation failed", plannedOrderId);
                 }
-                if (couponReserved && appliedOffer?.Id != null)
+                if (!orderCreated && couponReserved && appliedOffer?.Id != null)
                 {
                     await _offerRepo.DecrementOfferUsageAsync(appliedOffer.Id);
                 }
@@ -1444,6 +1481,9 @@ public class OrderFunction
                 return notFound;
             }
 
+            if (WelcomeCouponPolicy.IsWelcome(order.CouponCode) && order.DiscountAmount > 0)
+                order.WelcomeCouponRedeemed = true;
+
             var isStaffOrder = reconcileRequest.IsStaffOrder ?? order.IsStaffOrder;
             if (isStaffOrder && !order.IsStaffOrder
                 && !string.Equals(order.OrderType, "dine-in", StringComparison.OrdinalIgnoreCase)
@@ -1821,6 +1861,12 @@ public class OrderFunction
             var response = req.CreateResponse(HttpStatusCode.OK);
             await response.WriteAsJsonAsync(MapToOrderResponse(order));
             return response;
+        }
+        catch (MongoWriteException ex) when (WelcomeCouponPolicy.IsDuplicateRedemption(ex))
+        {
+            var conflict = req.CreateResponse(HttpStatusCode.Conflict);
+            await conflict.WriteAsJsonAsync(new { error = WelcomeCouponPolicy.AlreadyUsedMessage });
+            return conflict;
         }
         catch (Exception ex)
         {

@@ -61,6 +61,7 @@ public class OrphanCleanupFunction
         totalPurged += await PurgeCollection<MenuCategory>("MenuCategory", cutoffDate, purged);
         totalPurged += await PurgeCollection<MenuSubCategory>("MenuSubCategory", cutoffDate, purged);
         totalPurged += await PurgeCollection<Ingredient>("Ingredients", cutoffDate, purged);
+        await PreserveWelcomeRedemptionsAsync(cutoffDate);
         totalPurged += await PurgeCollection<Order>("Orders", cutoffDate, purged);
         totalPurged += await PurgeCollection<Outlet>("Outlets", cutoffDate, purged);
         totalPurged += await PurgeCollection<Offer>("Offers", cutoffDate, purged);
@@ -81,6 +82,26 @@ public class OrphanCleanupFunction
             totalPurged,
             details = purged
         };
+    }
+
+    private async Task PreserveWelcomeRedemptionsAsync(DateTime cutoffDate)
+    {
+        var orders = _database.GetCollection<Order>("Orders");
+        var filter = Builders<Order>.Filter.Eq(x => x.IsDeleted, true) &
+                     Builders<Order>.Filter.Lt(x => x.DeletedAt, cutoffDate) &
+                     WelcomeCouponPolicy.ActiveRedemptionFilter();
+        var pipeline = PipelineDefinition<Order, Order>.Create(
+            new MongoDB.Bson.BsonDocument("$replaceWith", new MongoDB.Bson.BsonDocument
+            {
+                { "_id", "$_id" },
+                { "userId", "$userId" },
+                { "status", "$status" },
+                { "welcomeCouponRedeemed", true },
+                { "isDeleted", true }
+            }));
+        var result = await orders.UpdateManyAsync(filter, Builders<Order>.Update.Pipeline(pipeline));
+        if (result.ModifiedCount > 0)
+            _logger.LogInformation("Preserved {Count} minimal welcome coupon redemption records", result.ModifiedCount);
     }
 
     private async Task<long> PurgeCollection<T>(string collectionName, DateTime cutoffDate, Dictionary<string, long> purged) where T : ISoftDeletable

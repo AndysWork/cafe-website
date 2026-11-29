@@ -854,6 +854,8 @@ public class DineInFunction
             if (valError != null) return valError;
 
             var couponCode = request.CouponCode.Trim().ToUpperInvariant();
+            if (WelcomeCouponPolicy.IsWelcome(couponCode))
+                return await WriteErrorAsync(req, HttpStatusCode.BadRequest, WelcomeCouponPolicy.WebOnlyMessage);
             var couponOrders = new List<Order>();
             foreach (var orderId in session.OrderIds)
             {
@@ -2398,6 +2400,8 @@ public class DineInFunction
         }
 
         Offer? appliedOffer = null;
+        if (WelcomeCouponPolicy.IsWelcome(session.CouponCode))
+            return false;
         if (!string.IsNullOrWhiteSpace(session.CouponCode))
         {
             appliedOffer = await _offerRepo.GetOfferByCodeAsync(session.CouponCode);

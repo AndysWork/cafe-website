@@ -17,13 +17,15 @@ namespace Cafe.Api.Functions;
 public class OfferFunction
 {
     private readonly IOfferRepository _mongoService;
+    private readonly IOrderRepository _orders;
     private readonly AuthService _authService;
     private readonly IWhatsAppService _whatsAppService;
     private readonly ILogger<OfferFunction> _logger;
 
-    public OfferFunction(IOfferRepository mongoService, AuthService authService, IWhatsAppService whatsAppService, ILogger<OfferFunction> logger)
+    public OfferFunction(IOfferRepository mongoService, IOrderRepository orders, AuthService authService, IWhatsAppService whatsAppService, ILogger<OfferFunction> logger)
     {
         _mongoService = mongoService;
+        _orders = orders;
         _authService = authService;
         _whatsAppService = whatsAppService;
         _logger = logger;
@@ -299,7 +301,7 @@ public class OfferFunction
 
         try
         {
-            var (isAuthorized, _, _, errorResponse) = 
+            var (isAuthorized, userId, _, errorResponse) =
                 await AuthorizationHelper.ValidateAuthenticatedUser(req, _authService);
             
             if (!isAuthorized)
@@ -308,7 +310,10 @@ public class OfferFunction
             var (validationRequest, validationError) = await ValidationHelper.ValidateBody<OfferValidationRequest>(req);
             if (validationError != null) return validationError;
 
-            var validationResult = await _mongoService.ValidateOfferAsync(validationRequest);
+            var validationResult = WelcomeCouponPolicy.IsWelcome(validationRequest.Code) &&
+                await _orders.HasUsedWelcomeCouponAsync(userId!)
+                ? new OfferValidationResponse { IsValid = false, Message = WelcomeCouponPolicy.AlreadyUsedMessage }
+                : await _mongoService.ValidateOfferAsync(validationRequest);
             
             var response = req.CreateResponse(HttpStatusCode.OK);
             await response.WriteAsJsonAsync(validationResult);

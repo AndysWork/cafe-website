@@ -131,6 +131,11 @@ public class Order : ISoftDeletable
     [BsonElement("discountAmount")]
     public decimal DiscountAmount { get; set; }
 
+    [BsonElement("welcomeCouponRedeemed")]
+    [BsonIgnoreIfDefault]
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool WelcomeCouponRedeemed { get; set; }
+
     [BsonElement("isStaffOrder")]
     public bool IsStaffOrder { get; set; }
 

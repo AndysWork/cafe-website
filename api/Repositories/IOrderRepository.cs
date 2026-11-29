@@ -5,6 +5,7 @@ namespace Cafe.Api.Repositories;
 public interface IOrderRepository
 {
     Task<Order> CreateOrderAsync(Order order);
+    Task<bool> HasUsedWelcomeCouponAsync(string userId);
     Task<List<Order>> GetUserOrdersAsync(string userId, int? page = null, int? pageSize = null);
     Task<long> GetUserOrdersCountAsync(string userId);
     Task<List<Order>> GetAllOrdersAsync(string? outletId = null, int? page = null, int? pageSize = null, DateTime? startDate = null, DateTime? endExclusive = null);

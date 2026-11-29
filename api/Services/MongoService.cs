@@ -2,6 +2,7 @@ using MongoDB.Driver;
 using MongoDB.Bson;
 using Cafe.Api.Models;
 using Cafe.Api.Repositories;
+using Cafe.Api.Helpers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Caching.Memory;
@@ -2249,9 +2250,29 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
     // Create new order
     public async Task<Order> CreateOrderAsync(Order order)
     {
-        await _orders.InsertOneAsync(order);
+        if (WelcomeCouponPolicy.IsWelcome(order.CouponCode) && order.DiscountAmount > 0)
+        {
+            order.WelcomeCouponRedeemed = true;
+            await WelcomeCouponPolicy.EnsureIndexAsync(_orders);
+            try
+            {
+                await _orders.InsertOneAsync(order);
+            }
+            catch (MongoWriteException ex) when (WelcomeCouponPolicy.IsDuplicateRedemption(ex))
+            {
+                throw new WelcomeCouponAlreadyUsedException();
+            }
+        }
+        else
+        {
+            await _orders.InsertOneAsync(order);
+        }
         return order;
     }
+
+    public async Task<bool> HasUsedWelcomeCouponAsync(string userId) =>
+        await _orders.Find(WelcomeCouponPolicy.ActiveRedemptionFilter() &
+            Builders<Order>.Filter.Eq(order => order.UserId, userId)).AnyAsync();
 
     // Get user's orders (excludes RazorpaySignature � use GetOrderByIdAsync for full document)
     public async Task<List<Order>> GetUserOrdersAsync(string userId, int? page = null, int? pageSize = null)

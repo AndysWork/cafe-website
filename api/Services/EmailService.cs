@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Cafe.Api.Models;
 using Polly;
 using Polly.Retry;
+using System.Net;
 using System.Net.Sockets;
 
 namespace Cafe.Api.Services;
@@ -29,6 +30,18 @@ public class EmailService : IEmailService
     private DateTime _circuitOpenUntil = DateTime.MinValue;
     private static readonly int CircuitBreakerThreshold = 5;
     private static readonly TimeSpan CircuitBreakerDuration = TimeSpan.FromMinutes(2);
+
+    private const string ResponsiveEmailStyles = @"
+        .content, .status-box, .info-section { overflow-wrap: break-word; word-break: break-word; }
+        @media screen and (max-width: 480px) {
+            body { padding: 8px !important; }
+            .container { padding: 0 !important; }
+            .header, .content { padding: 16px !important; }
+            .order-box, .info-section { padding: 12px !important; }
+            .header h1 { font-size: 24px !important; line-height: 1.25 !important; }
+            .features, .info-row, .price-row { display: block !important; }
+            .info-value, .price-row span { display: block !important; text-align: left !important; overflow-wrap: anywhere; }
+        }";
 
     public EmailService(IConfiguration config, ILogger<EmailService> logger, MongoService mongo)
     {
@@ -288,7 +301,7 @@ Maa Tara Cafe Team
 
             var bodyBuilder = new BodyBuilder
             {
-                HtmlBody = htmlContent,
+                HtmlBody = AddResponsiveStyles(htmlContent),
                 TextBody = plainTextContent
             };
             message.Body = bodyBuilder.ToMessageBody();
@@ -326,6 +339,14 @@ Maa Tara Cafe Team
             }
             return false;
         }
+    }
+
+    private static string AddResponsiveStyles(string htmlContent)
+    {
+        var headEnd = htmlContent.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
+        return headEnd < 0
+            ? $"<style>{ResponsiveEmailStyles}</style>{htmlContent}"
+            : htmlContent.Insert(headEnd, $"<style>{ResponsiveEmailStyles}</style>");
     }
 
     #region Email Templates
@@ -476,14 +497,14 @@ Maa Tara Cafe Team
     {
         var itemRowsHtml = string.Join("\n", items.Select(i => $@"
             <tr>
-                <td style='padding: 10px 12px; border-bottom: 1px solid #eee;'>{i.Name}</td>
-                <td style='padding: 10px 12px; border-bottom: 1px solid #eee; text-align: center;'>{i.Quantity}</td>
-                <td style='padding: 10px 12px; border-bottom: 1px solid #eee; text-align: center;'>₹{i.Price:N2}</td>
-                <td style='padding: 10px 12px; border-bottom: 1px solid #eee; text-align: right;'>₹{i.Total:N2}</td>
+                <td style='padding: 10px 4px; border-bottom: 1px solid #ddd; overflow-wrap: anywhere; word-break: break-word;'>
+                    {WebUtility.HtmlEncode(i.Name)}<br>
+                    <span style='font-size: 13px;'>{i.Quantity} × ₹{i.Price:N2}</span>
+                </td>
+                <td style='padding: 10px 4px; border-bottom: 1px solid #ddd; text-align: right; white-space: nowrap; vertical-align: top;'>₹{i.Total:N2}</td>
             </tr>"));
 
         var subtotal = items.Sum(i => i.Total);
-        var tax = total - subtotal;
 
         return $@"
 <!DOCTYPE html>
@@ -497,56 +518,45 @@ Maa Tara Cafe Team
         .container {{ background-color: #f9f9f9; border-radius: 10px; padding: 30px; }}
         .header {{ background-color: #8B4513; color: white; padding: 20px; border-radius: 10px 10px 0 0; text-align: center; }}
         .content {{ background-color: white; padding: 30px; border-radius: 0 0 10px 10px; }}
-        .order-box {{ background-color: #f8f9fa; border: 2px solid #8B4513; border-radius: 8px; padding: 20px; margin: 20px 0; }}
-        .items-table {{ width: 100%; border-collapse: collapse; margin: 16px 0; }}
-        .items-table th {{ background-color: #8B4513; color: white; padding: 10px 12px; text-align: left; }}
-        .items-table th:nth-child(2), .items-table th:nth-child(3) {{ text-align: center; }}
-        .items-table th:last-child {{ text-align: right; }}
-        .summary-row td {{ padding: 8px 12px; font-weight: bold; }}
-        .total-row td {{ font-size: 18px; color: #8B4513; padding-top: 12px; border-top: 2px solid #8B4513; }}
+        .order-box {{ background-color: #f8f9fa; border: 2px solid #8B4513; border-radius: 8px; padding: 16px; margin: 20px 0; }}
         .footer {{ margin-top: 30px; text-align: center; color: #666; font-size: 12px; }}
     </style>
 </head>
-<body>
-    <div class='container'>
-        <div class='header'>
-            <h1>🎉 Order Confirmed!</h1>
+<body style='font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto; padding: 8px;'>
+    <div class='container' style='background-color: #f9f9f9; padding: 0;'>
+        <div class='header' style='background-color: #8B4513; color: #fff; padding: 16px; text-align: center;'>
+            <h1 style='font-size: 24px; line-height: 1.25;'>🎉 Order Confirmed!</h1>
         </div>
-        <div class='content'>
-            <p>Hi <strong>{userName}</strong>,</p>
+        <div class='content' style='background-color: #fff; padding: 16px;'>
+            <p>Hi <strong>{WebUtility.HtmlEncode(userName)}</strong>,</p>
             
             <p>Thank you for your order! We've received your order and we're getting it ready.</p>
             
-            <div class='order-box'>
-                <p><strong>Order Number:</strong> #{orderId}</p>
+            <div class='order-box' style='background-color: #f8f9fa; border: 2px solid #8B4513; padding: 12px; margin: 20px 0;'>
+                <p style='overflow-wrap: anywhere; word-break: break-word;'><strong>Order Number:</strong> #{WebUtility.HtmlEncode(orderId)}</p>
                 
-                <table class='items-table'>
+                <table width='100%' cellpadding='0' cellspacing='0' style='width: 100%; border-collapse: collapse; margin: 16px 0;'>
                     <thead>
                         <tr>
-                            <th>Item</th>
-                            <th>Qty</th>
-                            <th>Price</th>
-                            <th>Total</th>
+                            <th scope='col' style='background-color: #8B4513; color: #fff; padding: 10px 4px; text-align: left;'>Item</th>
+                            <th scope='col' style='width: 1%; background-color: #8B4513; color: #fff; padding: 10px 4px; text-align: right; white-space: nowrap;'>Total</th>
                         </tr>
                     </thead>
                     <tbody>
                         {itemRowsHtml}
                     </tbody>
                     <tfoot>
-                        <tr class='summary-row'>
-                            <td colspan='3' style='text-align: right; padding-top: 12px;'>Subtotal:</td>
-                            <td style='text-align: right; padding-top: 12px;'>₹{subtotal:N2}</td>
+                        <tr>
+                            <td style='padding: 12px 4px 8px; font-weight: bold;'>Subtotal:</td>
+                            <td style='padding: 12px 4px 8px; text-align: right; white-space: nowrap; font-weight: bold;'>₹{subtotal:N2}</td>
                         </tr>
-                        <tr class='summary-row'>
-                            <td colspan='3' style='text-align: right;'>Tax:</td>
-                            <td style='text-align: right;'>₹{tax:N2}</td>
-                        </tr>
-                        <tr class='summary-row total-row'>
-                            <td colspan='3' style='text-align: right;'>Total:</td>
-                            <td style='text-align: right;'>₹{total:N2}</td>
+                        <tr>
+                            <td style='padding: 12px 4px 0; border-top: 2px solid #8B4513; font-weight: bold;'>Total:</td>
+                            <td style='padding: 12px 4px 0; border-top: 2px solid #8B4513; text-align: right; white-space: nowrap; font-weight: bold;'>₹{total:N2}</td>
                         </tr>
                     </tfoot>
                 </table>
+                <p style='font-size: 12px; margin: 0;'>Total includes any applicable charges and savings.</p>
             </div>
             
             <p>We'll notify you when your order status changes.</p>

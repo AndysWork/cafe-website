@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { of, Subject } from 'rxjs';
 import { CheckoutComponent } from './checkout.component';
 import { CartService } from '../../services/cart.service';
 import { OrderService } from '../../services/order.service';
@@ -87,5 +88,65 @@ describe('CheckoutComponent presentation', () => {
     expect(fixture.nativeElement.querySelector('[alt="UPI QR Code"]')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('[name="upiPaymentConfirmed"]')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('[name="upiTransactionRef"]')).not.toBeNull();
+  });
+});
+
+describe('Checkout coupon lifecycle', () => {
+  let component: CheckoutComponent;
+  let offers: jasmine.SpyObj<OffersService>;
+  let cart: jasmine.SpyObj<CartService>;
+  let orders: jasmine.SpyObj<OrderService>;
+
+  beforeEach(async () => {
+    spyOn(CheckoutComponent.prototype, 'ngOnInit');
+    offers = jasmine.createSpyObj<OffersService>('OffersService', ['validateOffer']);
+    cart = jasmine.createSpyObj<CartService>('CartService', ['clearCart']);
+    orders = jasmine.createSpyObj<OrderService>('OrderService', ['createOrder']);
+    await TestBed.configureTestingModule({
+      imports: [CheckoutComponent],
+      providers: [
+        provideRouter([]),
+        { provide: JourneyTrackingService, useValue: { trackCheckout: jasmine.createSpy('trackCheckout') } },
+        { provide: CartService, useValue: cart },
+        { provide: OrderService, useValue: orders },
+        { provide: OffersService, useValue: offers },
+        ...[PaymentService, AddressService, AuthService, LoyaltyService, DeliveryZoneService, DineInService, UIStore]
+          .map(service => ({ provide: service, useValue: {} })),
+        { provide: OutletService, useValue: {
+          getSelectedOutlet: () => ({ isActive: true, settings: {} }), getSelectedOutletId: () => 'outlet'
+        } }
+      ]
+    }).compileComponents();
+    component = TestBed.createComponent(CheckoutComponent).componentInstance;
+    component.cart = {
+      items: [{ menuItemId: 'item', name: 'Item', price: 100, quantity: 1 }],
+      subtotal: 100, packagingCharges: 0, total: 100, itemCount: 1
+    };
+    component.couponCode = 'WELCOME15';
+    component.couponValid = true;
+    component.orderType = 'pickup';
+  });
+
+  it('does not revalidate a coupon on an empty cart', () => {
+    component.cart = { items: [], subtotal: 0, packagingCharges: 0, total: 0, itemCount: 0 };
+    component['revalidateCouponIfNeeded']();
+    expect(offers.validateOffer).not.toHaveBeenCalled();
+  });
+
+  it('stops observing cart changes before clearing a successfully ordered cart', () => {
+    const changes = new Subject<void>();
+    const onCartChange = jasmine.createSpy('onCartChange');
+    const subscription = changes.subscribe(onCartChange);
+    component['cartSub'] = subscription;
+    cart.clearCart.and.callFake(() => changes.next());
+    orders.createOrder.and.returnValue(of({
+      id: 'order-1', userId: 'user', username: 'customer', items: [],
+      subtotal: 100, tax: 0, total: 85, status: 'pending', paymentStatus: 'pending',
+      paymentMethod: 'cod', createdAt: '', updatedAt: ''
+    }));
+    component.placeOrder();
+    expect(cart.clearCart).toHaveBeenCalled();
+    expect(subscription.closed).toBeTrue();
+    expect(onCartChange).not.toHaveBeenCalled();
   });
 });

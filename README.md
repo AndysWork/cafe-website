@@ -361,6 +361,16 @@ live summary on desktop and above it on mobile. Saved addresses, coupons,
 loyalty redemption, scheduling, QR payment, and the final review step remain
 available. Delivery messaging uses actual address checks rather than a fixed
 free-delivery promotion from the visual reference.
+WELCOME15 is available once per customer account through website checkout;
+cancelling the order restores eligibility.
+The API creates a unique partial index on Orders (MongoDB 6.0 or later required).
+Existing duplicate active redemptions must be resolved before the index can be
+created. When an active redemption's soft-deleted order is purged, only its
+order ID, account ID, status and redemption flag are retained for enforcement.
+
+Order confirmation emails use a mobile-friendly item layout. They show the
+item subtotal and final total without presenting the difference as tax, since
+the email payload does not contain a detailed breakdown of charges and savings.
 
 Guest mobile navigation uses the turquoise/lime theme with Sign In.
 Home and Menu rows are hidden on mobile; the logo still links Home,
