@@ -153,8 +153,9 @@
   </section>
 
   <ng-container *ngIf="dashboardAvailable">
-  <details class="detail-archive">
+  <details class="detail-archive" #archive (toggle)="archiveExpanded = archive.open">
     <summary>Detailed sales statistics and additional links</summary>
+  <ng-container *ngIf="archiveExpanded">
   <div class="page-header">
     <div>
       <h1>Web Sales Control Center</h1>
@@ -312,6 +313,7 @@
       </div>
     </div>
   </div>
+  </ng-container>
   </details>
 
   <div class="panel" id="upi-reconciliation">
@@ -550,6 +552,7 @@
     </div>
 
     <div id="item-quantity-details" [hidden]="!itemQuantitiesExpanded">
+    <ng-container *ngIf="itemQuantitiesExpanded">
     <div class="table-wrap item-quantity-table" *ngIf="!loading && filteredWebSalesItemQuantities.length > 0">
       <table>
         <thead>
@@ -580,6 +583,7 @@
     <div *ngIf="!loading && filteredWebSalesItemQuantities.length === 0" class="state">
       No items found for current date range and item search.
     </div>
+    </ng-container>
     </div>
   </div>
 
@@ -813,7 +817,7 @@
             <th scope="col">Actions</th>
           </tr>
         </thead>
-        <tbody *ngFor="let group of orderSessionGroups; trackBy: trackBySessionGroup">
+        <tbody *ngFor="let group of pagedOrderSessionGroups; trackBy: trackBySessionGroup">
           <tr *ngIf="group.sessionId" class="session-group-row">
             <td colspan="11">
               <div class="session-group-summary">
@@ -825,7 +829,7 @@
                       Table {{ group.payment?.tableNumber || group.orders[0].tableNumber }}
                     </span>
                   </button>
-                  <span class="session-order-count">{{ group.orders.length }} matching orders</span>
+                  <span class="session-order-count">{{ group.matchingOrdersCount }} matching orders · {{ group.orders.length }} on this page</span>
                 </div>
                 <div class="session-group-metrics">
                   <span class="session-metric">
@@ -865,7 +869,7 @@
                   </span>
                 </ng-template>
                 </div>
-                <small class="session-group-note">Payment figures cover the full session, not individual orders. Matching orders follow the selected date, status and search filters.</small>
+                <small class="session-group-note">Payment figures cover the full session. Order value covers all matching rounds in the selected date, status and search filters; listed rounds follow the current page.</small>
               </div>
             </td>
           </tr>
@@ -1212,6 +1216,12 @@
       </table>
     </div>
 
+    <nav class="order-pagination" *ngIf="!loading && filteredOrders.length > 0" aria-label="Order pages">
+      <button type="button" (click)="setOrderPage(orderPage - 1)" [disabled]="orderPage === 1">Previous</button>
+      <span aria-live="polite">Page {{ orderPage }} of {{ orderPageCount }} · {{ filteredOrders.length }} matching orders</span>
+      <button type="button" (click)="setOrderPage(orderPage + 1)" [disabled]="orderPage === orderPageCount">Next</button>
+    </nav>
+
     <div *ngIf="!loading && filteredOrders.length === 0" class="state">
       No orders found for current filters. Try adjusting date range, status, or search.
     </div>
@@ -1228,7 +1238,8 @@
       <input id="reconcile-item-search" type="search" [(ngModel)]="menuPickerSearch"
         placeholder="Search by name, ID or category" autocomplete="off" cdkFocusInitial />
       <div class="item-picker-results" aria-live="polite">
-        <p *ngIf="menuCatalog.length === 0">No menu items available. Refresh and try again.</p>
+        <p *ngIf="menuLoading">Loading menu items...</p>
+        <p *ngIf="!menuLoading && menuCatalog.length === 0">No menu items available. Refresh and try again.</p>
         <p *ngIf="menuCatalog.length > 0 && getFilteredMenuCatalog(menuPickerSearch, menuCatalog.length).length === 0">No matching menu items.</p>
         <button type="button" class="item-picker-result"
           *ngFor="let item of getFilteredMenuCatalog(menuPickerSearch, menuCatalog.length)"

@@ -246,6 +246,34 @@ prompt. Upload the original CSV and XLSX for the missing dates and click
 **Parse Reports** before requesting that range again. Missing comparison data
 does not block current-period analytics.
 
+## Web Sales Control Center
+
+The Control Center defaults to today's IST date with the Today preset selected,
+reducing initial order and report loading. Other presets and custom ranges remain
+available. It loads sales, UPI and operational sections concurrently.
+Order and collection data become usable without waiting for the menu or
+operational signals. Partners come from the lightweight partner endpoint rather
+than the legacy dashboard aggregate.
+
+Order management renders 50 orders per page. Search and status filters cover the
+entire selected period and reset to page one. Item totals and exports still cover
+the full period, including ranges exceeding 5,000 orders. Session payment figures
+remain full-session amounts; session order values cover all matching rounds, even
+when those rounds span multiple pages. Detailed archived statistics and collapsed
+item tables are instantiated only when opened.
+
+Derived analytics are cached until orders change or reconciliation refreshes them.
+Date formatters are reused. Menu data is cached for the current outlet while the
+screen is open and invalidated by menu-refresh notifications. Superseded date/outlet
+reads and outstanding reads on navigation away are unsubscribed.
+
+`GET /api/orders` supports `includeTotalCount=false` to skip count queries and
+pagination count headers during complete page traversal. Existing clients retain
+count headers by default. SLA alerts batch linked order reads in groups of at most
+500 instead of querying each round separately. Selected-period order, collection
+and UPI traversal still occurs separately; server-side summary consolidation and
+index tuning require a subsequent change with production query-plan measurements.
+
 ## Customer Access
 
 Customers can browse the menu and add items to the cart without signing in.

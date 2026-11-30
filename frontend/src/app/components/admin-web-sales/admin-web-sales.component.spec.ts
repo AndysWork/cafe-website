@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpClient } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
-import { of, Subject, throwError } from 'rxjs';
+import { BehaviorSubject, of, Subject, throwError } from 'rxjs';
 import { AdminWebSalesComponent } from './admin-web-sales.component';
 import { Order, OrderService } from '../../services/order.service';
 import { DeliveryPartnerService } from '../../services/delivery-partner.service';
@@ -15,6 +15,9 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
   let orderService: jasmine.SpyObj<OrderService>;
   let http: jasmine.SpyObj<HttpClient>;
   let dineIn: jasmine.SpyObj<DineInService>;
+  let menu: jasmine.SpyObj<MenuService>;
+  let menuUpdates: BehaviorSubject<boolean>;
+  let outletId: string;
   const menuItem: MenuItem = {
     id: 'menu-1',
     name: 'Coffee',
@@ -37,9 +40,12 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
       paymentStatus: 'paid', cash: 30, upi: 80, other: 0, unallocated: 0, total: 110 } } };
 
   beforeEach(() => {
-    orderService = jasmine.createSpyObj<OrderService>('OrderService', ['adminReconcileOrder']);
+    outletId = 'outlet-1';
+    menuUpdates = new BehaviorSubject(false);
+    orderService = jasmine.createSpyObj<OrderService>('OrderService', ['adminReconcileOrder', 'getUpiReconciliationReport']);
     http = jasmine.createSpyObj<HttpClient>('HttpClient', ['get']);
-    dineIn = jasmine.createSpyObj<DineInService>('DineInService', ['confirmPayment']);
+    dineIn = jasmine.createSpyObj<DineInService>('DineInService', ['confirmPayment', 'getActiveTables', 'getSlaAlerts', 'getDayEndOpenTables']);
+    menu = jasmine.createSpyObj<MenuService>('MenuService', ['getMenuItems'], { menuItemsRefresh$: menuUpdates });
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
@@ -47,14 +53,14 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
         { provide: HttpClient, useValue: http },
         { provide: DineInService, useValue: dineIn },
         { provide: DeliveryPartnerService, useValue: {} },
-        { provide: MenuService, useValue: {} },
-        { provide: OutletService, useValue: { getSelectedOutletId: () => 'outlet-1', selectedOutlet$: of(null) } },
+        { provide: MenuService, useValue: menu },
+        { provide: OutletService, useValue: { getSelectedOutletId: () => outletId, selectedOutlet$: of(null) } },
         { provide: UIStore, useValue: { warning: jasmine.createSpy('warning'), success: jasmine.createSpy('success'), error: jasmine.createSpy('error') } }
       ]
     });
     component = TestBed.runInInjectionContext(() => new AdminWebSalesComponent(
       orderService, {} as DeliveryPartnerService, dineIn,
-      {} as MenuService, http
+      menu, http
     ));
     component.menuCatalog = [menuItem];
   });
@@ -118,6 +124,25 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     expect(component.overviewItems).toEqual([]);
   });
 
+  it('defaults to today in IST and requests only that day on initial loading', async () => {
+    jasmine.clock().install();
+    jasmine.clock().mockDate(new Date('2026-11-30T18:35:00Z'));
+    const fixture = TestBed.createComponent(AdminWebSalesComponent);
+    try {
+      const view = fixture.componentInstance;
+      http.get.and.returnValues(of([]), of([]), of(collection));
+      await view.loadDashboardData();
+      fixture.detectChanges();
+      expect(http.get.calls.allArgs()[1][0]).toContain('startDate=2026-12-01&endDate=2026-12-01');
+      expect(http.get.calls.allArgs()[2][0]).toContain('from=2026-12-01&to=2026-12-01');
+      const selected: HTMLButtonElement = fixture.nativeElement.querySelector('.date-presets button.selected');
+      expect(selected.textContent?.trim()).toBe('Today');
+    } finally {
+      fixture.destroy();
+      jasmine.clock().uninstall();
+    }
+  });
+
   it('loads all selected-period pages, including more than 5000 orders', async () => {
     component.startDate = '2026-11-08';
     component.endDate = '2026-11-08';
@@ -125,32 +150,34 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
       of(Array.from({ length: page < 10 ? 500 : 1 }, (_, i) => ({
         ...order, id: `${page}-${i}`, createdAtIsUtc: true
       }))));
-    http.get.and.returnValues(of({ success: true, data: { partners: [] } }), ...pages, of(collection));
+    http.get.and.returnValues(of([]), ...pages, of(collection));
 
     await component.loadDashboardData();
 
     expect(http.get.calls.count()).toBe(13);
     expect(component.overview.orders).toBe(5001);
     expect(http.get.calls.allArgs()[1][0]).toContain('startDate=2026-11-08');
+    expect(http.get.calls.allArgs()[1][0]).toContain('includeTotalCount=false');
+    expect(http.get.calls.allArgs()[0][0]).toContain('/manage/delivery-partners?includeTest=true');
     expect(component.dashboardAvailable).toBeTrue();
     expect(component.collection?.total).toBe(110);
   });
 
   it('marks the dashboard unavailable for a malformed response', async () => {
     spyOn(console, 'error');
-    http.get.and.returnValue(of({ success: true }));
+    http.get.and.returnValues(of([]), of({ success: true }));
 
     await component.loadDashboardData();
 
     expect(component.dashboardAvailable).toBeFalse();
-    expect(http.get.calls.count()).toBe(1);
+    expect(http.get.calls.count()).toBe(2);
     expect(TestBed.inject(UIStore).error).toHaveBeenCalled();
   });
 
   it('keeps orders visible when collection data fails to load', async () => {
     spyOn(console, 'error');
     component.startDate = component.endDate = '2026-11-08';
-    http.get.and.returnValues(of({ success: true, data: { partners: [] } }),
+    http.get.and.returnValues(of([]),
       of([{ ...order, createdAtIsUtc: true }]), throwError(() => new Error('unavailable')));
 
     await component.loadDashboardData();
@@ -171,14 +198,16 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     const oldPage = new Subject<Order[]>();
     component.startDate = '2026-11-08';
     component.endDate = '2026-11-08';
-    http.get.and.returnValues(of({ success: true, data: { partners: [] } }), oldPage,
-      of({ success: true, data: { partners: [] } }),
+    http.get.and.returnValues(of([]), oldPage,
+      of([]),
       of([{ ...order, id: 'new', createdAt: '2026-11-09T12:00:00Z', createdAtIsUtc: true }]),
       of(collection));
     const first = component.loadDashboardData();
     await Promise.resolve();
+    expect(oldPage.observed).toBeTrue();
     component.startDate = component.endDate = '2026-11-09';
     await component.loadDashboardData();
+    expect(oldPage.observed).toBeFalse();
     oldPage.next([{ ...order, createdAtIsUtc: true }]);
     oldPage.complete();
     await first;
@@ -191,6 +220,193 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     component.orders = [order, { ...order, id: 'cancelled', status: 'cancelled' }];
     expect(component.totalItemsSold).toBe(2);
     expect(component.matchedItemsRevenue).toBe(100);
+  });
+
+  it('does not rescan order items for repeated analytics bindings and refreshes after reconciliation', () => {
+    let reads = 0;
+    const recorded = { ...order };
+    Object.defineProperty(recorded, 'items', { get: () => { reads++; return order.items; } });
+    component.orders = [recorded];
+    for (let i = 0; i < 20; i++) {
+      expect(component.totalItemsSold).toBe(2);
+      expect(component.topSellingItem?.name).toBe('Tea');
+      expect(component.matchedItemsRevenue).toBe(100);
+    }
+    expect(reads).toBe(1);
+    const corrected = { ...order, items: [{ ...order.items[0], quantity: 3, total: 150 }] };
+    component.orders = [corrected];
+    expect(component.totalItemsSold).toBe(3);
+    expect(component.matchedItemsRevenue).toBe(150);
+    corrected.items[0].quantity = 4;
+    corrected.items[0].total = 200;
+    component.refreshOverview();
+    expect(component.totalItemsSold).toBe(4);
+    expect(component.matchedItemsRevenue).toBe(200);
+  });
+
+  it('bounds listed session rounds without truncating matching values or full session payments', () => {
+    component.collection = collection;
+    component.reconciliationOrders = Array.from({ length: 121 }, (_, index) =>
+      ({ ...order, id: `round-${index}`, dineInSessionId: 'session' }));
+    expect(component.pagedOrderSessionGroups[0].orders.length).toBe(50);
+    component.setOrderPage(3);
+    const group = component.pagedOrderSessionGroups[0];
+    expect(group.orders.length).toBe(21);
+    expect(group.matchingOrdersCount).toBe(121);
+    expect(group.orderValue).toBe(12100);
+    expect(group.payment?.total).toBe(110);
+    component.searchTerm = 'round-120';
+    expect(component.pagedOrderSessionGroups[0].orders.map(item => item.id)).toEqual(['round-120']);
+    expect(component.orderPage).toBe(1);
+  });
+
+  it('renders at most 50 order rows and supports paging to the remaining orders', () => {
+    const fixture = TestBed.createComponent(AdminWebSalesComponent);
+    const view = fixture.componentInstance;
+    view.dashboardAvailable = true;
+    view.orders = view.reconciliationOrders = Array.from({ length: 5001 }, (_, index) =>
+      ({ ...order, id: `order-${index}` }));
+    view.initializeDrafts();
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelectorAll('.order-row').length).toBe(50);
+    const buttons = element.querySelectorAll<HTMLButtonElement>('.order-pagination button');
+    buttons[1].click();
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.order-row').length).toBe(50);
+    expect(element.querySelector('.order-pagination')?.textContent).toContain('Page 2 of 101');
+    view.setOrderPage(101);
+    fixture.detectChanges();
+    expect(element.querySelectorAll('.order-row').length).toBe(1);
+    expect(view.totalItemsSold).toBe(10002);
+    fixture.destroy();
+  });
+
+  it('leaves detailed statistics uninstantiated until their archive is opened', () => {
+    const fixture = TestBed.createComponent(AdminWebSalesComponent);
+    fixture.componentInstance.dashboardAvailable = true;
+    fixture.componentInstance.orders = [order];
+    fixture.detectChanges();
+    const archive: HTMLDetailsElement = fixture.nativeElement.querySelector('.detail-archive');
+    expect(archive.querySelector('.kpi-grid')).toBeNull();
+    archive.open = true;
+    archive.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+    expect(archive.querySelector('.kpi-grid')).not.toBeNull();
+    archive.open = false;
+    archive.dispatchEvent(new Event('toggle'));
+    fixture.detectChanges();
+    expect(archive.querySelector('.kpi-grid')).toBeNull();
+    fixture.destroy();
+  });
+
+  it('loads sections concurrently and makes orders ready without waiting for the menu', async () => {
+    const items = new Subject<MenuItem[]>();
+    menu.getMenuItems.and.returnValue(items);
+    const upi = spyOn(component, 'loadUpiReconciliationReport').and.resolveTo();
+    const tables = spyOn(component, 'loadPendingDineInPayments').and.resolveTo();
+    const signals = spyOn(component, 'loadDineInOperationalSignals').and.resolveTo();
+    http.get.and.returnValues(of([]), of([order]), of(collection));
+    const loading = component.loadData();
+    expect(items.observed).toBeTrue();
+    expect(component.menuLoading).toBeTrue();
+    expect(upi).toHaveBeenCalled();
+    expect(tables).toHaveBeenCalled();
+    expect(signals).toHaveBeenCalled();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(component.dashboardAvailable).toBeTrue();
+    expect(component.loading).toBeFalse();
+    items.next([menuItem]);
+    items.complete();
+    await loading;
+    expect(component.menuLoading).toBeFalse();
+    http.get.and.returnValues(of([]), of([order]), of(collection));
+    await component.loadData();
+    expect(menu.getMenuItems).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels outstanding order, partner and menu reads when destroyed', async () => {
+    const items = new Subject<MenuItem[]>();
+    const partners = new Subject<unknown[]>();
+    const orders = new Subject<Order[]>();
+    menu.getMenuItems.and.returnValue(items);
+    http.get.and.returnValues(partners, orders);
+    spyOn(component, 'loadUpiReconciliationReport').and.resolveTo();
+    spyOn(component, 'loadPendingDineInPayments').and.resolveTo();
+    spyOn(component, 'loadDineInOperationalSignals').and.resolveTo();
+    const loading = component.loadData();
+    expect(orders.observed && partners.observed && items.observed).toBeTrue();
+    component.ngOnDestroy();
+    await loading;
+    expect(orders.observed || partners.observed || items.observed).toBeFalse();
+    expect(component.dashboardAvailable).toBeFalse();
+  });
+
+  it('keeps orders available when delivery partner loading fails', async () => {
+    spyOn(console, 'error');
+    http.get.and.returnValues(throwError(() => new Error('unavailable')), of([order]), of(collection));
+    await component.loadDashboardData();
+    expect(component.dashboardAvailable).toBeTrue();
+    expect(component.availablePartners).toEqual([]);
+    expect(TestBed.inject(UIStore).warning).toHaveBeenCalled();
+  });
+
+  it('makes orders ready while a slow partner request is still pending', async () => {
+    const partners = new Subject<unknown[]>();
+    menu.getMenuItems.and.returnValue(of([menuItem]));
+    http.get.and.returnValues(partners, of([order]), of(collection));
+    spyOn(component, 'loadUpiReconciliationReport').and.resolveTo();
+    spyOn(component, 'loadPendingDineInPayments').and.resolveTo();
+    spyOn(component, 'loadDineInOperationalSignals').and.resolveTo();
+    await component.loadData();
+    expect(component.loading).toBeFalse();
+    expect(component.dashboardAvailable).toBeTrue();
+    expect(partners.observed).toBeTrue();
+    component.ngOnDestroy();
+    expect(partners.observed).toBeFalse();
+  });
+
+  it('invalidates the menu cache on menu updates and outlet changes', async () => {
+    const updated = { ...menuItem, name: 'Updated Coffee' };
+    menu.getMenuItems.and.returnValues(of([menuItem]), of([updated]), of([menuItem]));
+    http.get.and.returnValues(
+      of([]), of([order]), of(collection),
+      of([]), of([order]), of(collection),
+      of([]), of([order]), of(collection)
+    );
+    spyOn(component, 'loadUpiReconciliationReport').and.resolveTo();
+    spyOn(component, 'loadPendingDineInPayments').and.resolveTo();
+    spyOn(component, 'loadDineInOperationalSignals').and.resolveTo();
+    component.ngOnInit();
+    await component.loadData();
+    menuUpdates.next(true);
+    expect(component.menuCatalog[0].name).toBe('Updated Coffee');
+    await component.loadData();
+    expect(menu.getMenuItems).toHaveBeenCalledTimes(2);
+    outletId = 'outlet-2';
+    await component.loadData();
+    expect(menu.getMenuItems).toHaveBeenCalledTimes(3);
+    expect(component.menuCatalog[0].name).toBe('Coffee');
+    component.ngOnDestroy();
+  });
+
+  it('clears previous-outlet operational data while replacement requests are pending', async () => {
+    const alerts = new Subject<{ alerts: unknown[] }>();
+    const tables = new Subject<unknown>();
+    dineIn.getSlaAlerts.and.returnValue(alerts);
+    dineIn.getDayEndOpenTables.and.returnValue(tables);
+    dineIn.getActiveTables.and.returnValue(of([]));
+    component.dineInSlaAlerts = [{ orderId: 'old-outlet' }];
+    component.dayEndOpenTables = [{ id: 'old-outlet' }];
+    component.dayEndOutstandingAmount = 100;
+    component.slaAlertsAvailable = component.openTablesAvailable = true;
+    const loading = component.loadDineInOperationalSignals();
+    expect(component.dineInSlaAlerts).toEqual([]);
+    expect(component.dayEndOpenTables).toEqual([]);
+    expect(component.dayEndOutstandingAmount).toBe(0);
+    expect(component.slaAlertsAvailable || component.openTablesAvailable).toBeFalse();
+    component.ngOnDestroy();
+    await loading;
   });
 
   it('collapses item quantities while keeping summaries, search and export available', () => {
@@ -210,6 +426,7 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     fixture.detectChanges();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(details.hidden).toBeTrue();
+    expect(details.querySelector('tbody')).toBeNull();
     expect(panel.querySelector('.recon-summary-grid')?.textContent).toContain('Total Sold (Match)');
     expect(panel.querySelector('.filters input')).not.toBeNull();
     panel.querySelector<HTMLButtonElement>('.filters button')!.click();
@@ -428,7 +645,7 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     component.getReconcileDraft(takeaway).reason = 'Correct historical staff order';
     component.setReconcileStaffOrder(takeaway, true);
     orderService.adminReconcileOrder.and.returnValue(of(corrected));
-    http.get.and.returnValues(of({ success: true, data: { partners: [] } }), of([corrected]),
+    http.get.and.returnValues(of([]), of([corrected]),
       of({ ...collection, cash: 80, upi: 0, total: 80, sessionMethods: {}, sessionPayments: {} }));
     spyOn(component, 'loadUpiReconciliationReport').and.resolveTo();
     spyOn(component, 'loadPendingDineInPayments').and.resolveTo();
@@ -542,7 +759,7 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     draft.reason = 'Correct historical Cash to UPI';
     draft.paymentMethod = 'upi-qr';
     orderService.adminReconcileOrder.and.returnValue(of({ ...linkedOrder, paymentMethod: 'upi-qr' }));
-    http.get.and.returnValues(of({ success: true, data: { partners: [] } }),
+    http.get.and.returnValues(of([]),
       of([{ ...linkedOrder, paymentMethod: 'upi-qr' }]), of(corrected));
     spyOn(component, 'loadUpiReconciliationReport').and.resolveTo();
     spyOn(component, 'loadPendingDineInPayments').and.resolveTo();
@@ -575,7 +792,7 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     draft.reason = 'Correct historical customer name';
     draft.customerName = corrected.customerName;
     orderService.adminReconcileOrder.and.returnValue(of(corrected));
-    http.get.and.returnValues(of({ success: true, data: { partners: [] } }), of([corrected]), of(collection));
+    http.get.and.returnValues(of([]), of([corrected]), of(collection));
     spyOn(view, 'loadUpiReconciliationReport').and.resolveTo();
     spyOn(view, 'loadPendingDineInPayments').and.resolveTo();
     spyOn(view, 'loadDineInOperationalSignals').and.resolveTo();

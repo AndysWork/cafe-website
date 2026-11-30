@@ -4,8 +4,8 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { RouterModule } from '@angular/router';
-import { firstValueFrom, Subscription } from 'rxjs';
-import { filter } from 'rxjs/operators';
+import { firstValueFrom, merge, Subject, Subscription } from 'rxjs';
+import { filter, finalize, skip, takeUntil } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { AdminCreateMissedOrderRequest, AdminReconcileOrderRequest, Order, OrderIssue, OrderPeriodCollection, OrderService, SessionCollection, UpiReconciliationReport } from '../../services/order.service';
 import { DeliveryPartner, DeliveryPartnerService } from '../../services/delivery-partner.service';
@@ -17,19 +17,13 @@ import { getIstDateString, getIstFileStamp, convertToIst, getIstIsoString, getIs
 import { calculateWebSalesOverview, orderSource, SalesItem, SalesTrendBucket } from './web-sales-overview';
 import { staffOrderDiscount } from '../../utils/staff-order-discount';
 
-interface WebSalesDashboardResponse {
-  success: boolean;
-  data?: {
-    partners?: DeliveryPartner[];
-  };
-}
-
 interface OrderSessionGroup {
   key: string;
   sessionId: string | null;
   orders: Order[];
   orderValue: number;
   payment: SessionCollection | null;
+  matchingOrdersCount: number;
 }
 
 type ComplianceLevel = 'green' | 'amber' | 'red';
@@ -148,11 +142,40 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   private outletService = inject(OutletService);
   private uiStore = inject(UIStore);
   private outletSub?: Subscription;
+  private menuSub?: Subscription;
+  private menuRequest = 0;
   private dashboardRequest = 0;
   private upiRequest = 0;
   private loadSequence = 0;
   private signalsRequest = 0;
   private pendingRequest = 0;
+  private readonly loadCancelled = new Subject<void>();
+  private readonly dashboardCancelled = new Subject<void>();
+  private readonly upiCancelled = new Subject<void>();
+  private menuOutletId: string | null = null;
+  private analyticsCache?: {
+    orders: Order[];
+    quantities: WebSalesItemQuantityRow[];
+    modes?: OrderModeSummaryRow[];
+    hours?: HourlyOrderTrendRow[];
+    peakHour?: string;
+    busiestHour?: string;
+  };
+  private filteredOrdersCache?: { orders: Order[]; status: string; query: string; value: Order[] };
+  private groupsCache?: { orders: Order[]; collection: OrderPeriodCollection | null; value: OrderSessionGroup[] };
+  private pageGroupsCache?: { groups: OrderSessionGroup[]; page: number; value: OrderSessionGroup[] };
+  private partnerCache?: { partners: DeliveryPartner[]; value: DeliveryPartner[] };
+  private statusCountsCache?: { orders: Order[]; value: Map<string, number> };
+  private readonly dateFormatter = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: 'short', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: true
+  });
+  private readonly timeFormatter = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true
+  });
+  private readonly trendDateFormatter = new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric', month: 'short', timeZone: 'UTC'
+  });
 
   loading = false;
   dashboardAvailable = false;
@@ -168,10 +191,13 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   searchTerm = '';
   itemSearchTerm = '';
   itemQuantitiesExpanded = true;
+  archiveExpanded = false;
+  readonly orderPageSize = 50;
+  orderPage = 1;
 
-  startDate = `${getIstDateString().slice(0, 7)}-01`;
-  endDate = getIstDateString();
-  selectedRange = 0;
+  startDate = getIstDateString();
+  endDate = this.startDate;
+  selectedRange = 1;
   activeSection = 'overview';
   trendMetric: 'value' | 'orders' | 'average' = 'value';
   overviewCategory = 'all';
@@ -205,6 +231,7 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   slaAlertsAvailable = false;
   openTablesAvailable = false;
   menuCatalog: MenuItem[] = [];
+  menuLoading = false;
   activeMenuSuggestionKey: string | null = null;
   activeMenuSuggestionIndex = -1;
   menuPickerOrder: Order | null = null;
@@ -226,6 +253,10 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   ) {}
 
   ngOnInit(): void {
+    this.menuSub = this.menuService.menuItemsRefresh$.pipe(skip(1)).subscribe(() => {
+      this.menuOutletId = null;
+      void this.loadMenuCatalog();
+    });
     this.outletSub = this.outletService.selectedOutlet$
       .pipe(filter(outlet => outlet !== null))
       .subscribe(() => this.loadData());
@@ -234,11 +265,19 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.outletSub?.unsubscribe();
+    this.menuSub?.unsubscribe();
+    this.menuRequest++;
     this.dashboardRequest++;
     this.upiRequest++;
     this.loadSequence++;
     this.signalsRequest++;
     this.pendingRequest++;
+    this.loadCancelled.next();
+    this.dashboardCancelled.next();
+    this.upiCancelled.next();
+    this.loadCancelled.complete();
+    this.dashboardCancelled.complete();
+    this.upiCancelled.complete();
   }
 
   scrollToOrderManagement(): void {
@@ -248,47 +287,62 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
 
   async loadData(): Promise<void> {
     const sequence = ++this.loadSequence;
+    this.loadCancelled.next();
     this.loading = true;
     this.dashboardAvailable = false;
     this.collection = null;
     try {
-      await this.loadMenuCatalog();
-      if (sequence !== this.loadSequence) return;
-      await this.loadDashboardData();
-      if (sequence !== this.loadSequence) return;
-      await this.loadUpiReconciliationReport();
-      if (sequence !== this.loadSequence) return;
-      await this.loadPendingDineInPayments();
-      if (sequence !== this.loadSequence) return;
-      await this.loadDineInOperationalSignals();
-      if (sequence !== this.loadSequence) return;
-      this.initializeDrafts();
+      const dashboard = this.loadDashboardData().then(() => {
+        if (sequence !== this.loadSequence) return;
+        this.initializeDrafts();
+        this.loading = false;
+      });
+      await Promise.all([
+        dashboard, this.loadMenuCatalog(), this.loadUpiReconciliationReport(),
+        this.loadPendingDineInPayments(), this.loadDineInOperationalSignals()
+      ]);
     } finally {
       if (sequence === this.loadSequence) this.loading = false;
     }
   }
 
   private async loadMenuCatalog(): Promise<void> {
+    const outletId = this.outletService.getSelectedOutletId();
+    if (this.menuOutletId === outletId) return;
+    const request = ++this.menuRequest;
+    const sequence = this.loadSequence;
+    this.menuCatalog = [];
+    this.menuLoading = true;
     return new Promise((resolve) => {
-      this.menuService.getMenuItems().subscribe({
+      this.menuService.getMenuItems().pipe(
+        takeUntil(this.loadCancelled),
+        finalize(() => {
+          if (request === this.menuRequest && sequence === this.loadSequence) this.menuLoading = false;
+        })
+      ).subscribe({
         next: items => {
+          if (request !== this.menuRequest || sequence !== this.loadSequence || outletId !== this.outletService.getSelectedOutletId()) { resolve(); return; }
           this.menuCatalog = (items || [])
             .filter(item => !!item.id && !!item.name)
             .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+          this.menuOutletId = outletId;
           resolve();
         },
         error: error => {
+          if (request !== this.menuRequest || sequence !== this.loadSequence || outletId !== this.outletService.getSelectedOutletId()) { resolve(); return; }
           console.error('Error loading menu catalog:', error);
           this.menuCatalog = [];
           this.uiStore.warning('Menu items could not be loaded. Refresh and try again.');
           resolve();
-        }
+        },
+        complete: () => resolve()
       });
     });
   }
 
   async loadDashboardData(): Promise<void> {
     const request = ++this.dashboardRequest;
+    this.dashboardCancelled.next();
     const outletId = this.outletService.getSelectedOutletId();
     if (!outletId) {
       this.dashboardAvailable = false;
@@ -303,27 +357,36 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
     this.dashboardAvailable = false;
     this.collection = null;
     this.collectionLoading = false;
+    this.partners = [];
     const headers = new HttpHeaders().set('X-Outlet-Id', outletId);
-    const range = new URLSearchParams({ startDate, endDate });
     try {
-      const response = await firstValueFrom(this.http.get<WebSalesDashboardResponse>(
-        `${environment.apiUrl}/online-sales/web-dashboard?${range.toString()}`, { headers }));
-      if (!response?.success || !Array.isArray(response.data?.partners)) {
-        throw new Error('Invalid web sales dashboard response');
-      }
+      const cancelled = merge(this.loadCancelled, this.dashboardCancelled);
+      void firstValueFrom(this.http.get<DeliveryPartner[]>(
+        `${environment.apiUrl}/manage/delivery-partners?includeTest=true`, { headers })
+        .pipe(takeUntil(cancelled)), { defaultValue: null }).then(value => {
+          if (!current() || value === null) return;
+          if (!Array.isArray(value)) throw new Error('Invalid delivery partners response');
+          this.partners = value;
+        }).catch(error => {
+          if (!current()) return;
+          console.error('Error loading delivery partners:', error);
+          this.partners = [];
+          this.uiStore.warning('Delivery partners are temporarily unavailable.');
+        });
       const allOrders = new Map<string, Order>();
       const pageSize = 500;
       for (let page = 1; ; page++) {
-        const params = new URLSearchParams({ startDate, endDate, page: String(page), pageSize: String(pageSize) });
-        const batch = await firstValueFrom(this.http.get<Order[]>(`${environment.apiUrl}/orders?${params.toString()}`, { headers }));
-        if (!current()) return;
+        const params = new URLSearchParams({ startDate, endDate, page: String(page), pageSize: String(pageSize), includeTotalCount: 'false' });
+        const batch = await firstValueFrom(this.http.get<Order[]>(`${environment.apiUrl}/orders?${params.toString()}`, { headers })
+          .pipe(takeUntil(cancelled)), { defaultValue: null });
+        if (!current() || batch === null) return;
+        if (!Array.isArray(batch)) throw new Error('Invalid orders response');
         for (const order of batch) {
           if (!allOrders.has(order.id)) allOrders.set(order.id, order);
         }
         if (batch.length < pageSize) break;
       }
       if (!current()) return;
-      this.partners = response.data.partners;
       this.orders = [...allOrders.values()].sort((a, b) =>
         this.toEpochMillis(b.createdAt, b.createdAtIsUtc) - this.toEpochMillis(a.createdAt, a.createdAtIsUtc));
       this.reconciliationOrders = this.orders.filter(order => this.canReconcileOrder(order));
@@ -333,8 +396,9 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
       try {
         const collectionRange = new URLSearchParams({ from: startDate, to: endDate });
         const collection = await firstValueFrom(this.http.get<OrderPeriodCollection>(
-          `${environment.apiUrl}/manage/reports/order-period-collection?${collectionRange.toString()}`, { headers }));
-        if (!current()) return;
+          `${environment.apiUrl}/manage/reports/order-period-collection?${collectionRange.toString()}`, { headers })
+          .pipe(takeUntil(cancelled)), { defaultValue: null });
+        if (!current() || collection === null) return;
         if (!collection || !['upi', 'cash', 'other', 'unallocated', 'total', 'unknownAmountOrders']
           .every(key => typeof collection[key as keyof OrderPeriodCollection] === 'number'
             && Number.isFinite(collection[key as keyof OrderPeriodCollection]))
@@ -398,6 +462,9 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   }
 
   refreshOverview(): void {
+    this.analyticsCache = undefined;
+    this.filteredOrdersCache = undefined;
+    this.statusCountsCache = undefined;
     this.overview = calculateWebSalesOverview(this.orders, this.startDate, this.endDate);
     this.refreshOverviewItems();
   }
@@ -425,6 +492,10 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   }
 
   get overviewPeakHour(): string {
+    return this.orderAnalytics.peakHour ??= this.calculateOverviewPeakHour();
+  }
+
+  private calculateOverviewPeakHour(): string {
     const hours = new Map<number, number>();
     for (const order of this.orders) {
       if (['cancelled', 'rejected'].includes((order.status || '').toLowerCase())) continue;
@@ -474,8 +545,7 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   }
 
   trendDate(date: string): string {
-    return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' })
-      .format(new Date(`${date}T00:00:00Z`));
+    return this.trendDateFormatter.format(new Date(`${date}T00:00:00Z`));
   }
 
   setOrderFilter(status: string): void {
@@ -483,8 +553,13 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   }
 
   orderStatusCount(status: string): number {
+    if (this.statusCountsCache?.orders !== this.reconciliationOrders) {
+      const counts = new Map<string, number>();
+      for (const order of this.reconciliationOrders) counts.set(order.status, (counts.get(order.status) || 0) + 1);
+      this.statusCountsCache = { orders: this.reconciliationOrders, value: counts };
+    }
     return status === 'all' ? this.reconciliationOrders.length
-      : this.reconciliationOrders.filter(order => order.status === status).length;
+      : this.statusCountsCache.value.get(status) || 0;
   }
 
   exportOverviewItemsCsv(): void {
@@ -509,6 +584,11 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
 
   async loadDineInOperationalSignals(): Promise<void> {
     const request = ++this.signalsRequest;
+    this.dineInSlaAlerts = [];
+    this.dayEndOpenTables = [];
+    this.dayEndOutstandingAmount = 0;
+    this.slaAlertsAvailable = false;
+    this.openTablesAvailable = false;
     return new Promise((resolve) => {
       const outletId = this.outletService.getSelectedOutletId();
       if (!outletId) {
@@ -527,12 +607,11 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
         if (pending <= 0) resolve();
       };
 
-      this.dineInService.getSlaAlerts(outletId).subscribe({
+      this.dineInService.getSlaAlerts(outletId).pipe(takeUntil(this.loadCancelled)).subscribe({
         next: (res) => {
-          if (request !== this.signalsRequest || outletId !== this.outletService.getSelectedOutletId()) { done(); return; }
+          if (request !== this.signalsRequest || outletId !== this.outletService.getSelectedOutletId()) return;
           this.dineInSlaAlerts = res?.alerts || [];
           this.slaAlertsAvailable = true;
-          done();
         },
         error: (error) => {
           if (request !== this.signalsRequest || outletId !== this.outletService.getSelectedOutletId()) { done(); return; }
@@ -541,16 +620,16 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
           this.slaAlertsAvailable = false;
           this.uiStore.warning('Kitchen SLA alerts are temporarily unavailable.');
           done();
-        }
+        },
+        complete: done
       });
 
-      this.dineInService.getDayEndOpenTables(outletId).subscribe({
+      this.dineInService.getDayEndOpenTables(outletId).pipe(takeUntil(this.loadCancelled)).subscribe({
         next: (res) => {
-          if (request !== this.signalsRequest || outletId !== this.outletService.getSelectedOutletId()) { done(); return; }
+          if (request !== this.signalsRequest || outletId !== this.outletService.getSelectedOutletId()) return;
           this.dayEndOpenTables = res?.sessions || [];
           this.dayEndOutstandingAmount = res?.totalOutstandingAmount || 0;
           this.openTablesAvailable = true;
-          done();
         },
         error: (error) => {
           if (request !== this.signalsRequest || outletId !== this.outletService.getSelectedOutletId()) { done(); return; }
@@ -560,13 +639,15 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
           this.openTablesAvailable = false;
           this.uiStore.warning('Open table balances are temporarily unavailable.');
           done();
-        }
+        },
+        complete: done
       });
     });
   }
 
   async loadUpiReconciliationReport(): Promise<void> {
     const request = ++this.upiRequest;
+    this.upiCancelled.next();
     const start = this.startDate;
     const end = this.endDate;
     const outlet = this.outletService.getSelectedOutletId();
@@ -575,7 +656,8 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
     this.upiReconLoading = true;
     this.upiReconciliationReport = null;
     return new Promise((resolve) => {
-      this.orderService.getUpiReconciliationReport(start, end).subscribe({
+      this.orderService.getUpiReconciliationReport(start, end)
+        .pipe(takeUntil(merge(this.loadCancelled, this.upiCancelled))).subscribe({
         next: (report) => {
           if (!current()) { resolve(); return; }
           this.upiReconciliationReport = report;
@@ -589,13 +671,15 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
           this.upiReconciliationReport = null;
           this.upiReconLoading = false;
           resolve();
-        }
+        },
+        complete: () => resolve()
       });
     });
   }
 
   async loadPendingDineInPayments(): Promise<void> {
     const request = ++this.pendingRequest;
+    this.pendingDineInPayments = [];
     return new Promise((resolve) => {
       const outletId = this.outletService.getSelectedOutletId();
       if (!outletId) {
@@ -604,7 +688,7 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
         return;
       }
 
-      this.dineInService.getActiveTables(outletId).subscribe({
+      this.dineInService.getActiveTables(outletId).pipe(takeUntil(this.loadCancelled)).subscribe({
         next: sessions => {
           if (request !== this.pendingRequest || outletId !== this.outletService.getSelectedOutletId()) { resolve(); return; }
           this.pendingDineInPayments = (sessions || []).filter(session =>
@@ -618,7 +702,8 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
           this.pendingDineInPayments = [];
           this.uiStore.warning('Pending dine-in payments are temporarily unavailable.');
           resolve();
-        }
+        },
+        complete: () => resolve()
       });
     });
   }
@@ -741,7 +826,12 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
 
   get filteredOrders(): Order[] {
     const query = this.searchTerm.trim().toLowerCase();
-    return this.reconciliationOrders.filter(order => {
+    if (this.filteredOrdersCache?.orders === this.reconciliationOrders
+      && this.filteredOrdersCache.status === this.statusFilter && this.filteredOrdersCache.query === query) {
+      return this.filteredOrdersCache.value;
+    }
+    this.orderPage = 1;
+    const value = this.reconciliationOrders.filter(order => {
       const statusMatch = this.statusFilter === 'all' || order.status === this.statusFilter;
       const textMatch = !query ||
         order.id.toLowerCase().includes(query) ||
@@ -752,24 +842,52 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
         (order.phoneNumber || '').toLowerCase().includes(query);
       return statusMatch && textMatch;
     });
+    this.filteredOrdersCache = { orders: this.reconciliationOrders, status: this.statusFilter, query, value };
+    return value;
   }
 
   get orderSessionGroups(): OrderSessionGroup[] {
+    const orders = this.filteredOrders;
+    if (this.groupsCache?.orders === orders && this.groupsCache.collection === this.collection) return this.groupsCache.value;
     const groups = new Map<string, OrderSessionGroup>();
-    for (const order of this.filteredOrders) {
+    for (const order of orders) {
       const payment = order.dineInSessionId
         ? this.collection?.sessionPayments?.[order.dineInSessionId] || null : null;
       const sessionId = payment?.sessionId || order.dineInSessionId || null;
       const key = sessionId ? `session:${sessionId}` : `order:${order.id}`;
       let group = groups.get(key);
       if (!group) {
-        group = { key, sessionId, orders: [], orderValue: 0, payment };
+        group = { key, sessionId, orders: [], orderValue: 0, payment, matchingOrdersCount: 0 };
         groups.set(key, group);
       }
       group.orders.push(order);
+      group.matchingOrdersCount++;
       if (!['cancelled', 'rejected'].includes(order.status)) group.orderValue += order.total;
     }
-    return [...groups.values()];
+    const value = [...groups.values()];
+    this.groupsCache = { orders, collection: this.collection, value };
+    return value;
+  }
+
+  get orderPageCount(): number {
+    return Math.max(1, Math.ceil(this.filteredOrders.length / this.orderPageSize));
+  }
+
+  get pagedOrderSessionGroups(): OrderSessionGroup[] {
+    const groups = this.orderSessionGroups;
+    if (this.pageGroupsCache?.groups === groups && this.pageGroupsCache.page === this.orderPage) return this.pageGroupsCache.value;
+    const start = (this.orderPage - 1) * this.orderPageSize;
+    const visible = new Set(this.filteredOrders.slice(start, start + this.orderPageSize).map(order => order.id));
+    const value = groups.filter(group => group.orders.some(order => visible.has(order.id)))
+      .map(group => ({ ...group, orders: group.orders.filter(order => visible.has(order.id)) }));
+    this.pageGroupsCache = { groups, page: this.orderPage, value };
+    return value;
+  }
+
+  setOrderPage(page: number): void {
+    this.orderPage = Math.max(1, Math.min(page, this.orderPageCount));
+    this.expandedReconcileOrderId = null;
+    this.expandedIssueOrderId = null;
   }
 
   trackBySessionGroup(_index: number, group: OrderSessionGroup): string {
@@ -781,7 +899,21 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
     else this.collapsedSessions.add(key);
   }
 
+  private get orderAnalytics() {
+    if (this.analyticsCache?.orders !== this.orders) {
+      this.analyticsCache = {
+        orders: this.orders,
+        quantities: this.calculateWebSalesItemQuantities()
+      };
+    }
+    return this.analyticsCache;
+  }
+
   get webSalesItemQuantities(): WebSalesItemQuantityRow[] {
+    return this.orderAnalytics.quantities;
+  }
+
+  private calculateWebSalesItemQuantities(): WebSalesItemQuantityRow[] {
     const itemMap = new Map<string, {
       quantity: number;
       revenue: number;
@@ -864,6 +996,10 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   }
 
   get orderModeBreakdown(): OrderModeSummaryRow[] {
+    return this.orderAnalytics.modes ??= this.calculateOrderModeBreakdown();
+  }
+
+  private calculateOrderModeBreakdown(): OrderModeSummaryRow[] {
     const modeMap = new Map<string, OrderModeSummaryRow>();
     for (const order of this.orders) {
       const mode = this.normalizeOrderMode(order.orderType);
@@ -906,6 +1042,10 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   }
 
   get busiestOrderHourLabel(): string {
+    return this.orderAnalytics.busiestHour ??= this.calculateBusiestOrderHourLabel();
+  }
+
+  private calculateBusiestOrderHourLabel(): string {
     if (!this.orders.length) return '-';
     const hourMap = new Map<number, number>();
     for (const order of this.orders) {
@@ -922,6 +1062,10 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   }
 
   get hourlyOrderTrend(): HourlyOrderTrendRow[] {
+    return this.orderAnalytics.hours ??= this.calculateHourlyOrderTrend();
+  }
+
+  private calculateHourlyOrderTrend(): HourlyOrderTrendRow[] {
     if (!this.orders.length) return [];
 
     const hourMap = new Map<number, { orders: number; quantity: number; revenue: number }>();
@@ -977,7 +1121,10 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   }
 
   get availablePartners(): DeliveryPartner[] {
-    return this.partners.filter(p => p.status === 'available');
+    if (this.partnerCache?.partners !== this.partners) {
+      this.partnerCache = { partners: this.partners, value: this.partners.filter(p => p.status === 'available') };
+    }
+    return this.partnerCache.value;
   }
 
   getOrderItemsSummary(order: Order): string {
@@ -1038,26 +1185,13 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
   formatDate(value?: string | Date | number | null, isUtc?: boolean | null): string {
     const epoch = this.toEpochMillis(value, isUtc);
     if (!epoch) return '-';
-    return new Intl.DateTimeFormat('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true
-    }).format(new Date(epoch));
+    return this.dateFormatter.format(new Date(epoch));
   }
 
   formatTime(value?: string | Date | number | null, isUtc?: boolean | null): string {
     const epoch = this.toEpochMillis(value, isUtc);
     if (!epoch) return '-';
-    return new Intl.DateTimeFormat('en-IN', {
-      timeZone: 'Asia/Kolkata',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true
-    }).format(convertToIst(new Date(epoch)));
+    return this.timeFormatter.format(convertToIst(new Date(epoch)));
   }
 
   formatOrderMode(order: Order): string {
@@ -1198,6 +1332,10 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
       this.expandedReconcileOrderId = null;
       return;
     }
+    const index = this.filteredOrders.findIndex(item => item.id === order.id);
+    if (index >= 0) this.orderPage = Math.floor(index / this.orderPageSize) + 1;
+    const group = this.orderSessionGroups.find(value => value.orders.some(item => item.id === order.id));
+    if (group) this.collapsedSessions.delete(group.key);
 
     this.expandedReconcileOrderId = order.id;
     this.getReconcileDraft(order);

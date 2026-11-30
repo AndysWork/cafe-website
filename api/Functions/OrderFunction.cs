@@ -807,6 +807,7 @@ public class OrderFunction
     [OpenApiParameter(name: "endDate", In = ParameterLocation.Query, Required = false, Type = typeof(string), Description = "Inclusive IST end date (yyyy-MM-dd).")]
     [OpenApiParameter(name: "page", In = ParameterLocation.Query, Required = false, Type = typeof(int), Description = "Page number.")]
     [OpenApiParameter(name: "pageSize", In = ParameterLocation.Query, Required = false, Type = typeof(int), Description = "Page size (maximum 500).")]
+    [OpenApiParameter(name: "includeTotalCount", In = ParameterLocation.Query, Required = false, Type = typeof(bool), Description = "Include pagination count headers (default true). Set false when traversing all pages.")]
     public async Task<HttpResponseData> GetAllOrders(
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "orders")] HttpRequestData req)
     {
@@ -836,6 +837,14 @@ public class OrderFunction
 
             var (page, pageSize) = PaginationHelper.ParsePagination(req);
             var channel = ParseChannelQuery(req.Url.Query);
+            var includeTotalCount = true;
+            var countText = req.Query["includeTotalCount"];
+            if (countText != null && !bool.TryParse(countText, out includeTotalCount))
+            {
+                var bad = req.CreateResponse(HttpStatusCode.BadRequest);
+                await bad.WriteAsJsonAsync(new { error = "includeTotalCount must be true or false" });
+                return bad;
+            }
             var startText = req.Query["startDate"];
             var endText = req.Query["endDate"];
             DateTime? startDate = null;
@@ -883,7 +892,7 @@ public class OrderFunction
             var orderResponses = orders.Select(MapToOrderResponse).ToList();
 
             var response = req.CreateResponse(HttpStatusCode.OK);
-            if (string.IsNullOrWhiteSpace(channel) && page.HasValue && pageSize.HasValue)
+            if (includeTotalCount && string.IsNullOrWhiteSpace(channel) && page.HasValue && pageSize.HasValue)
             {
                 var totalCount = await _orderRepo.GetAllOrdersCountAsync(outletId, startDate, endExclusive);
                 PaginationHelper.AddPaginationHeaders(response, totalCount, page.Value, pageSize.Value);

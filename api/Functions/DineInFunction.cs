@@ -2244,13 +2244,23 @@ public class DineInFunction
             var sessions = await _orderRepo.GetActiveDineInSessionsAsync(outletId);
             var now = MongoService.GetUtcNow();
             var alerts = new List<object>();
+            var orders = new Dictionary<string, Order>();
+            var orderIds = sessions.SelectMany(session => session.OrderIds).Distinct().ToArray();
+            foreach (var chunk in orderIds.Chunk(PaginationHelper.MaxPageSize))
+            {
+                foreach (var order in await _orderRepo.GetOrdersByIdsAsync(chunk))
+                {
+                    if (string.IsNullOrWhiteSpace(order.Id))
+                        throw new InvalidOperationException("Cannot calculate SLA alerts for an order without an ID.");
+                    orders[order.Id] = order;
+                }
+            }
 
             foreach (var session in sessions)
             {
                 foreach (var orderId in session.OrderIds)
                 {
-                    var order = await _orderRepo.GetOrderByIdAsync(orderId);
-                    if (order == null) continue;
+                    if (!orders.TryGetValue(orderId, out var order)) continue;
                     if (string.Equals(order.Status, "delivered", StringComparison.OrdinalIgnoreCase)
                         || string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase)) continue;
 

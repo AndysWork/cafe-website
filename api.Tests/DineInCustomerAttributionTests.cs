@@ -1406,6 +1406,80 @@ public sealed class DineInCustomerAttributionTests
         Assert.Equal(25m, ReadBody(response)[0].GetProperty("packagingCharge").GetDecimal());
         Assert.True(ReadBody(response)[0].GetProperty("createdAtIsUtc").GetBoolean());
         _orders.Verify(value => value.GetAllOrdersAsync(null, 2, 500, start, end), Times.Once);
+        _orders.Verify(value => value.GetAllOrdersCountAsync(null, start, end), Times.Once);
+        Assert.True(response.Headers.TryGetValues("X-Total-Count", out var counts));
+        Assert.Equal("501", Assert.Single(counts));
+    }
+
+    [Fact]
+    public async Task OrderTraversalCanSkipRepeatedCountsWithoutChangingRows()
+    {
+        _orders.Setup(value => value.GetAllOrdersAsync(null, 1, 500, null, null))
+            .ReturnsAsync(new List<Order> { new() { Id = "123", Total = 100 } });
+        var request = Request(new { }, roleOverride: "admin");
+        Mock.Get(request).SetupGet(value => value.Url).Returns(
+            new Uri("http://localhost/api/orders?page=1&pageSize=500&includeTotalCount=false"));
+        Mock.Get(request).SetupGet(value => value.Query).Returns(
+            System.Web.HttpUtility.ParseQueryString(request.Url.Query));
+
+        var response = await _orderFunction.GetAllOrders(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("123", ReadBody(response)[0].GetProperty("id").GetString());
+        Assert.False(response.Headers.TryGetValues("X-Total-Count", out _));
+        _orders.Verify(value => value.GetAllOrdersCountAsync(
+            It.IsAny<string?>(), It.IsAny<DateTime?>(), It.IsAny<DateTime?>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("invalid")]
+    public async Task OrderTraversalRejectsInvalidCountOption(string value)
+    {
+        var request = Request(new { }, roleOverride: "admin");
+        Mock.Get(request).SetupGet(item => item.Query).Returns(
+            System.Web.HttpUtility.ParseQueryString($"includeTotalCount={value}"));
+        var response = await _orderFunction.GetAllOrders(request);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        _orders.Verify(item => item.GetAllOrdersAsync(It.IsAny<string?>(), It.IsAny<int?>(),
+            It.IsAny<int?>(), It.IsAny<DateTime?>(), It.IsAny<DateTime?>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SlaAlertsBatchLinkedRoundsAndPreserveStatusThresholds()
+    {
+        var now = MongoService.GetUtcNow();
+        _session = new DineInSession {
+            Id = SessionId, OutletId = OutletId, TableNumber = "T1", Status = "active",
+            OrderIds = Enumerable.Range(0, 501).Select(index => $"round-{index}").ToList()
+        };
+        _session.OrderIds.Add("round-0");
+        _session.OrderIds.Add("missing");
+        foreach (var id in _session.OrderIds.Distinct().Where(id => id != "missing"))
+            _savedOrders.Add(new Order {
+                Id = id, OutletId = OutletId,
+                Status = id == "round-0" ? "pending" : id == "round-1" ? "preparing" : "delivered",
+                CreatedAt = now.AddMinutes(id == "round-1" ? -10 : -13)
+            });
+        _orders.Setup(value => value.GetOrderByIdAsync(It.IsAny<string>()))
+            .Throws(new InvalidOperationException("SLA should not query individual rounds."));
+        var request = Request(new { }, roleOverride: "admin");
+        Mock.Get(request).SetupGet(value => value.Query).Returns(
+            System.Web.HttpUtility.ParseQueryString($"outletId={OutletId}"));
+
+        var response = await _function.GetSlaAlerts(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var alerts = ReadBody(response).GetProperty("alerts").EnumerateArray().ToArray();
+        Assert.Equal(2, alerts.Length);
+        Assert.All(alerts, alert => {
+            Assert.Equal("round-0", alert.GetProperty("orderId").GetString());
+            Assert.Equal(6, alert.GetProperty("thresholdMinutes").GetInt32());
+            Assert.Equal("critical", alert.GetProperty("severity").GetString());
+        });
+        _orders.Verify(value => value.GetOrdersByIdsAsync(
+            It.Is<IReadOnlyCollection<string>>(ids => ids.Count <= 500)), Times.Exactly(2));
+        _orders.Verify(value => value.GetOrderByIdAsync(It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
