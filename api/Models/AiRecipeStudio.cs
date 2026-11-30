@@ -9,8 +9,9 @@ public sealed record AiRecipeRequest
     public string? MenuItemId { get; init; }
     public string? MenuItemName { get; init; }
     public string Concept { get; init; } = "";
-    public string Cuisine { get; init; } = "Indian";
+    public string Cuisine { get; init; } = "";
     public string Category { get; init; } = "Snacks & Starters";
+    public string? SubCategory { get; init; }
     public int Servings { get; init; } = 1;
     public string YieldUnit { get; init; } = "Plate";
     public decimal? CafeTargetMargin { get; init; }

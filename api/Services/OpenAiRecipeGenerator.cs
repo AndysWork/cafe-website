@@ -57,7 +57,7 @@ public sealed class OpenAiRecipeGenerator(HttpClient client, IConfiguration conf
         // Only culinary inputs and food names leave the server. Prices, stock counts, IDs and customer data stay local.
         var culinaryInput = new
         {
-            request.MenuItemName, request.Concept, request.Cuisine, request.Category, request.Servings, request.YieldUnit,
+            request.MenuItemName, request.Concept, request.Cuisine, request.Category, request.SubCategory, request.Servings, request.YieldUnit,
             request.DietaryTags, request.MaxPrepMinutes, request.CookingMethod, request.Equipment,
             request.UseInventory, availableIngredientNames = request.UseInventory ? ingredientNames : []
         };

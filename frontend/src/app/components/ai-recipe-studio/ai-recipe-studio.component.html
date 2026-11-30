@@ -52,8 +52,8 @@
           <label class="concept-label" for="studio-concept">Recipe Concept <span class="optional">(optional)</span></label>
           <div class="concept-field"><textarea id="studio-concept" name="concept" [(ngModel)]="form.concept" maxlength="250" placeholder="Add flavour, preparation or other guidance for this menu item."></textarea><small>{{ form.concept.length }} / 250</small></div>
           <div class="field-grid">
-            <label>Cuisine<select name="cuisine" [(ngModel)]="form.cuisine"><option *ngFor="let cuisine of cuisines">{{ cuisine }}</option></select></label>
-            <label>Category<select name="category" [(ngModel)]="form.category"><option *ngFor="let category of categories">{{ category }}</option></select></label>
+            <label>Category<select name="category" [(ngModel)]="form.category" (ngModelChange)="selectCategory()" required><option value="">Choose a category</option><option *ngFor="let category of categories" [value]="category.name">{{ category.name }}</option></select></label>
+            <label>Subcategory<select name="subCategory" [(ngModel)]="form.subCategory"><option value="">No subcategory</option><option *ngFor="let subCategory of filteredSubCategories" [value]="subCategory.name">{{ subCategory.name }}</option></select></label>
             <div><label for="studio-servings">Servings / Yield</label><div class="segmented"><input id="studio-servings" name="servings" type="number" min="1" max="100" required [(ngModel)]="form.servings"><select name="yieldUnit" aria-label="Yield unit" [(ngModel)]="form.yieldUnit"><option>Plate</option><option>Bowl</option><option>Piece</option><option>Glass</option></select></div></div>
             <label>Target Margin <span class="info" title="Cafe target margin; Aggregator margin comes from Recipe Settings.">ⓘ</span><div class="percent-field"><input name="cafeTargetMargin" type="number" min="0" max="99.99" step="0.1" [(ngModel)]="form.cafeTargetMargin" placeholder="Set globally"><span>%</span></div></label>
           </div>

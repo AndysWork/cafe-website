@@ -315,6 +315,30 @@ describe('recipe cost calculation', () => {
     expect(editor.activeTab).toBe('settings');
   });
 
+  it('ends the calculator with profitability instead of the detailed suggested-price breakdown', () => {
+    const fixture = TestBed.createComponent(PriceCalculatorComponent);
+    const editor = fixture.componentInstance;
+    spyOn(editor, 'loadRecipeSettings');
+    spyOn(editor, 'loadIngredients');
+    spyOn(editor, 'loadInventoryItems');
+    spyOn(editor, 'loadRecipes');
+    spyOn(editor, 'loadOverheadCosts');
+    spyOn(editor, 'loadFrozenItems');
+    spyOn(editor, 'loadOutlets');
+    spyOn(editor, 'loadCurrentOutlet');
+    fixture.detectChanges();
+    editor.calculation = service.calculateRecipePrice(editor.currentRecipe);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('.pricing-card')).not.toBeNull();
+    expect(root.querySelector('.profitability-card')).not.toBeNull();
+    expect(root.querySelector('.profitability-card')!.nextElementSibling).toBeNull();
+    expect(root.querySelector('.breakdown-content')).toBeNull();
+    expect(root.textContent).not.toContain('Detailed cost analysis and suggested price');
+    expect(root.textContent).not.toContain('Final Selling Price:');
+    fixture.destroy();
+  });
+
   it('converts ingredient prices correctly in both directions', () => {
     expect(service.calculateIngredientCost(500, 'gm', ingredient('kg', 200))).toBe(100);
     expect(service.calculateIngredientCost(2, 'kg', ingredient('gm', 0.2))).toBe(400);

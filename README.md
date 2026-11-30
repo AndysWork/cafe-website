@@ -295,6 +295,22 @@ stay unchanged. Historical corrections do not issue automatic refunds.
 Replacing a welcome coupon preserves its successful-use history.
 Existing orders default to no family discount and need no data migration.
 
+## Recipe Calculator summary
+
+The calculator ends with Overall Profitability. The separate detailed cost
+analysis, suggested selling price cards, ingredient/overhead breakdown and final
+price breakdown below it are no longer displayed. Pricing controls, calculations,
+saved recipes and the other tabs are unchanged.
+
+## AI Recipe Studio classification
+
+Recipe Configuration uses the existing menu categories and their subcategories,
+instead of a Cuisine selector or a fixed category list. Selecting a menu item
+prefills its category and subcategory. Changing category clears the subcategory
+and limits its choices to that category; items without a subcategory are supported.
+Both values are retained with the recipe and passed as generation context.
+Existing saved recipes remain readable.
+
 ## Customer Access
 
 Customers can browse the menu and add items to the cart without signing in.

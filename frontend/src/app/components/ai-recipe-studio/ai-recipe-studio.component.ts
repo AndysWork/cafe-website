@@ -5,7 +5,7 @@ import { Router, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, Subject, distinctUntilChanged, finalize, forkJoin, map, merge, takeUntil, tap } from 'rxjs';
 import { AiRecipeConfiguration, AiRecipeRequest, AiRecipeSession, AiRecipeStudioService } from '../../services/ai-recipe-studio.service';
-import { MenuItem, MenuService } from '../../services/menu.service';
+import { MenuCategory, MenuItem, MenuService, MenuSubCategory } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
 import { UIStore } from '../../store/ui.store';
 import { RecipeSopComponent } from './recipe-sop.component';
@@ -47,8 +47,8 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
   historyError: string | null = null;
   deletingId: string | null = null;
 
-  readonly cuisines = ['Indian', 'Indo-Chinese', 'Chinese', 'Italian', 'Continental', 'Fusion'];
-  readonly categories = ['Snacks & Starters', 'Main Course', 'Burgers & Sandwiches', 'Pasta & Pizza', 'Desserts', 'Beverages'];
+  categories: MenuCategory[] = [];
+  subCategories: MenuSubCategory[] = [];
   readonly dietaryTags = ['Vegetarian', 'Non-Vegetarian', 'Eggless', 'Jain Friendly', 'High Protein', 'Spicy', 'Vegan'];
   readonly equipmentOptions = ['Oven', 'Deep Fryer', 'Tandoor', 'Tawa', 'Grill', 'Steamer', 'Blender'];
   readonly prepLimits = [10, 15, 20, 30, 45, 60, 90, 120];
@@ -69,6 +69,8 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
       this.history = [];
       this.menuImages = [];
       this.menuItems = [];
+      this.categories = [];
+      this.subCategories = [];
       this.form = this.emptyForm();
       this.error = null;
       this.busy = null;
@@ -84,7 +86,7 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
 
   emptyForm(): AiRecipeRequest {
     return {
-      menuItemId: '', concept: '', cuisine: 'Indian', category: 'Snacks & Starters', servings: 1, yieldUnit: 'Plate',
+      menuItemId: '', concept: '', cuisine: '', category: '', subCategory: '', servings: 1, yieldUnit: 'Plate',
       cafeTargetMargin: null, dietaryTags: ['Non-Vegetarian', 'Spicy'], useInventory: true,
       maxPrepMinutes: 20, cookingMethod: 'Tawa / Oven', equipment: ['Oven', 'Deep Fryer', 'Tandoor'],
       wastagePercentage: 3, packagingCost: 0, fuelCost: 0, otherDirectCost: 0
@@ -95,13 +97,18 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
     if (!this.outletId || this.loading) return;
     this.loading = true;
     this.error = null;
-    forkJoin({ configuration: this.api.configuration(), menu: this.menu.getMenuItems() })
+    forkJoin({
+      configuration: this.api.configuration(), menu: this.menu.getMenuItems(),
+      categories: this.menu.getCategories(), subCategories: this.menu.getSubCategories()
+    })
       .pipe(takeUntil(this.cancel$), finalize(() => { this.loading = false; }))
       .subscribe({
         next: result => {
           this.configuration = result.configuration;
           this.form.cafeTargetMargin = result.configuration.settings.cafeTargetMargin;
           this.menuItems = result.menu;
+          this.categories = result.categories;
+          this.subCategories = result.subCategories;
           this.menuImages = result.menu.filter(item => !!item.imageUrl);
         },
         error: error => this.fail(error, 'Unable to load Studio settings. Check that the updated API is running.')
@@ -110,7 +117,9 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
 
   get canGenerate(): boolean {
     return !!this.outletId && !!this.configuration?.aiConfigured && !this.loading && !this.busy &&
-      this.menuItems.some(item => item.id === this.form.menuItemId) && this.form.concept.length <= 250;
+      this.menuItems.some(item => item.id === this.form.menuItemId) && this.form.concept.length <= 250 &&
+      this.categories.some(category => category.name === this.form.category) &&
+      (!this.form.subCategory || this.filteredSubCategories.some(category => category.name === this.form.subCategory));
   }
 
   get canUseRecipe(): boolean {
@@ -138,6 +147,8 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
 
   selectMenuItem(): void {
     const item = this.menuItems.find(menuItem => menuItem.id === this.form.menuItemId);
+    this.form.category = this.categories.find(category => category.id === item?.categoryId)?.name || '';
+    this.form.subCategory = this.filteredSubCategories.find(category => category.id === item?.subCategoryId)?.name || '';
     if (!item) return;
     const type = item.dietaryType?.toLowerCase();
     if (!type || !['veg', 'non-veg', 'vegan', 'egg'].includes(type)) return;
@@ -147,6 +158,15 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
     if (type === 'veg') this.form.dietaryTags.push('Vegetarian');
     if (type === 'non-veg') this.form.dietaryTags.push('Non-Vegetarian');
     if (type === 'vegan') this.form.dietaryTags.push('Vegan');
+  }
+
+  get filteredSubCategories(): MenuSubCategory[] {
+    const category = this.categories.find(category => category.name === this.form.category);
+    return category ? this.subCategories.filter(subCategory => subCategory.categoryId === category.id) : [];
+  }
+
+  selectCategory(): void {
+    this.form.subCategory = '';
   }
 
   toggleTag(tag: string): void {
@@ -279,7 +299,8 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
         this.session = session;
         this.imageFailed = false;
         if (action === 'open') {
-          this.form = { ...session.request, dietaryTags: [...session.request.dietaryTags], equipment: [...session.request.equipment] };
+          this.form = { ...session.request, subCategory: session.request.subCategory ?? '',
+            dietaryTags: [...session.request.dietaryTags], equipment: [...session.request.equipment] };
         }
         if (success) this.ui.success(success);
       },

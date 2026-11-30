@@ -22,7 +22,7 @@ describe('AI Recipe Studio', () => {
       acceptsTakeaway: true, acceptsCounterSales: true, taxPercentage: 0 }
   };
   const menuItems = [
-    { id: 'paneer-one', name: 'Paneer bites', categoryId: 'c', onlinePrice: 100, dietaryType: 'veg' },
+    { id: 'paneer-one', name: 'Paneer bites', categoryId: 'c', subCategoryId: 'veg', onlinePrice: 100, dietaryType: 'veg' },
     { id: 'chicken-two', name: 'Chicken bites', categoryId: 'c', onlinePrice: 100, dietaryType: 'non-veg' }
   ];
   const result = (): AiRecipeSession => ({
@@ -66,7 +66,14 @@ describe('AI Recipe Studio', () => {
         provideRouter([]),
         { provide: AiRecipeStudioService, useValue: api },
         { provide: OutletService, useValue: { selectedOutlet$: outletChanges } },
-        { provide: MenuService, useValue: { getMenuItems: () => of(menuItems) } },
+        { provide: MenuService, useValue: {
+          getMenuItems: () => of(menuItems),
+          getCategories: () => of([{ id: 'c', name: 'Starters' }, { id: 'drinks', name: 'Drinks' }]),
+          getSubCategories: () => of([
+            { id: 'veg', categoryId: 'c', name: 'Vegetarian' },
+            { id: 'cold', categoryId: 'drinks', name: 'Cold drinks' }
+          ])
+        } },
         { provide: UIStore, useValue: { success: jasmine.createSpy(), error: jasmine.createSpy() } }
       ]
     }).compileComponents();
@@ -89,6 +96,7 @@ describe('AI Recipe Studio', () => {
     api.generate.and.returnValue(pending);
     component.form.concept = 'Paneer bites';
     component.form.menuItemId = 'paneer-one';
+    component.selectMenuItem();
     component.generate();
     expect(component.busy).toBe('generate');
     outletChanges.next({ ...outlet, id: 'outlet-two' });
@@ -102,6 +110,7 @@ describe('AI Recipe Studio', () => {
   it('renders generated ingredients, costs and insights without auto-approving', () => {
     component.form.concept = 'Paneer bites';
     component.form.menuItemId = 'paneer-one';
+    component.selectMenuItem();
     component.generate();
     fixture.detectChanges();
     const element: HTMLElement = fixture.nativeElement;
@@ -147,6 +156,7 @@ describe('AI Recipe Studio', () => {
     component.session = result();
     component.form.concept = 'Paneer bites';
     component.form.menuItemId = 'paneer-one';
+    component.selectMenuItem();
     api.generate.and.returnValue(throwError(() => new HttpErrorResponse({
       status: 503, error: { error: 'OpenAI is not configured.' }
     })));
@@ -239,6 +249,51 @@ describe('AI Recipe Studio', () => {
     component.selectMenuItem();
     expect(component.form.dietaryTags).toContain('Non-Vegetarian');
     expect(component.form.dietaryTags).not.toContain('Vegetarian');
+  });
+
+  it('uses the menu classification instead of cuisine and sends the selected category and subcategory', async () => {
+    component.form.menuItemId = 'paneer-one';
+    component.selectMenuItem();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    expect(element.querySelector('select[name="cuisine"]')).toBeNull();
+    const category = element.querySelector<HTMLSelectElement>('select[name="category"]')!;
+    const subCategory = element.querySelector<HTMLSelectElement>('select[name="subCategory"]')!;
+    expect(Array.from(category.options).map(option => option.text)).toEqual(['Choose a category', 'Starters', 'Drinks']);
+    expect(category.value).toBe('Starters');
+    expect(subCategory.value).toBe('Vegetarian');
+    expect(Array.from(subCategory.options).map(option => option.text)).toEqual(['No subcategory', 'Vegetarian']);
+    component.generate();
+    expect(api.generate).toHaveBeenCalledWith(jasmine.objectContaining({
+      category: 'Starters', subCategory: 'Vegetarian', cuisine: ''
+    }));
+    component.form.menuItemId = 'chicken-two';
+    component.selectMenuItem();
+    expect(component.form.subCategory).toBe('');
+    expect(component.canGenerate).toBeTrue();
+  });
+
+  it('clears a stale subcategory when the category changes and filters children by their parent', async () => {
+    component.form.menuItemId = 'paneer-one';
+    component.selectMenuItem();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const category = fixture.nativeElement.querySelector('select[name="category"]') as HTMLSelectElement;
+    category.value = 'Drinks';
+    category.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(component.form.category).toBe('Drinks');
+    expect(component.form.subCategory).toBe('');
+    expect(component.filteredSubCategories.map(item => item.name)).toEqual(['Cold drinks']);
+    component.form.subCategory = 'Vegetarian';
+    expect(component.canGenerate).toBeFalse();
+    component.form.menuItemId = 'missing';
+    component.selectMenuItem();
+    expect(component.form.category).toBe('');
+    expect(component.form.subCategory).toBe('');
   });
 
   const savedSop = (): RecipeSop => ({

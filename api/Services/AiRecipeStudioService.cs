@@ -206,8 +206,9 @@ public sealed class AiRecipeStudioService(IAiRecipeGenerator generator, IAiRecip
         var allowedTags = new[] { "Vegetarian", "Non-Vegetarian", "Eggless", "Vegan", "Jain Friendly", "High Protein", "Spicy" };
         if (!MongoDB.Bson.ObjectId.TryParse(request.MenuItemId, out _) ||
             request.Concept == null || request.Concept.Length > 250 ||
-            string.IsNullOrWhiteSpace(request.Cuisine) || request.Cuisine.Length > 60 ||
+            request.Cuisine == null || request.Cuisine.Length > 60 ||
             string.IsNullOrWhiteSpace(request.Category) || request.Category.Length > 80 ||
+            request.SubCategory?.Length > 80 ||
             request.Servings is < 1 or > 100 || request.MaxPrepMinutes is < 1 or > 240 ||
             !new[] { "Plate", "Bowl", "Piece", "Glass" }.Contains(request.YieldUnit) ||
             string.IsNullOrWhiteSpace(request.CookingMethod) || request.CookingMethod.Length > 80 ||

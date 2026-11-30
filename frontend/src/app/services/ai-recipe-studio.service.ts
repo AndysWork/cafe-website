@@ -10,6 +10,7 @@ export interface AiRecipeRequest {
   concept: string;
   cuisine: string;
   category: string;
+  subCategory?: string;
   servings: number;
   yieldUnit: string;
   cafeTargetMargin: number | null;

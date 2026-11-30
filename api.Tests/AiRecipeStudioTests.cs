@@ -135,6 +135,20 @@ public sealed class AiRecipeStudioTests
     }
 
     [Fact]
+    public void AllowsMenuClassificationWithoutCuisineAndRejectsOversizedSubcategories()
+    {
+        var request = new AiRecipeRequest
+        {
+            MenuItemId = ObjectId.GenerateNewId().ToString(), Category = "Bowls",
+            SubCategory = "Chicken bowls", Cuisine = ""
+        };
+        AiRecipeStudioService.Validate(request);
+        AiRecipeStudioService.Validate(request with { SubCategory = null });
+        Assert.Equal(400, Assert.Throws<RecipeStudioException>(() =>
+            AiRecipeStudioService.Validate(request with { SubCategory = new string('a', 81) })).StatusCode);
+    }
+
+    [Fact]
     public async Task SendsOnlyCulinaryInputsToOpenAiAndValidatesItsResponse()
     {
         var handler = new ResponseHandler(JsonSerializer.Serialize(new
@@ -148,11 +162,14 @@ public sealed class AiRecipeStudioTests
             .AddInMemoryCollection(new Dictionary<string, string?> { ["OpenAI:ApiKey"] = "not-a-real-key" }).Build());
         var result = await generator.GenerateAsync(new()
         {
-            MenuItemId = "selected-menu-id", MenuItemName = "Paneer bites", Concept = "", PackagingCost = 12345, CafeTargetMargin = 35
+            MenuItemId = "selected-menu-id", MenuItemName = "Paneer bites", Concept = "",
+            Category = "Starters", SubCategory = "Paneer starters", PackagingCost = 12345, CafeTargetMargin = 35
         }, ["Paneer"], CancellationToken.None);
         Assert.Equal("Paneer bites", result.Name);
         Assert.Contains("availableIngredientNames", handler.Body);
         Assert.Contains("menuItemName", handler.Body);
+        Assert.Contains("subCategory", handler.Body);
+        Assert.Contains("Paneer starters", handler.Body);
         Assert.DoesNotContain("selected-menu-id", handler.Body);
         Assert.DoesNotContain("12345", handler.Body);
         Assert.DoesNotContain("cafeTargetMargin", handler.Body, StringComparison.OrdinalIgnoreCase);
