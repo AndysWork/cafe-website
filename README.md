@@ -526,6 +526,11 @@ Delivered cards expose Reorder and View Details; active orders link to tracking.
 Inline expansion preserves payment, receipt, cancellation and dining-bill actions.
 Quick reorder presets remain below the list. Admin order controls are retained.
 
+New website and QR dine-in orders use the customer's profile first and last names,
+joined with a space, as the customer display name. Login usernames remain unchanged
+and are used only when no profile name is available. Explicitly entered dine-in
+customer names still take precedence. Existing orders are not renamed automatically.
+
 ## Reservations
 
 The customer Reservations page uses a turquoise photo hero, lime booking tabs

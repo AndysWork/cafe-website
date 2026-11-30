@@ -192,6 +192,23 @@ describe('My Orders presentation', () => {
     expect(root.querySelector('.admin-controls')).not.toBeNull();
   });
 
+  it('displays customer full names instead of login handles and keeps the legacy fallback', async () => {
+    fixture.destroy();
+    auth.isAdmin.and.returnValue(true);
+    service.getAllOrders.and.returnValue(of([
+      { ...delivered, username: 'asharoy', customerName: 'Asha Roy' },
+      { ...inFlight, username: 'legacy-login' }
+    ]));
+    fixture = TestBed.createComponent(OrdersComponent);
+    component = fixture.componentInstance;
+    await render();
+
+    const names: NodeListOf<HTMLElement> = fixture.nativeElement.querySelectorAll('.meta-user');
+    expect(names[0].textContent).toContain('Asha Roy');
+    expect(names[0].textContent).not.toContain('asharoy');
+    expect(names[1].textContent).toContain('legacy-login');
+  });
+
   it('keeps explicit order-load errors and retry behavior', async () => {
     service.getMyOrders.and.returnValue(throwError(() => ({ error: { error: 'Unable to load orders' } })));
     spyOn(console, 'error');

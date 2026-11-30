@@ -74,6 +74,13 @@ public class User
 
     [BsonElement("lastLoginAt")]
     public DateTime? LastLoginAt { get; set; }
+
+    public string GetDisplayName(string? fallback = null)
+    {
+        var name = string.Join(" ", new[] { FirstName?.Trim(), LastName?.Trim() }
+            .Where(part => !string.IsNullOrWhiteSpace(part)));
+        return name.Length > 0 ? name : fallback ?? Username;
+    }
 }
 
 public class DeliveryAddress

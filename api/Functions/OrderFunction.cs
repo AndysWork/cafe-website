@@ -382,8 +382,9 @@ public class OrderFunction
 
             var plannedOrderId = ObjectId.GenerateNewId().ToString();
 
-            // Get user email
+            // Snapshot the profile name separately from the login identity.
             var user = await _userRepo.GetUserByIdAsync(userId);
+            var customerName = user?.GetDisplayName(username) ?? username;
 
             // Determine payment method and status
             var paymentMethod = orderRequest.PaymentMethod?.ToLower() ?? "cod";
@@ -420,6 +421,7 @@ public class OrderFunction
                 OutletId = outletId,
                 UserId = userId,
                 Username = username,
+                CustomerName = customerName,
                 UserEmail = user?.Email,
                 Items = orderItems,
                 Subtotal = subtotal,
@@ -563,17 +565,17 @@ public class OrderFunction
             {
                 var orderDetails = string.Join("\n", orderItems.Select(item => $"- {item.Name} x{item.Quantity} (₹{item.Total:N2})"));
                 await _outbox.EnqueueAsync("OrderWhatsApp", "Order", createdOrder.Id!,
-                    new { PhoneNumber = orderRequest.PhoneNumber, Username = username, OrderId = createdOrder.Id!, Total = total, OrderDetails = orderDetails });
+                    new { PhoneNumber = orderRequest.PhoneNumber, Username = customerName, OrderId = createdOrder.Id!, Total = total, OrderDetails = orderDetails });
             }
 
             if (!string.IsNullOrEmpty(user?.Email))
             {
                 await _outbox.EnqueueAsync("OrderEmailCustomer", "Order", createdOrder.Id!,
-                    new { Email = user.Email, CustomerName = user.FirstName ?? username, OrderId = createdOrder.Id!, Total = total, OrderItemsJson = orderItemsJson });
+                    new { Email = user.Email, CustomerName = customerName, OrderId = createdOrder.Id!, Total = total, OrderItemsJson = orderItemsJson });
             }
 
             await _outbox.EnqueueAsync("OrderEmailAdmin", "Order", createdOrder.Id!,
-                new { Email = "maataracafekpa@gmail.com", CustomerName = $"Admin (Order by {username})", OrderId = createdOrder.Id!, Total = total, OrderItemsJson = orderItemsJson });
+                new { Email = "maataracafekpa@gmail.com", CustomerName = $"Admin (Order by {customerName})", OrderId = createdOrder.Id!, Total = total, OrderItemsJson = orderItemsJson });
 
             await _outbox.EnqueueAsync("OrderNotificationUser", "Order", createdOrder.Id!,
                 new { UserId = userId, Type = "order_status", Title = "Order Placed Successfully! 🎉",
@@ -2262,7 +2264,7 @@ public class OrderFunction
             if (order != null && !string.IsNullOrEmpty(order.PhoneNumber))
             {
                 await _outbox.EnqueueAsync("StatusUpdateWhatsApp", "Order", id,
-                    new { PhoneNumber = order.PhoneNumber, Username = order.Username ?? "Customer", OrderId = order.Id!, Status = statusRequest.Status });
+                    new { PhoneNumber = order.PhoneNumber, Username = order.CustomerName ?? order.Username ?? "Customer", OrderId = order.Id!, Status = statusRequest.Status });
             }
 
             var shouldSendStatusEmail = string.Equals(nextStatus, "confirmed", StringComparison.OrdinalIgnoreCase)
@@ -2271,7 +2273,7 @@ public class OrderFunction
             if (order != null && !string.IsNullOrEmpty(order.UserEmail) && shouldSendStatusEmail)
             {
                 await _outbox.EnqueueAsync("StatusUpdateEmail", "Order", id,
-                    new { Email = order.UserEmail, Username = order.Username ?? "Customer", OrderId = order.Id!, Status = statusRequest.Status });
+                    new { Email = order.UserEmail, Username = order.CustomerName ?? order.Username ?? "Customer", OrderId = order.Id!, Status = statusRequest.Status });
             }
 
             if (order != null && !string.IsNullOrEmpty(order.UserId))
@@ -3036,7 +3038,7 @@ public class OrderFunction
         if (!string.IsNullOrEmpty(order.PhoneNumber))
         {
             await _outbox.EnqueueAsync("LoyaltyWhatsApp", "Order", order.Id!,
-                new { PhoneNumber = order.PhoneNumber, Username = order.Username ?? "Customer", PointsEarned = pointsToAward, TotalPoints = pointsToAward });
+                new { PhoneNumber = order.PhoneNumber, Username = order.CustomerName ?? order.Username ?? "Customer", PointsEarned = pointsToAward, TotalPoints = pointsToAward });
         }
 
         await _outbox.EnqueueAsync("LoyaltyNotification", "Order", order.Id!,

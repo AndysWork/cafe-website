@@ -232,6 +232,47 @@ public sealed class DineInCustomerAttributionTests
         Assert.Equal(10, LoyaltyHelper.GetDineInPointsToEarn(_session, _savedOrders));
     }
 
+    [Theory]
+    [InlineData(" Asha ", " Roy ", null, "Asha Roy")]
+    [InlineData("Asha", null, null, "Asha")]
+    [InlineData(null, "Roy", null, "Roy")]
+    [InlineData(" ", null, null, "customer-login")]
+    [InlineData("Asha", "Roy", " Guest Name ", "Guest Name")]
+    public async Task CustomerOrderUsesTheProfileNameWithoutChangingAccountOwnership(
+        string? firstName, string? lastName, string? enteredName, string expectedName)
+    {
+        _users.Setup(value => value.GetUserByIdAsync(CustomerId)).ReturnsAsync(new User {
+            Id = CustomerId, Username = "customer-login", FirstName = firstName, LastName = lastName
+        });
+        var response = await _function.PlaceDineInOrder(Request(new CreateOrderRequest {
+            OutletId = OutletId, TableNumber = "T1", CustomerName = enteredName,
+            Items = new() { new() { MenuItemId = MenuItemId, Quantity = 1 } }
+        }, isWaiter: false));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(expectedName, _session!.CustomerName);
+        var order = Assert.Single(_savedOrders);
+        Assert.Equal(expectedName, order.CustomerName);
+        Assert.Equal(CustomerId, order.UserId);
+        Assert.Null(order.WaiterUserId);
+    }
+
+    [Fact]
+    public async Task CustomerSessionStartUsesBothProfileNameParts()
+    {
+        _users.Setup(value => value.GetUserByIdAsync(CustomerId)).ReturnsAsync(new User {
+            Id = CustomerId, Username = "customer-login", FirstName = "Asha", LastName = "Roy"
+        });
+        var response = await _function.StartSession(Request(new StartDineInSessionRequest {
+            OutletId = OutletId, TableNumber = "T1"
+        }, isWaiter: false));
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("Asha Roy", _session!.CustomerName);
+        Assert.Equal(CustomerId, _session.UserId);
+        Assert.Null(_session.WaiterUserId);
+    }
+
     [Fact]
     public async Task ExplicitStaffSessionStartDoesNotRegisterTheWaiterAsCustomer()
     {

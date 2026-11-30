@@ -293,9 +293,9 @@ public class DineInFunction
             var (userId, username, userPhone) = GetOptionalUserInfo(req);
             var isWaiterOrder = RoleHelper.HasAnyRole(
                 AuthorizationHelper.GetRolesFromAuthorizationHeader(req, _auth), RoleHelper.WaiterRoles);
-            var waiterName = isWaiterOrder ? await ResolveWaiterNameAsync(userId, username) : null;
+            var waiterName = isWaiterOrder ? await ResolveUserDisplayNameAsync(userId, username) : null;
             var customerName = !string.IsNullOrWhiteSpace(request.CustomerName)
-                ? request.CustomerName.Trim() : isWaiterOrder ? null : username;
+                ? request.CustomerName.Trim() : isWaiterOrder ? null : await ResolveUserDisplayNameAsync(userId, username);
             var customerPhone = !string.IsNullOrWhiteSpace(request.CustomerPhone)
                 ? request.CustomerPhone.Trim() : isWaiterOrder ? null : userPhone;
 
@@ -426,9 +426,9 @@ public class DineInFunction
                 await badDiscount.WriteAsJsonAsync(new { error = "Choose either Staff Order or Family Order, not both." });
                 return badDiscount;
             }
-            var waiterName = isWaiterOrder ? await ResolveWaiterNameAsync(userId, username) : null;
+            var waiterName = isWaiterOrder ? await ResolveUserDisplayNameAsync(userId, username) : null;
             var customerName = !string.IsNullOrWhiteSpace(orderRequest.CustomerName)
-                ? orderRequest.CustomerName.Trim() : isWaiterOrder ? null : username;
+                ? orderRequest.CustomerName.Trim() : isWaiterOrder ? null : await ResolveUserDisplayNameAsync(userId, username);
             var table = await _tableRepo.GetByNumberAsync(outletId, tableNumber);
             if (isWaiterOrder)
             {
@@ -2678,12 +2678,10 @@ public class DineInFunction
         return outlets.FirstOrDefault()?.Id;
     }
 
-    private async Task<string?> ResolveWaiterNameAsync(string? userId, string? username)
+    private async Task<string?> ResolveUserDisplayNameAsync(string? userId, string? username)
     {
         var user = !string.IsNullOrWhiteSpace(userId) ? await _userRepo.GetUserByIdAsync(userId) : null;
-        var name = string.Join(" ", new[] { user?.FirstName, user?.LastName }
-            .Where(part => !string.IsNullOrWhiteSpace(part))).Trim();
-        return string.IsNullOrWhiteSpace(name) ? username : name;
+        return user?.GetDisplayName(username) ?? username;
     }
 
     private (string? userId, string? username, string? phone) GetOptionalUserInfo(HttpRequestData req)

@@ -363,7 +363,7 @@
               <div class="order-meta">
                 <span class="meta-date">{{ formatDate(order.createdAt) }}</span>
                 <span *ngIf="isAdmin" class="meta-user"
-                  >· {{ order.username }}</span
+                  >· {{ order.customerName || order.username }}</span
                 >
                 <span *ngIf="order.dineInSessionId" class="meta-session-tag"
                   >· Dine-In Tab</span
