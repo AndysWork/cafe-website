@@ -271,24 +271,13 @@ namespace Cafe.Api.Functions
         }
 
         private static bool HasValidNutrition(RecipeNutrition? nutrition) =>
-            nutrition == null ||
-            (nutrition.Calories.GetValueOrDefault() >= 0 &&
-             nutrition.ProteinGrams.GetValueOrDefault() >= 0 &&
-             nutrition.CarbohydratesGrams.GetValueOrDefault() >= 0 &&
-             nutrition.FatGrams.GetValueOrDefault() >= 0);
+            nutrition == null || nutrition.IsValid();
 
         private static bool HasValidPricingAssumptions(RecipePricingAssumptions? assumptions) =>
-            assumptions == null ||
-            (IsValidPercentage(assumptions.TargetMarginPercentage) &&
-             IsValidPlatform(assumptions.Zomato) && IsValidPlatform(assumptions.Swiggy) &&
-             IsValidPlatform(assumptions.Aggregator));
+            assumptions == null || assumptions.IsValid();
 
         private static bool IsValidPercentage(decimal? value) => value == null || (value >= 0 && value < 100);
         private static bool IsValidThreshold(decimal? value) => value == null || (value >= 0 && value <= 100);
-
-        private static bool IsValidPlatform(PlatformPricingAssumptions? platform) =>
-            platform == null || (IsValidPercentage(platform.DeductionPercentage) &&
-                                 platform.FixedDeduction.GetValueOrDefault() >= 0);
 
         // PUT: /api/recipes/{id}
         [Function("UpdateRecipe")]

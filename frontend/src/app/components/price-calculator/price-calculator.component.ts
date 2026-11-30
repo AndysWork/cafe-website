@@ -1,7 +1,7 @@
 import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Subject, Subscription, finalize, takeUntil } from 'rxjs';
 import { distinctUntilChanged } from 'rxjs/operators';
@@ -21,6 +21,7 @@ import {
   PriceCalculation,
   RecipePricingAssumptions,
   RecipeSettings,
+  RECIPE_NUTRIENTS,
   FrozenItem,
   INGREDIENT_CATEGORIES,
   MEASUREMENT_UNITS
@@ -50,11 +51,12 @@ interface SavedRecipeRow {
 @Component({
   selector: 'app-price-calculator',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, RouterLink],
   templateUrl: './price-calculator.component.html',
   styleUrls: ['./price-calculator.component.scss']
 })
 export class PriceCalculatorComponent implements OnInit, OnDestroy {
+  readonly nutrients = RECIPE_NUTRIENTS;
   private readonly route = inject(ActivatedRoute);
   private readonly studio = inject(AiRecipeStudioService);
   private studioHandoffSubscription?: Subscription;
@@ -1461,6 +1463,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     this.currentRecipe = {
       ...recipe,
       id: recipe.outletId === outletId ? recipe.id : undefined,
+      studioSource: recipe.outletId === outletId ? recipe.studioSource : undefined,
       outletId: outletId || undefined,
       dietaryType: this.normalizeDietaryType(recipe.dietaryType),
       ingredients: recipe.ingredients.map(ingredient => ({ ...ingredient })),
@@ -1768,6 +1771,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     delete copiedRecipe.id;
     delete copiedRecipe.menuItemId;
     delete copiedRecipe.priceForecast;
+    delete copiedRecipe.studioSource;
     copiedRecipe.menuItemName = copiedRecipe.menuItemName + ' (Copy)';
 
     // Set as current recipe
@@ -1827,6 +1831,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
     };
 
     this.currentRecipe.ingredients.push(usage);
+    this.markStudioRecipeChanged();
 
     // Reset form
     this.selectedIngredient = null;
@@ -1841,12 +1846,19 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
 
   removeIngredientFromRecipe(index: number): void {
     this.currentRecipe.ingredients.splice(index, 1);
+    this.markStudioRecipeChanged();
     this.calculatePrice();
   }
 
   canEditRecipeIngredient(ingredient: IngredientUsage): boolean {
     return ['kg', 'gm', 'g', 'ml', 'ltr', 'l', 'pc', 'pcs', 'dozen']
       .includes((ingredient.priceUnit || '').trim().toLowerCase());
+  }
+
+  markStudioRecipeChanged(): void {
+    if (this.currentRecipe.studioSource) {
+      this.currentRecipe.studioSource = { ...this.currentRecipe.studioSource, nutritionStale: true, sopStale: true };
+    }
   }
 
   recipeNeedsPricing(recipe: MenuItemRecipe): boolean {
@@ -1856,7 +1868,7 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
 
   get recipePricingError(): string | null {
     return this.recipeNeedsPricing(this.currentRecipe)
-      ? 'Ingredients marked Needs pricing must be linked and priced before totals and recommendations are available. You can still save this recipe.'
+      ? 'Enter valid prices or map ingredients marked Needs pricing before totals and recommendations are available. You can still save this recipe.'
       : null;
   }
 
@@ -1869,9 +1881,11 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
       this.uiStore.warning('Choose an ingredient to link this recipe line.');
       return;
     }
+    if (ingredient.ingredientName !== linked.name) this.markStudioRecipeChanged();
     Object.assign(ingredient, {
       ingredientId: linked.id, ingredientName: linked.name,
-      unitPrice: linked.marketPrice, priceUnit: linked.unit, totalCost: null, needsPricing: true
+      unitPrice: linked.marketPrice, priceUnit: linked.unit, totalCost: null, needsPricing: true,
+      priceSource: 'local'
     });
     try {
       ingredient.totalCost = this.priceCalculatorService.calculateIngredientCost(ingredient.quantity, ingredient.unit, linked);
@@ -1909,9 +1923,10 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
         marketPrice: unitPrice,
         unit: ingredient.priceUnit || ''
       });
+      if (quantity !== ingredient.quantity || unit !== ingredient.unit) this.markStudioRecipeChanged();
       Object.assign(ingredient, {
-        quantity, unit, unitPrice, totalCost, needsPricing: !ingredient.ingredientId,
-        pricingWarning: !ingredient.ingredientId ? 'Link this ingredient before using its cost.' : undefined
+        quantity, unit, unitPrice, totalCost, needsPricing: false, pricingWarning: undefined,
+        ...(field === 'unitPrice' ? { priceSource: 'manual' } : {})
       });
       this.calculatePrice();
     } catch (error) {
@@ -2015,9 +2030,9 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
 
     const nutrition = this.currentRecipe.nutrition;
     if (nutrition && Object.values(nutrition).some(value =>
-      value !== null && value !== undefined && (!Number.isFinite(value) || value < 0)
+      value !== null && value !== undefined && (!Number.isFinite(value) || value < 0 || value > 100000)
     )) {
-      this.uiStore.warning('Nutrition values must be non-negative numbers.');
+      this.uiStore.warning('Nutrition values must be numbers from 0 to 100000.');
       return;
     }
 
@@ -2083,12 +2098,15 @@ export class PriceCalculatorComponent implements OnInit, OnDestroy {
             this.currentRecipe.pricingAssumptions = savedAssumptions;
             this.showAlert('Recipe saved, but pricing assumptions were not saved by the API. Update or restart the API and save again.', 'error');
           } else {
-            this.showAlert('Recipe saved. Live menu prices were not changed.', 'success');
+            this.showAlert(savedRecipe.studioSource
+              ? 'Recipe saved in Saved Recipes and My AI Recipes. Live menu prices were not changed.'
+              : 'Recipe saved. Live menu prices were not changed.', 'success');
           }
         },
         error: (err) => {
           console.error('Error saving recipe:', err);
-          this.showAlert('Failed to save recipe', 'error');
+          this.showAlert(err instanceof HttpErrorResponse && typeof err.error?.error === 'string'
+            ? err.error.error : 'Failed to save recipe. Retry to finish saving both Calculator and Studio.', 'error');
         }
       });
   }

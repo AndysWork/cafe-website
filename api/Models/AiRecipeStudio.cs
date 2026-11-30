@@ -47,6 +47,7 @@ public sealed class AiRecipeIngredient
     public string Name { get; set; } = "";
     public decimal Quantity { get; set; }
     public string Unit { get; set; } = "";
+    public decimal? EstimatedUnitPrice { get; set; }
 }
 
 public sealed class AiRecipeSubstitution
@@ -58,6 +59,7 @@ public sealed class AiRecipeSubstitution
 
 public sealed class AiRecipeLine
 {
+    public string PriceSource { get; set; } = "local";
     public string? IngredientId { get; set; }
     public string Name { get; set; } = "";
     public decimal Quantity { get; set; }
@@ -74,6 +76,7 @@ public sealed record AiRecipeChannel(string Channel, decimal? SellingPrice, deci
 
 public sealed class AiRecipeEstimate
 {
+    public decimal CalculatorOverheadCost { get; set; }
     public List<AiRecipeLine> Lines { get; set; } = [];
     public decimal? IngredientCost { get; set; }
     public decimal? WastageCost { get; set; }
@@ -108,6 +111,8 @@ public sealed class AiRecipeSession
     public string? ImageThumbnailUrl { get; set; }
     [BsonIgnoreIfNull]
     public RecipeSopResponse? Sop { get; set; }
+    public bool NutritionStale { get; set; }
+    public bool SopStale { get; set; }
 }
 
 public sealed class RecipeStudioSource
@@ -116,6 +121,8 @@ public sealed class RecipeStudioSource
     public string Model { get; set; } = "";
     public AiRecipeRequest Request { get; set; } = new();
     public AiRecipeContent Recipe { get; set; } = new();
+    public bool NutritionStale { get; set; }
+    public bool SopStale { get; set; }
 }
 
 /// <summary>Human confirmation required before saving an approved recipe.</summary>
@@ -138,11 +145,11 @@ public sealed record AiRecipeConfigurationResponse(RecipeSettings Settings, bool
 public sealed record AiRecipeSessionResponse(string Id, string Status, string? RecipeId,
     DateTimeOffset CreatedAt, string Model, long GenerationMilliseconds, AiRecipeRequest Request,
     AiRecipeContent Recipe, AiRecipeEstimate Estimate, string? ImageUrl, string? ImageThumbnailUrl,
-    RecipeSopResponse? Sop = null)
+    RecipeSopResponse? Sop = null, bool NutritionStale = false, bool SopStale = false)
 {
     public static AiRecipeSessionResponse From(AiRecipeSession session) =>
         new(session.Id, session.Status, session.RecipeId,
             new DateTimeOffset(DateTime.SpecifyKind(session.CreatedAt, DateTimeKind.Utc)), session.Model,
             session.GenerationMilliseconds, session.Request, session.Recipe, session.Estimate,
-            session.ImageUrl, session.ImageThumbnailUrl, session.Sop);
+            session.ImageUrl, session.ImageThumbnailUrl, session.Sop, session.NutritionStale, session.SopStale);
 }

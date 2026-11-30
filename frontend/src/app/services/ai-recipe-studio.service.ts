@@ -56,6 +56,7 @@ export interface RecipeSop {
 }
 
 export interface AiRecipeLine {
+  priceSource?: 'model' | 'local' | 'manual';
   ingredientId?: string;
   name: string;
   quantity: number;
@@ -88,6 +89,8 @@ export interface AiRecipeSession {
   imageUrl?: string;
   imageThumbnailUrl?: string;
   sop?: RecipeSop;
+  nutritionStale?: boolean;
+  sopStale?: boolean;
   recipe: {
     name: string;
     description: string;
@@ -96,13 +99,14 @@ export interface AiRecipeSession {
     preparationMinutes: number;
     confidence: number;
     tags: string[];
-    ingredients: { name: string; quantity: number; unit: string }[];
+    ingredients: { name: string; quantity: number; unit: string; estimatedUnitPrice?: number | null }[];
     steps: string[];
     allergens: string[];
     substitutions: { ingredient: string; replacement: string; reason: string }[];
     nutrition: NonNullable<MenuItemRecipe['nutrition']>;
   };
   estimate: {
+    calculatorOverheadCost?: number;
     lines: AiRecipeLine[];
     ingredientCost: number | null;
     wastageCost: number | null;
@@ -150,6 +154,10 @@ export class AiRecipeStudioService {
 
   calculator(id: string): Observable<MenuItemRecipe> {
     return this.http.get<MenuItemRecipe>(`${this.url}/${encodeURIComponent(id)}/calculator`);
+  }
+
+  refreshNutrition(id: string): Observable<AiRecipeSession> {
+    return this.http.post<AiRecipeSession>(`${this.url}/${encodeURIComponent(id)}/nutrition`, {});
   }
 
   generateSop(id: string, request: RecipeSopRequest): Observable<RecipeSop> {

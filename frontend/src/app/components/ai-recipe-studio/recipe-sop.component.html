@@ -10,6 +10,7 @@
       <button type="button" aria-label="Close SOP" (click)="close()" [disabled]="busy">×</button>
     </header>
     <p class="error" role="alert" *ngIf="error">{{ error }}</p>
+    <p class="error" role="status" *ngIf="session.sopStale">Outdated SOP: the saved recipe has changed. Regenerate and review both languages before kitchen use.</p>
     <form *ngIf="editing" (ngSubmit)="generate()">
       <p>Ingredients, quantities and original preparation steps stay unchanged. Confirm missing oven settings; AI will not invent them.</p>
       <fieldset [disabled]="busy">
@@ -63,6 +64,7 @@
       </div>
       <p class="hint">Choose “Save as PDF” in the print dialog. Review both languages before kitchen use.</p>
       <article #sopDocument class="sop-document">
+        <p *ngIf="session.sopStale"><strong>OUTDATED SOP - regenerate for the current recipe before use.</strong></p>
         <h1>{{ sop.recipeNameEnglish }}<br><span lang="bn">{{ sop.recipeNameBengali }}</span></h1>
         <p class="document-meta">Saved {{ sop.generatedAt | date:'medium' }} · {{ sop.model }}</p>
         <div class="language-pair">

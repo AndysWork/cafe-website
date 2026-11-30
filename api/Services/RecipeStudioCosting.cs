@@ -4,6 +4,37 @@ namespace Cafe.Api.Services;
 
 public static class RecipeStudioCosting
 {
+    public static AiRecipeEstimate EstimateModel(AiRecipeContent recipe, AiRecipeRequest request,
+        IReadOnlyList<Inventory> inventory, RecipeSettings settings)
+    {
+        var estimate = new AiRecipeEstimate();
+        foreach (var item in recipe.Ingredients)
+        {
+            if (item.EstimatedUnitPrice is null or < 0 or > 100000)
+                throw new RecipeStudioException(502, $"AI did not provide a valid estimated price for {item.Name}.");
+            estimate.Lines.Add(new AiRecipeLine
+            {
+                Name = item.Name, Quantity = item.Quantity, Unit = item.Unit, PriceUnit = item.Unit,
+                UnitPrice = item.EstimatedUnitPrice, Cost = Round(item.Quantity * item.EstimatedUnitPrice.Value),
+                PriceSource = "model",
+                InStock = HasStock(item.Name, item.Quantity * request.Servings, item.Unit, inventory)
+            });
+        }
+        estimate.IngredientCost = estimate.Lines.Sum(line => line.Cost!.Value);
+        estimate.WastageCost = Round(estimate.IngredientCost.Value * request.WastagePercentage / 100);
+        estimate.DirectCost = estimate.IngredientCost + estimate.WastageCost + request.PackagingCost +
+            request.FuelCost + request.OtherDirectCost;
+        ApplyPricing(estimate, request, settings);
+        return estimate;
+    }
+
+    public static bool HasStock(string name, decimal quantity, string unit, IReadOnlyList<Inventory> inventory) =>
+        inventory.Any(stock => stock.IsActive && stock.IngredientName.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+            (!stock.ExpiryDate.HasValue || stock.ExpiryDate.Value.Date >= MongoService.GetIstNow().Date) &&
+            (stock.Unit == unit || (new[] { "gm", "kg" }.Contains(stock.Unit) && new[] { "gm", "kg" }.Contains(unit)) ||
+                (new[] { "ml", "ltr" }.Contains(stock.Unit) && new[] { "ml", "ltr" }.Contains(unit))) &&
+            stock.CurrentStock >= ConvertQuantity(quantity, unit, stock.Unit));
+
     public static decimal ConvertQuantity(decimal quantity, string from, string to)
     {
         static (string Dimension, decimal Factor) Unit(string unit) => unit.Trim().ToLowerInvariant() switch
@@ -91,6 +122,8 @@ public static class RecipeStudioCosting
         result.OpexError = null;
         result.UsesExpectedOpex = false;
         result.Warnings.Clear();
+        if (result.Lines.Any(line => line.PriceSource == "model"))
+            result.Warnings.Add("AI-estimated INR prices from model knowledge, not live quotes. Review or map ingredients in Recipe Calculator.");
         result.Channels =
         [
             Channel("Dine-in / Direct", result.DirectCost, request.CafeTargetMargin ?? settings.CafeTargetMargin, 0, settings.OpexThreshold),

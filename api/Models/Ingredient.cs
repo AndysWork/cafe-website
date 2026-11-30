@@ -63,6 +63,7 @@ namespace Cafe.Api.Models
 
     public class IngredientUsage
     {
+        public string? PriceSource { get; set; }
         [BsonElement("ingredientId")]
         public required string IngredientId { get; set; }
 
@@ -229,6 +230,24 @@ namespace Cafe.Api.Models
 
         [BsonElement("fatGrams")]
         public decimal? FatGrams { get; set; }
+
+        public decimal? FibreGrams { get; set; }
+        public decimal? SugarGrams { get; set; }
+        public decimal? SaturatedFatGrams { get; set; }
+        public decimal? SodiumMg { get; set; }
+        public decimal? CholesterolMg { get; set; }
+        public decimal? CalciumMg { get; set; }
+        public decimal? IronMg { get; set; }
+        public decimal? PotassiumMg { get; set; }
+        public decimal? VitaminAMcg { get; set; }
+        public decimal? VitaminCMg { get; set; }
+        public decimal? VitaminDMcg { get; set; }
+        public decimal? VitaminB12Mcg { get; set; }
+
+        public bool IsValid() => new[] { Calories, ProteinGrams, CarbohydratesGrams, FatGrams,
+            FibreGrams, SugarGrams, SaturatedFatGrams, SodiumMg, CholesterolMg, CalciumMg,
+            IronMg, PotassiumMg, VitaminAMcg, VitaminCMg, VitaminDMcg, VitaminB12Mcg }
+            .All(value => value == null || value is >= 0 and <= 100000);
     }
 
     public class PlatformPricingAssumptions
@@ -253,6 +272,12 @@ namespace Cafe.Api.Models
 
         [BsonElement("aggregator")]
         public PlatformPricingAssumptions? Aggregator { get; set; }
+
+        public bool IsValid() =>
+            (TargetMarginPercentage == null || TargetMarginPercentage is >= 0 and < 100) &&
+            new[] { Zomato, Swiggy, Aggregator }.All(platform => platform == null ||
+                ((platform.DeductionPercentage == null || platform.DeductionPercentage is >= 0 and < 100) &&
+                 platform.FixedDeduction.GetValueOrDefault() >= 0));
     }
 
     public class RecipeSettings

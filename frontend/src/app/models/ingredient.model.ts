@@ -45,6 +45,7 @@ export interface PriceUpdateSettings {
 }
 
 export interface IngredientUsage {
+  priceSource?: 'model' | 'local' | 'manual';
   ingredientId: string;
   ingredientName: string;
   quantity: number; // Amount used
@@ -84,7 +85,8 @@ export interface MenuItemRecipe {
   imageUrl?: string;
   imageThumbnailUrl?: string;
   studioDirectCosts?: { packagingCost: number; fuelCost: number; otherCost: number };
-  studioSource?: { sessionId: string; model: string; request: AiRecipeRequest; recipe: AiRecipeSession['recipe'] };
+  studioSource?: { sessionId: string; model: string; request: AiRecipeRequest; recipe: AiRecipeSession['recipe'];
+    nutritionStale?: boolean; sopStale?: boolean };
   dietaryType?: 'veg' | 'non-veg' | 'egg' | 'vegan' | string;
   ingredients: IngredientUsage[];
   overheadCosts: {
@@ -107,6 +109,18 @@ export interface MenuItemRecipe {
     proteinGrams?: number | null;
     carbohydratesGrams?: number | null;
     fatGrams?: number | null;
+    fibreGrams?: number | null;
+    sugarGrams?: number | null;
+    saturatedFatGrams?: number | null;
+    sodiumMg?: number | null;
+    cholesterolMg?: number | null;
+    calciumMg?: number | null;
+    ironMg?: number | null;
+    potassiumMg?: number | null;
+    vitaminAMcg?: number | null;
+    vitaminCMg?: number | null;
+    vitaminDMcg?: number | null;
+    vitaminB12Mcg?: number | null;
   };
   pricingAssumptions?: RecipePricingAssumptions;
   oilUsage?: {
@@ -149,6 +163,27 @@ export interface MenuItemRecipe {
   createdAt?: Date;
   updatedAt?: Date;
 }
+
+export const RECIPE_NUTRIENTS: ReadonlyArray<{
+  key: keyof NonNullable<MenuItemRecipe['nutrition']>; label: string; unit: string;
+}> = [
+  { key: 'calories', label: 'Calories', unit: 'kcal' },
+  { key: 'proteinGrams', label: 'Protein', unit: 'g' },
+  { key: 'carbohydratesGrams', label: 'Carbohydrates', unit: 'g' },
+  { key: 'fatGrams', label: 'Fat', unit: 'g' },
+  { key: 'fibreGrams', label: 'Fibre', unit: 'g' },
+  { key: 'sugarGrams', label: 'Sugar', unit: 'g' },
+  { key: 'saturatedFatGrams', label: 'Saturated fat', unit: 'g' },
+  { key: 'sodiumMg', label: 'Sodium', unit: 'mg' },
+  { key: 'cholesterolMg', label: 'Cholesterol', unit: 'mg' },
+  { key: 'calciumMg', label: 'Calcium', unit: 'mg' },
+  { key: 'ironMg', label: 'Iron', unit: 'mg' },
+  { key: 'potassiumMg', label: 'Potassium', unit: 'mg' },
+  { key: 'vitaminAMcg', label: 'Vitamin A', unit: 'mcg' },
+  { key: 'vitaminCMg', label: 'Vitamin C', unit: 'mg' },
+  { key: 'vitaminDMcg', label: 'Vitamin D', unit: 'mcg' },
+  { key: 'vitaminB12Mcg', label: 'Vitamin B12', unit: 'mcg' }
+];
 
 export interface PriceCalculation {
   recipeId: string;

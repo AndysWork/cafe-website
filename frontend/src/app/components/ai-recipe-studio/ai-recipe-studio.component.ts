@@ -1,7 +1,7 @@
 import { Component, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, Subject, distinctUntilChanged, finalize, forkJoin, map, merge, takeUntil, tap } from 'rxjs';
 import { AiRecipeConfiguration, AiRecipeRequest, AiRecipeSession, AiRecipeStudioService } from '../../services/ai-recipe-studio.service';
@@ -9,6 +9,7 @@ import { MenuCategory, MenuItem, MenuService, MenuSubCategory } from '../../serv
 import { OutletService } from '../../services/outlet.service';
 import { UIStore } from '../../store/ui.store';
 import { RecipeSopComponent } from './recipe-sop.component';
+import { RECIPE_NUTRIENTS } from '../../models/ingredient.model';
 
 @Component({
   selector: 'app-ai-recipe-studio',
@@ -23,6 +24,8 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
   private readonly menu = inject(MenuService);
   private readonly ui = inject(UIStore);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  readonly nutrients = RECIPE_NUTRIENTS;
   private readonly destroy$ = new Subject<void>();
   private readonly outletChange$ = new Subject<void>();
   private readonly cancel$ = merge(this.destroy$, this.outletChange$);
@@ -34,7 +37,7 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
   outletId: string | null = null;
   outletName = 'Maa Tara Cafe';
   loading = false;
-  busy: 'generate' | 'save' | 'approve' | 'image' | 'open' | null = null;
+  busy: 'generate' | 'save' | 'approve' | 'image' | 'open' | 'nutrition' | null = null;
   error: string | null = null;
   menuImages: MenuItem[] = [];
   menuItems: MenuItem[] = [];
@@ -110,6 +113,8 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
           this.categories = result.categories;
           this.subCategories = result.subCategories;
           this.menuImages = result.menu.filter(item => !!item.imageUrl);
+          const recipeId = this.route.snapshot.queryParamMap.get('recipe');
+          if (recipeId) this.reopen(recipeId);
         },
         error: error => this.fail(error, 'Unable to load Studio settings. Check that the updated API is running.')
       });
@@ -197,6 +202,11 @@ export class AiRecipeStudioComponent implements OnInit, OnDestroy {
   saveDraft(): void {
     if (!this.session || this.busy || this.session.status === 'approved') return;
     this.run(this.api.draft(this.session.id), 'save', 'Recipe draft saved.');
+  }
+
+  refreshNutrition(): void {
+    if (!this.session || this.busy || !this.configuration?.aiConfigured) return;
+    this.run(this.api.refreshNutrition(this.session.id), 'nutrition', 'Estimated nutrition updated for the saved recipe. Prices and ingredients are unchanged.');
   }
 
   approve(): void {

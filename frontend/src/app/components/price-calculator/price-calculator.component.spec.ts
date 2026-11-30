@@ -1,8 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { ActivatedRoute, convertToParamMap } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { of, ReplaySubject, Subject, throwError } from 'rxjs';
-import { Ingredient } from '../../models/ingredient.model';
+import { Ingredient, MenuItemRecipe } from '../../models/ingredient.model';
 import { Outlet } from '../../models/outlet.model';
 import { FrozenItemService } from '../../services/frozen-item.service';
 import { Inventory, InventoryService } from '../../services/inventory.service';
@@ -39,9 +39,10 @@ describe('recipe cost calculation', () => {
     TestBed.configureTestingModule({
       imports: [PriceCalculatorComponent],
       providers: [
+        provideRouter([]),
         { provide: ActivatedRoute, useValue: { snapshot: routeSnapshot } },
         { provide: AiRecipeStudioService, useValue: studio },
-        { provide: HttpClient, useValue: { get: () => of([]) } },
+        { provide: HttpClient, useValue: { get: () => of([]), put: jasmine.createSpy('put') } },
         { provide: OutletService, useValue: { getSelectedOutletId: () => 'recipe-cost-test', selectedOutlet$: outletChanges } },
         { provide: UIStore, useValue: { warning: warnings } },
         { provide: InventoryService, useValue: {} },
@@ -109,6 +110,85 @@ describe('recipe cost calculation', () => {
   afterEach(() => {
     localStorage.removeItem('cafe_ingredients_recipe-cost-test');
     localStorage.removeItem('cafe_recipes_recipe-cost-test');
+  });
+
+  const studioSource = (): NonNullable<MenuItemRecipe['studioSource']> => ({
+    sessionId: 'studio-one', model: 'test',
+    request: {
+      concept: '', cuisine: '', category: '', servings: 1, yieldUnit: 'Plate', cafeTargetMargin: 40,
+      dietaryTags: [], useInventory: false, maxPrepMinutes: 20, cookingMethod: 'Grill', equipment: [],
+      wastagePercentage: 3, packagingCost: 0, fuelCost: 0, otherDirectCost: 0
+    },
+    recipe: {
+      name: 'Paneer', description: '', dietaryType: 'veg', yieldDescription: 'One plate', preparationMinutes: 15,
+      confidence: 80, tags: [], ingredients: [], steps: [], allergens: [], substitutions: [], nutrition: {}
+    }
+  });
+
+  it('keeps unmapped model prices editable and optional mapping replaces the estimate', () => {
+    component.currentRecipe.studioSource = studioSource();
+    component.currentRecipe.ingredients = [{
+      ingredientId: '', ingredientName: 'Paneer', quantity: 100, unit: 'gm',
+      unitPrice: 0.4, priceUnit: 'gm', totalCost: 40, priceSource: 'model'
+    }];
+    const price = document.createElement('input');
+    price.value = '0.5';
+    price.addEventListener('change', event => component.updateRecipeIngredient(0, 'unitPrice', event));
+    price.dispatchEvent(new Event('change'));
+    const line = component.currentRecipe.ingredients[0];
+    expect(line.totalCost).toBe(50);
+    expect(line.needsPricing).toBeFalse();
+    expect(line.priceSource).toBe('manual');
+    expect(component.recipeNeedsPricing(component.currentRecipe)).toBeFalse();
+    expect(component.currentRecipe.studioSource.nutritionStale).toBeFalsy();
+    component.ingredients = [{ ...ingredient('kg', 400), id: 'paneer', name: 'Paneer' }];
+    const select = document.createElement('select');
+    select.add(new Option('Paneer', 'paneer'));
+    select.value = 'paneer';
+    select.addEventListener('change', event => component.resolveRecipeIngredient(0, event));
+    select.dispatchEvent(new Event('change'));
+    expect(line.ingredientId).toBe('paneer');
+    expect(line.priceSource).toBe('local');
+    expect(line.priceUnit).toBe('kg');
+    expect(line.totalCost).toBe(40);
+    const quantity = document.createElement('input');
+    quantity.value = '150';
+    quantity.addEventListener('change', event => component.updateRecipeIngredient(0, 'quantity', event));
+    quantity.dispatchEvent(new Event('change'));
+    expect(line.totalCost).toBe(60);
+    expect(component.currentRecipe.studioSource.nutritionStale).toBeTrue();
+    expect(component.currentRecipe.studioSource.sopStale).toBeTrue();
+  });
+
+  it('routes linked saves through Studio, upserts returned identity and propagates synchronization failures', () => {
+    const recipe = { ...component.currentRecipe, studioSource: studioSource() };
+    const saved = { ...recipe, id: 'stable-id' };
+    const http = TestBed.inject(HttpClient);
+    const put = http.put as jasmine.Spy;
+    put.and.returnValue(of(saved));
+    service.saveRecipe(recipe).subscribe(result => expect(result.id).toBe('stable-id'));
+    service.saveRecipe(saved).subscribe();
+    expect(put.calls.first().args[0]).toContain('/ai-recipes/studio-one/calculator');
+    const cached: MenuItemRecipe[] = JSON.parse(localStorage.getItem('cafe_recipes_recipe-cost-test')!);
+    expect(cached.filter(item => item.id === 'stable-id').length).toBe(1);
+    put.and.returnValue(throwError(() => new HttpErrorResponse({ status: 503, error: { error: 'Sync failed' } })));
+    let status = 0;
+    service.saveRecipe(saved).subscribe({ error: error => { status = error.status; } });
+    expect(status).toBe(503);
+    expect(localStorage.getItem('cafe_recipes_recipe-cost-test')).toBe(JSON.stringify(cached));
+  });
+
+  it('detaches duplicated and cross-outlet recipes from their original Studio entry', () => {
+    const recipe = { ...component.currentRecipe, id: 'original', outletId: 'recipe-cost-test',
+      menuItemName: 'Original', studioSource: studioSource() };
+    spyOn(component, 'showAlert');
+    component.duplicateSavedRecipe(recipe);
+    expect(component.currentRecipe.id).toBeUndefined();
+    expect(component.currentRecipe.studioSource).toBeUndefined();
+    component.loadRecipe({ ...recipe, outletId: 'other-outlet' });
+    expect(component.currentRecipe.id).toBeUndefined();
+    expect(component.currentRecipe.studioSource).toBeUndefined();
+    expect(recipe.studioSource.sessionId).toBe('studio-one');
   });
 
   it('shows accurate stock summaries, unknown matches and filters without changing calculator ingredients', () => {
@@ -580,7 +660,7 @@ describe('recipe cost calculation', () => {
     const save = spyOn(service, 'saveRecipe');
     component.saveCurrentRecipe();
     expect(save).not.toHaveBeenCalled();
-    expect(warnings).toHaveBeenCalledWith('Nutrition values must be non-negative numbers.');
+    expect(warnings).toHaveBeenCalledWith('Nutrition values must be numbers from 0 to 100000.');
   });
 
   it('keeps the selected menu item ID when saving a recipe with duplicate menu names', () => {

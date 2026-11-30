@@ -46,7 +46,7 @@ public sealed class AiRecipeStudioFunction(IAiRecipeStudioService studio, IRecip
         Run(req, ct, async (outlet, _) => await sops.GetAsync(outlet, id, ct));
 
     [Function("GenerateAiRecipe")]
-    [OpenApiOperation("GenerateAiRecipe", ["AI Recipe Studio"], Summary = "Generate and store a recipe with local costing")]
+    [OpenApiOperation("GenerateAiRecipe", ["AI Recipe Studio"], Summary = "Generate a recipe with model-estimated INR prices and nutrition")]
     [OpenApiSecurity("Bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
     [OpenApiRequestBody("application/json", typeof(AiRecipeRequest), Required = true)]
     [OpenApiResponseWithBody(HttpStatusCode.Created, "application/json", typeof(AiRecipeSessionResponse))]
@@ -106,6 +106,30 @@ public sealed class AiRecipeStudioFunction(IAiRecipeStudioService studio, IRecip
         [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "ai-recipes/{id}/calculator")] HttpRequestData req, string id, CancellationToken ct) =>
         Run(req, ct, async (outlet, _) => await studio.CalculatorAsync(outlet, id, ct));
 
+    [Function("SaveAiRecipeFromCalculator")]
+    [OpenApiOperation("SaveAiRecipeFromCalculator", ["AI Recipe Studio"], Summary = "Save Calculator corrections to the same Studio recipe and Saved Recipes")]
+    [OpenApiSecurity("Bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiRequestBody("application/json", typeof(MenuItemRecipe), Required = true)]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(MenuItemRecipe))]
+    [OpenApiResponseWithoutBody(HttpStatusCode.BadRequest, Description = "Invalid recipe")]
+    [OpenApiResponseWithoutBody(HttpStatusCode.NotFound, Description = "Studio entry not found in this outlet")]
+    [OpenApiResponseWithoutBody(HttpStatusCode.Conflict, Description = "Recipe identity or name conflict")]
+    public Task<HttpResponseData> SaveCalculator(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "put", Route = "ai-recipes/{id}/calculator")] HttpRequestData req,
+        string id, CancellationToken ct) =>
+        Run(req, ct, async (outlet, _) => await studio.SaveCalculatorAsync(outlet, id, await ReadBody<MenuItemRecipe>(req, ct), ct));
+
+    [Function("RefreshAiRecipeNutrition")]
+    [OpenApiOperation("RefreshAiRecipeNutrition", ["AI Recipe Studio"], Summary = "Explicitly regenerate estimated nutrition for the current saved recipe without changing costs or ingredients")]
+    [OpenApiSecurity("Bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(AiRecipeSessionResponse))]
+    [OpenApiResponseWithoutBody(HttpStatusCode.NotFound, Description = "Studio entry not found in this outlet")]
+    [OpenApiResponseWithoutBody(HttpStatusCode.BadGateway, Description = "Invalid provider response")]
+    public Task<HttpResponseData> RefreshNutrition(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "ai-recipes/{id}/nutrition")] HttpRequestData req,
+        string id, CancellationToken ct) =>
+        Run(req, ct, async (outlet, _) => AiRecipeSessionResponse.From(await studio.RefreshNutritionAsync(outlet, id, ct)));
+
     [Function("ApproveAiRecipe")]
     [OpenApiOperation("ApproveAiRecipe", ["AI Recipe Studio"], Summary = "Save a reviewed recipe; never publish a menu item or price")]
     [OpenApiSecurity("Bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
@@ -163,7 +187,7 @@ public sealed class AiRecipeStudioFunction(IAiRecipeStudioService studio, IRecip
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (RecipeStudioException ex)
         {
-            logger.LogWarning("AI Recipe Studio request rejected: {Reason}", ex.Message);
+            logger.LogWarning(ex, "AI Recipe Studio request rejected: {Reason}", ex.Message);
             return await Error(req, (HttpStatusCode)ex.StatusCode, ex.Message, ct);
         }
         catch (JsonException)

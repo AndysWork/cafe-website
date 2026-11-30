@@ -50,7 +50,7 @@ describe('AI Recipe Studio', () => {
   });
 
   beforeEach(async () => {
-    api = jasmine.createSpyObj<AiRecipeStudioService>('Studio', ['configuration', 'generate', 'get', 'list', 'delete', 'draft', 'approve', 'uploadImage', 'useMenuImage', 'generateSop', 'getSop']);
+    api = jasmine.createSpyObj<AiRecipeStudioService>('Studio', ['configuration', 'generate', 'get', 'list', 'delete', 'draft', 'approve', 'uploadImage', 'useMenuImage', 'generateSop', 'getSop', 'refreshNutrition']);
     api.configuration.and.returnValue(of({
       settings: { cafeTargetMargin: 40, aggregatorTargetMargin: 20, aggregatorDeductionPercentage: 50,
         foodCostThreshold: 35, opexThreshold: 15 },
@@ -89,6 +89,27 @@ describe('AI Recipe Studio', () => {
     expect(api.configuration).toHaveBeenCalledTimes(1);
     expect(component.form.concept).toBe('Unsaved idea');
     expect(component.outletName).toBe('Renamed Cafe');
+  });
+
+  it('shows expanded nutrition, unknown nutrients and outdated warnings without regenerating automatically', () => {
+    component.session = { ...result(), nutritionStale: true, sopStale: true };
+    component.session.recipe.nutrition = { ...component.session.recipe.nutrition, fibreGrams: 2, sodiumMg: 80, calciumMg: 250 };
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('Fibre');
+    expect(text).toContain('Sodium');
+    expect(text).toContain('250 mg');
+    expect(text).toContain('Vitamin D');
+    expect(text).toContain('Unknown');
+    expect(text).toContain('Outdated');
+    expect(api.refreshNutrition).not.toHaveBeenCalled();
+    const refreshed = { ...component.session, nutritionStale: false };
+    api.refreshNutrition.and.returnValue(of(refreshed));
+    component.refreshNutrition();
+    expect(api.refreshNutrition).toHaveBeenCalledOnceWith('studio-one');
+    expect(component.session!.nutritionStale).toBeFalse();
+    expect(component.session!.sopStale).toBeTrue();
+    expect(api.generate).not.toHaveBeenCalled();
   });
 
   it('cancels an old outlet generation and never installs its late result', () => {

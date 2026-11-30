@@ -15,6 +15,8 @@ public interface IAiRecipeStudioRepository
     Task SaveImageAsync(string outletId, string id, string url, string thumbnail, CancellationToken ct);
     Task ApproveAsync(AiRecipeSession session, MenuItemRecipe recipe, CancellationToken ct);
     Task SaveSopAsync(string outletId, string id, RecipeSopResponse sop, CancellationToken ct);
+    Task SaveCalculatorAsync(AiRecipeSession session, MenuItemRecipe recipe, CancellationToken ct);
+    Task SaveNutritionAsync(AiRecipeSession session, CancellationToken ct);
 }
 
 public sealed class AiRecipeStudioRepository(IMongoDatabase database) : IAiRecipeStudioRepository
@@ -47,7 +49,11 @@ public sealed class AiRecipeStudioRepository(IMongoDatabase database) : IAiRecip
     public async Task<bool> DeleteAsync(string outletId, string id, CancellationToken ct)
     {
         var result = await sessions.DeleteOneAsync(SessionFilter(outletId, id), ct);
-        return result.DeletedCount > 0;
+        if (result.DeletedCount == 0) return false;
+        await recipes.UpdateManyAsync(item => item.OutletId == outletId && item.StudioSource != null &&
+                item.StudioSource.SessionId == id,
+            Builders<MenuItemRecipe>.Update.Unset(item => item.StudioSource), cancellationToken: ct);
+        return true;
     }
 
     public async Task SaveDraftAsync(string outletId, string id, CancellationToken ct)
@@ -63,9 +69,60 @@ public sealed class AiRecipeStudioRepository(IMongoDatabase database) : IAiRecip
     {
         var result = await sessions.UpdateOneAsync(SessionFilter(outletId, id),
             Builders<AiRecipeSession>.Update.Set(session => session.Sop, sop)
+                .Set(session => session.SopStale, false)
                 .Set(session => session.UpdatedAt, DateTime.UtcNow), cancellationToken: ct);
         if (result.MatchedCount == 0)
             throw new RecipeStudioException(404, "Studio recipe not found in this outlet.");
+    }
+
+    public async Task SaveCalculatorAsync(AiRecipeSession session, MenuItemRecipe recipe, CancellationToken ct)
+    {
+        recipe.Id = session.RecipeId ?? session.Id;
+        if (await recipes.Find(item => item.OutletId == session.OutletId &&
+            item.MenuItemName == recipe.MenuItemName && item.Id != recipe.Id).AnyAsync(ct))
+            throw new RecipeStudioException(409, "A recipe with this name already exists. Open that recipe instead.");
+        await recipes.ReplaceOneAsync(item => item.Id == recipe.Id && item.OutletId == session.OutletId,
+            recipe, new ReplaceOptions { IsUpsert = true }, ct);
+        session.RecipeId = recipe.Id;
+        session.Status = "approved";
+        session.UpdatedAt = DateTime.UtcNow;
+        UpdateResult result;
+        try
+        {
+            result = await sessions.UpdateOneAsync(SessionFilter(session.OutletId, session.Id),
+                Builders<AiRecipeSession>.Update.Set(item => item.Recipe, session.Recipe)
+                    .Set(item => item.Estimate, session.Estimate).Set(item => item.Request, session.Request)
+                    .Set(item => item.RecipeId, recipe.Id).Set(item => item.Status, session.Status)
+                    .Set(item => item.ImageUrl, recipe.ImageUrl).Set(item => item.ImageThumbnailUrl, recipe.ImageThumbnailUrl)
+                    .Set(item => item.NutritionStale, session.NutritionStale).Set(item => item.SopStale, session.SopStale)
+                    .Set(item => item.UpdatedAt, session.UpdatedAt), cancellationToken: ct);
+        }
+        catch (MongoException ex)
+        {
+            throw new RecipeStudioException(503, "Calculator recipe was saved, but Studio synchronization failed. Retry Save to complete synchronization.", ex);
+        }
+        if (result.MatchedCount == 0)
+            throw new RecipeStudioException(409, "Calculator recipe was saved, but its Studio entry was removed. Reopen the saved Calculator recipe.");
+    }
+
+    public async Task SaveNutritionAsync(AiRecipeSession session, CancellationToken ct)
+    {
+        if (session.RecipeId != null)
+        {
+            var result = await recipes.UpdateOneAsync(item => item.Id == session.RecipeId && item.OutletId == session.OutletId,
+                Builders<MenuItemRecipe>.Update.Set(item => item.Nutrition, session.Recipe.Nutrition)
+                    .Set(item => item.StudioSource!.Recipe.Nutrition, session.Recipe.Nutrition)
+                    .Set(item => item.StudioSource!.NutritionStale, false), cancellationToken: ct);
+            if (result.MatchedCount == 0)
+                throw new RecipeStudioException(404, "The linked Calculator recipe was not found. Nutrition was not updated.");
+        }
+        session.NutritionStale = false;
+        session.UpdatedAt = DateTime.UtcNow;
+        var saved = await sessions.UpdateOneAsync(SessionFilter(session.OutletId, session.Id),
+            Builders<AiRecipeSession>.Update.Set(item => item.Recipe.Nutrition, session.Recipe.Nutrition)
+                .Set(item => item.NutritionStale, false).Set(item => item.UpdatedAt, session.UpdatedAt), cancellationToken: ct);
+        if (saved.MatchedCount == 0)
+            throw new RecipeStudioException(409, "The Studio entry was removed while saving nutrition. Refresh before retrying.");
     }
 
     public async Task SaveImageAsync(string outletId, string id, string url, string thumbnail, CancellationToken ct)

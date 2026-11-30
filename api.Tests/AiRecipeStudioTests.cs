@@ -9,6 +9,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
 using Moq;
 using Xunit;
 
@@ -20,7 +21,7 @@ public sealed class AiRecipeStudioTests
     {
         Name = "Paneer bites", Description = "Grilled paneer bites.", DietaryType = "veg",
         YieldDescription = "100 g", PreparationMinutes = 15, Confidence = 80,
-        Ingredients = [new() { Name = "Paneer", Quantity = 100, Unit = "gm" }],
+        Ingredients = [new() { Name = "Paneer", Quantity = 100, Unit = "gm", EstimatedUnitPrice = 0.4m }],
         Steps = ["Grill until cooked."], Allergens = ["Milk"],
         Nutrition = new() { Calories = 300, ProteinGrams = 20, CarbohydratesGrams = 5, FatGrams = 15 }
     };
@@ -34,6 +35,235 @@ public sealed class AiRecipeStudioTests
     {
         Id = ObjectId.GenerateNewId().ToString(), Name = "Paneer", Category = "dairy", Unit = "kg", MarketPrice = 1000
     };
+
+    [Fact]
+    public void ModelPricesProvideEditableCostsWithoutAnyLocalIngredientMapping()
+    {
+        var session = new AiRecipeSession { Recipe = Content(), Request = new() { Servings = 20 } };
+        session.Estimate = RecipeStudioCosting.EstimateModel(session.Recipe, session.Request, [], Settings());
+        Assert.Equal(40m, session.Estimate.IngredientCost);
+        Assert.Equal(41.2m, session.Estimate.DirectCost);
+        Assert.Equal(103m, session.Estimate.Channels[0].SellingPrice);
+        Assert.Contains(session.Estimate.Warnings, warning => warning.Contains("not live quotes"));
+        var calculator = AiRecipeStudioService.CalculatorRecipe(session);
+        var line = calculator.Ingredients.Single();
+        Assert.Equal("", line.IngredientId);
+        Assert.Equal("model", line.PriceSource);
+        Assert.Equal("gm", line.PriceUnit);
+        Assert.Equal(0.4m, line.UnitPrice);
+        Assert.Equal(100m, line.Quantity);
+        Assert.False(line.NeedsPricing);
+        Assert.False(session.Estimate.Lines.Single().InStock);
+    }
+
+    [Fact]
+    public void ModelPricesMustBePresentAndNutritionRejectsInvalidMicronutrients()
+    {
+        var content = Content();
+        Assert.True(OpenAiRecipeGenerator.IsValid(content, new()));
+        Assert.Null(content.Nutrition.VitaminDMcg);
+        content.Nutrition.SodiumMg = -1;
+        Assert.False(OpenAiRecipeGenerator.IsValid(content, new()));
+        content.Nutrition.SodiumMg = 40;
+        content.Ingredients[0].EstimatedUnitPrice = null;
+        Assert.False(OpenAiRecipeGenerator.IsValid(content, new()));
+        Assert.Equal(502, Assert.Throws<RecipeStudioException>(() =>
+            RecipeStudioCosting.EstimateModel(content, new(), [], Settings())).StatusCode);
+        content.Ingredients[0].EstimatedUnitPrice = -1;
+        Assert.False(OpenAiRecipeGenerator.IsValid(content, new()));
+    }
+
+    [Theory]
+    [InlineData("price", false)]
+    [InlineData("quantity", true)]
+    [InlineData("mapping", true)]
+    [InlineData("instructions", true)]
+    [InlineData("decimal-instructions", true)]
+    public async Task CalculatorSaveUpdatesTheSameStudioRecipeAndMarksOnlyChangedFoodOutdated(string edit, bool stale)
+    {
+        var session = new AiRecipeSession { OutletId = "outlet", Recipe = Content() };
+        session.Estimate = RecipeStudioCosting.EstimateModel(session.Recipe, session.Request, [], Settings());
+        var store = new Mock<IAiRecipeStudioRepository>();
+        var pricing = new Mock<IPricingRepository>();
+        var inventory = new Mock<IInventoryRepository>();
+        var generator = new Mock<IAiRecipeGenerator>(MockBehavior.Strict);
+        MenuItemRecipe? persisted = null;
+        store.Setup(repo => repo.GetAsync("outlet", session.Id, It.IsAny<CancellationToken>())).ReturnsAsync(() => session);
+        store.Setup(repo => repo.ListAsync("outlet", 1, true, It.IsAny<CancellationToken>())).ReturnsAsync(() => [session]);
+        pricing.Setup(repo => repo.GetRecipeSettingsAsync()).ReturnsAsync(Settings());
+        pricing.Setup(repo => repo.GetRecipeByIdAsync(session.Id)).ReturnsAsync(() => persisted);
+        inventory.Setup(repo => repo.GetActiveInventoryAsync("outlet", null, null)).ReturnsAsync([]);
+        store.Setup(repo => repo.SaveCalculatorAsync(It.IsAny<AiRecipeSession>(), It.IsAny<MenuItemRecipe>(), It.IsAny<CancellationToken>()))
+            .Callback<AiRecipeSession, MenuItemRecipe, CancellationToken>((updated, recipe, _) =>
+            {
+                session = updated;
+                session.RecipeId = recipe.Id;
+                session.Status = "approved";
+                persisted = recipe;
+            }).Returns(Task.CompletedTask);
+        var service = StudioService(store, pricing, inventory, generator);
+        var recipe = await service.CalculatorAsync("outlet", session.Id, CancellationToken.None);
+        switch (edit)
+        {
+            case "price": recipe.Ingredients[0].UnitPrice = 0.6m; recipe.Ingredients[0].PriceSource = "manual"; break;
+            case "quantity": recipe.Ingredients[0].Quantity = 150; break;
+            case "mapping": recipe.Ingredients[0].IngredientName = "Tofu"; recipe.Ingredients[0].IngredientId = "tofu"; break;
+            case "instructions": recipe.Instructions = "Steam until cooked."; break;
+            case "decimal-instructions": recipe.Instructions = "1.5 gm salt goes in first.\n \nGrill."; break;
+        }
+        var saved = await service.SaveCalculatorAsync("outlet", session.Id, recipe, CancellationToken.None);
+        Assert.Equal(session.Id, saved.Id);
+        Assert.Equal(stale, session.NutritionStale);
+        Assert.Equal(stale, session.SopStale);
+        Assert.Equal(stale, saved.StudioSource!.NutritionStale);
+        Assert.Equal(recipe.Ingredients[0].Quantity, session.Recipe.Ingredients[0].Quantity);
+        Assert.Equal(recipe.Ingredients[0].IngredientName, session.Recipe.Ingredients[0].Name);
+        Assert.Equal(300, session.Recipe.Nutrition.Calories);
+        if (edit == "decimal-instructions")
+            Assert.Equal(new[] { "1.5 gm salt goes in first.", "Grill." }, session.Recipe.Steps);
+        Assert.Equal(recipe.Ingredients[0].UnitPrice * recipe.Ingredients[0].Quantity, session.Estimate.IngredientCost);
+        Assert.Equal(session.Id, (await service.ListAsync("outlet", 1, true, CancellationToken.None)).Single().RecipeId);
+        Assert.Same(saved, await service.CalculatorAsync("outlet", session.Id, CancellationToken.None));
+        await service.SaveCalculatorAsync("outlet", session.Id, saved, CancellationToken.None);
+        Assert.Equal(session.Id, persisted!.Id);
+        Assert.Equal(stale, session.NutritionStale);
+        generator.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task CalculatorSaveRejectsIdentityAndOutletMismatchesAndPropagatesWriteFailures()
+    {
+        var session = new AiRecipeSession { OutletId = "outlet", Recipe = Content() };
+        session.Estimate = RecipeStudioCosting.EstimateModel(session.Recipe, session.Request, [], Settings());
+        var store = new Mock<IAiRecipeStudioRepository>();
+        var pricing = new Mock<IPricingRepository>();
+        var inventory = new Mock<IInventoryRepository>();
+        store.Setup(repo => repo.GetAsync("outlet", session.Id, It.IsAny<CancellationToken>())).ReturnsAsync(session);
+        pricing.Setup(repo => repo.GetRecipeSettingsAsync()).ReturnsAsync(Settings());
+        inventory.Setup(repo => repo.GetActiveInventoryAsync("outlet", null, null)).ReturnsAsync([]);
+        var service = StudioService(store, pricing, inventory);
+        var recipe = AiRecipeStudioService.CalculatorRecipe(session);
+        recipe.OutletId = "other";
+        Assert.Equal(409, (await Assert.ThrowsAsync<RecipeStudioException>(() =>
+            service.SaveCalculatorAsync("outlet", session.Id, recipe, CancellationToken.None))).StatusCode);
+        recipe.OutletId = "outlet";
+        recipe.Id = ObjectId.GenerateNewId().ToString();
+        Assert.Equal(409, (await Assert.ThrowsAsync<RecipeStudioException>(() =>
+            service.SaveCalculatorAsync("outlet", session.Id, recipe, CancellationToken.None))).StatusCode);
+        recipe.Id = null;
+        recipe.Nutrition!.IronMg = -1;
+        Assert.Equal(400, (await Assert.ThrowsAsync<RecipeStudioException>(() =>
+            service.SaveCalculatorAsync("outlet", session.Id, recipe, CancellationToken.None))).StatusCode);
+        recipe.Nutrition.IronMg = null;
+        store.Setup(repo => repo.SaveCalculatorAsync(It.IsAny<AiRecipeSession>(), It.IsAny<MenuItemRecipe>(),
+            It.IsAny<CancellationToken>())).ThrowsAsync(new RecipeStudioException(503, "Studio synchronization failed."));
+        Assert.Equal(503, (await Assert.ThrowsAsync<RecipeStudioException>(() =>
+            service.SaveCalculatorAsync("outlet", session.Id, recipe, CancellationToken.None))).StatusCode);
+    }
+
+    [Fact]
+    public async Task ExplicitNutritionRegenerationUsesCorrectedIngredientsAndKeepsPricesAndSopOutdated()
+    {
+        var session = new AiRecipeSession { OutletId = "outlet", Recipe = Content(), NutritionStale = true, SopStale = true };
+        session.Recipe.Ingredients[0].Quantity = 150;
+        session.Estimate = RecipeStudioCosting.EstimateModel(session.Recipe, session.Request, [], Settings());
+        var costs = session.Estimate;
+        var store = new Mock<IAiRecipeStudioRepository>();
+        var pricing = new Mock<IPricingRepository>();
+        var generator = new Mock<IAiRecipeGenerator>();
+        store.Setup(repo => repo.GetAsync("outlet", session.Id, It.IsAny<CancellationToken>())).ReturnsAsync(session);
+        pricing.Setup(repo => repo.GetRecipeSettingsAsync()).ReturnsAsync(Settings());
+        generator.Setup(item => item.GenerateNutritionAsync(It.Is<AiRecipeContent>(content => content.Ingredients[0].Quantity == 150),
+            It.IsAny<CancellationToken>())).ReturnsAsync(new RecipeNutrition
+            { Calories = 450, ProteinGrams = 30, CarbohydratesGrams = 8, FatGrams = 23, SodiumMg = 70, CalciumMg = 200 });
+        store.Setup(repo => repo.SaveNutritionAsync(session, It.IsAny<CancellationToken>()))
+            .Callback(() => session.NutritionStale = false).Returns(Task.CompletedTask);
+        var result = await StudioService(store, pricing, generator: generator)
+            .RefreshNutritionAsync("outlet", session.Id, CancellationToken.None);
+        Assert.False(result.NutritionStale);
+        Assert.True(result.SopStale);
+        Assert.Equal(450, result.Recipe.Nutrition.Calories);
+        Assert.Equal(200, result.Recipe.Nutrition.CalciumMg);
+        Assert.Null(result.Recipe.Nutrition.VitaminB12Mcg);
+        Assert.Same(costs, result.Estimate);
+        Assert.Equal(0.4m, result.Recipe.Ingredients[0].EstimatedUnitPrice);
+        Assert.Equal(150, result.Recipe.Ingredients[0].Quantity);
+        generator.Verify(item => item.GenerateAsync(It.IsAny<AiRecipeRequest>(), It.IsAny<IReadOnlyList<string>>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task InterruptedStudioWriteIsExplicitAndRetryUsesTheSameCalculatorIdentity()
+    {
+        var outletId = ObjectId.GenerateNewId().ToString();
+        var records = new Mock<IMongoCollection<AiRecipeSession>>();
+        var recipes = new Mock<IMongoCollection<MenuItemRecipe>>();
+        var database = new Mock<IMongoDatabase>();
+        database.Setup(db => db.GetCollection<AiRecipeSession>("AiRecipeSessions", null)).Returns(records.Object);
+        database.Setup(db => db.GetCollection<MenuItemRecipe>("Recipes", null)).Returns(recipes.Object);
+        recipes.Setup(collection => collection.FindAsync(It.IsAny<FilterDefinition<MenuItemRecipe>>(),
+            It.IsAny<FindOptions<MenuItemRecipe, BsonDocument>>(), It.IsAny<CancellationToken>())).ReturnsAsync(() =>
+            {
+                var cursor = new Mock<IAsyncCursor<BsonDocument>>();
+                cursor.SetupGet(value => value.Current).Returns([]);
+                cursor.Setup(value => value.MoveNextAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
+                return cursor.Object;
+            });
+        var writes = new List<string>();
+        recipes.Setup(collection => collection.ReplaceOneAsync(It.IsAny<FilterDefinition<MenuItemRecipe>>(),
+            It.IsAny<MenuItemRecipe>(), It.IsAny<ReplaceOptions>(), It.IsAny<CancellationToken>()))
+            .Callback<FilterDefinition<MenuItemRecipe>, MenuItemRecipe, ReplaceOptions, CancellationToken>((filter, recipe, options, _) =>
+            {
+                Assert.True(options.IsUpsert);
+                var registry = BsonSerializer.SerializerRegistry;
+                var document = filter.Render(new RenderArgs<MenuItemRecipe>(registry.GetSerializer<MenuItemRecipe>(), registry));
+                Assert.Equal(ObjectId.Parse(outletId), document["outletId"].AsObjectId);
+                Assert.Equal(ObjectId.Parse(recipe.Id), document["_id"].AsObjectId);
+                writes.Add(recipe.Id!);
+            }).ReturnsAsync(new ReplaceOneResult.Acknowledged(1, 1, null));
+        records.SetupSequence(collection => collection.UpdateOneAsync(It.IsAny<FilterDefinition<AiRecipeSession>>(),
+            It.IsAny<UpdateDefinition<AiRecipeSession>>(), It.IsAny<UpdateOptions>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new MongoException("Write interrupted"))
+            .ReturnsAsync(new UpdateResult.Acknowledged(1, 1, null));
+        var repository = new AiRecipeStudioRepository(database.Object);
+        var session = new AiRecipeSession { OutletId = outletId, Recipe = Content() };
+        var recipe = AiRecipeStudioService.CalculatorRecipe(session);
+        var failure = await Assert.ThrowsAsync<RecipeStudioException>(() => repository.SaveCalculatorAsync(session, recipe, CancellationToken.None));
+        Assert.Equal(503, failure.StatusCode);
+        Assert.Contains("Calculator recipe was saved", failure.Message);
+        Assert.IsType<MongoException>(failure.InnerException);
+        await repository.SaveCalculatorAsync(session, recipe, CancellationToken.None);
+        Assert.Equal(new[] { session.Id, session.Id }, writes);
+        Assert.Equal(session.Id, session.RecipeId);
+        Assert.Equal("approved", session.Status);
+    }
+
+    [Fact]
+    public async Task NutritionProviderReceivesOnlyCurrentFoodAndPreservesUnknownMicronutrients()
+    {
+        var nutrition = new RecipeNutrition { Calories = 300, ProteinGrams = 20, CarbohydratesGrams = 5, FatGrams = 15, CalciumMg = 200 };
+        var handler = new ResponseHandler(JsonSerializer.Serialize(new
+        {
+            choices = new[] { new { finish_reason = "stop", message = new
+            { content = JsonSerializer.Serialize(nutrition, new JsonSerializerOptions(JsonSerializerDefaults.Web)) } } }
+        }));
+        var generator = new OpenAiRecipeGenerator(new HttpClient(handler), new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["OpenAI:ApiKey"] = "not-a-real-key" }).Build());
+        var content = Content();
+        content.Ingredients[0].EstimatedUnitPrice = 12345;
+        var result = await generator.GenerateNutritionAsync(content, CancellationToken.None);
+        Assert.Equal(200, result.CalciumMg);
+        Assert.Null(result.VitaminDMcg);
+        Assert.Contains("Paneer", handler.Body);
+        Assert.DoesNotContain("estimatedUnitPrice", handler.Body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("12345", handler.Body);
+    }
+
+    private static AiRecipeStudioService StudioService(Mock<IAiRecipeStudioRepository> store,
+        Mock<IPricingRepository> pricing, Mock<IInventoryRepository>? inventory = null, Mock<IAiRecipeGenerator>? generator = null) =>
+        new(generator?.Object ?? Mock.Of<IAiRecipeGenerator>(), store.Object, pricing.Object,
+            inventory?.Object ?? Mock.Of<IInventoryRepository>(), Mock.Of<IMenuRepository>(),
+            new BlobStorageService(new BlobServiceClient("UseDevelopmentStorage=true"), NullLogger<BlobStorageService>.Instance));
 
     [Fact]
     public void UsesLocalUnitsAndPayoutMarginsIncludingExplicitDirectCosts()

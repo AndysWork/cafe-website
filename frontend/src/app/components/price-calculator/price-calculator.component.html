@@ -276,8 +276,9 @@
                 <tr *ngFor="let ing of currentRecipe.ingredients; let i = index; trackBy: trackByIndex">
                   <td>{{ i + 1 }}</td>
                   <td>{{ ing.ingredientName }}
+                    <small *ngIf="ing.priceSource">{{ ing.priceSource === 'model' ? 'AI-estimated INR price' : ing.priceSource === 'local' ? 'Mapped local price' : 'Manually corrected price' }}</small>
                     <small *ngIf="ing.needsPricing || ing.totalCost == null || ing.unitPrice == null">Needs pricing: {{ ing.pricingWarning || 'Link an ingredient and enter its price.' }}</small>
-                    <select *ngIf="ing.needsPricing || ing.totalCost == null || ing.unitPrice == null" [attr.aria-label]="'Link ingredient for ' + ing.ingredientName" (change)="resolveRecipeIngredient(i, $event)">
+                    <select *ngIf="currentRecipe.studioSource || ing.needsPricing || ing.totalCost == null || ing.unitPrice == null" [attr.aria-label]="'Link ingredient for ' + ing.ingredientName" (change)="resolveRecipeIngredient(i, $event)">
                       <option value="">Choose an ingredient to link...</option>
                       <option *ngFor="let ingredient of allAvailableIngredients" [value]="ingredient.id">{{ ingredient.name }} ({{ ingredient.unit }})</option>
                     </select>
@@ -299,32 +300,35 @@
           <p *ngIf="recipePricingError" role="status">{{ recipePricingError }}</p>
         </div>
         <section class="recipe-extra-card details-card" aria-label="Recipe details" *ngIf="recipeDetailsTab !== 'ingredients'">
+            <p *ngIf="currentRecipe.studioSource as source">
+              <a routerLink="/admin/ai-recipe-studio" [queryParams]="{ recipe: source.sessionId }">View saved Studio recipe, nutrition and bilingual SOP</a>.
+              Save your changes here before regenerating nutrition or SOP in Studio.
+            </p>
             <div *ngIf="recipeDetailsTab === 'instructions'">
               <label for="recipe-instructions">Preparation instructions</label>
-              <textarea id="recipe-instructions" [(ngModel)]="currentRecipe.instructions" placeholder="Enter preparation steps, one per line" class="form-textarea" rows="5"></textarea>
+              <textarea id="recipe-instructions" [(ngModel)]="currentRecipe.instructions" (ngModelChange)="markStudioRecipeChanged()" placeholder="Enter preparation steps, one per line" class="form-textarea" rows="5"></textarea>
             </div>
             <div *ngIf="recipeDetailsTab === 'notes'">
               <label for="recipe-notes">Notes (optional)</label>
               <textarea id="recipe-notes" [(ngModel)]="currentRecipe.notes" placeholder="Add notes about this recipe" class="form-textarea" rows="5"></textarea>
               <details *ngIf="currentRecipe.studioSource as source">
-                <summary>Original AI recipe details</summary>
+                <summary>Linked AI recipe details</summary>
                 <p>{{ source.recipe.description }}</p>
                 <p>{{ source.request.cuisine }} · {{ source.request.category }} · {{ source.request.servings }} {{ source.request.yieldUnit }} · {{ source.recipe.yieldDescription }}</p>
                 <p>Concept: {{ source.request.concept }}</p>
                 <p>Dietary preferences: {{ source.request.dietaryTags.join(', ') }}. Tags: {{ source.recipe.tags.join(', ') }}</p>
                 <p>Method: {{ source.request.cookingMethod }}. Equipment: {{ source.request.equipment.join(', ') }}</p>
                 <p>Allergens: {{ source.recipe.allergens.join(', ') || 'None flagged by AI; verify independently.' }}</p>
+                <p *ngIf="source.nutritionStale">Recipe changed: recheck the AI description, allergens and substitutions independently.</p>
                 <p *ngFor="let suggestion of source.recipe.substitutions">{{ suggestion.ingredient }} → {{ suggestion.replacement }}: {{ suggestion.reason }}</p>
                 <p>AI confidence: {{ source.recipe.confidence }}% (self-assessed, not verified). Model: {{ source.model }}</p>
               </details>
             </div>
             <div *ngIf="recipeDetailsTab === 'nutrition'">
-              <p>Enter values per serving manually. These are not calculated or verified from ingredients.</p>
+              <p>Values are per serving. AI estimates are approximate, not laboratory analysis; review and correct them as needed. Empty means unknown.</p>
+              <p role="status" *ngIf="currentRecipe.studioSource?.nutritionStale">Nutrition is outdated for the changed recipe. Save corrections, then regenerate nutrition explicitly in Studio.</p>
               <div class="nutrition-grid" *ngIf="currentRecipe.nutrition as nutrition">
-                <label>Calories (kcal)<input type="number" min="0" step="any" [(ngModel)]="nutrition.calories"></label>
-                <label>Protein (g)<input type="number" min="0" step="any" [(ngModel)]="nutrition.proteinGrams"></label>
-                <label>Carbohydrates (g)<input type="number" min="0" step="any" [(ngModel)]="nutrition.carbohydratesGrams"></label>
-                <label>Fat (g)<input type="number" min="0" step="any" [(ngModel)]="nutrition.fatGrams"></label>
+                <label *ngFor="let nutrient of nutrients">{{ nutrient.label }} ({{ nutrient.unit }})<input type="number" min="0" max="100000" step="any" [(ngModel)]="nutrition[nutrient.key]"></label>
               </div>
             </div>
           </section>

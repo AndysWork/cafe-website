@@ -15,6 +15,8 @@ public interface IAiRecipeStudioService
     Task<AiRecipeSession> SaveDraftAsync(string outletId, string id, CancellationToken ct);
     Task<AiRecipeSession> ApproveAsync(string outletId, string id, bool reviewConfirmed, CancellationToken ct);
     Task<MenuItemRecipe> CalculatorAsync(string outletId, string id, CancellationToken ct);
+    Task<MenuItemRecipe> SaveCalculatorAsync(string outletId, string id, MenuItemRecipe recipe, CancellationToken ct);
+    Task<AiRecipeSession> RefreshNutritionAsync(string outletId, string id, CancellationToken ct);
     Task<AiRecipeSession> UseMenuImageAsync(string outletId, string id, string menuItemId, CancellationToken ct);
     Task<AiRecipeSession> UploadImageAsync(string outletId, string id, Stream stream, string fileName, string contentType, CancellationToken ct);
 }
@@ -38,10 +40,9 @@ public sealed class AiRecipeStudioService(IAiRecipeGenerator generator, IAiRecip
         if (selectedMenuItem == null)
             throw new RecipeStudioException(400, "Select an existing menu item from this outlet.");
         request = request with { MenuItemName = selectedMenuItem.Name, Concept = request.Concept.Trim() };
-        var ingredientsTask = pricing.GetIngredientsAsync(outletId);
         var inventoryTask = inventory.GetActiveInventoryAsync(outletId);
         var configTask = ConfigurationAsync(outletId, ct);
-        await Task.WhenAll(ingredientsTask, inventoryTask, configTask).WaitAsync(ct);
+        await Task.WhenAll(inventoryTask, configTask).WaitAsync(ct);
         var stocks = await inventoryTask;
         var available = stocks.Where(item => item.CurrentStock > 0 &&
             (!item.ExpiryDate.HasValue || item.ExpiryDate.Value.Date >= MongoService.GetIstNow().Date))
@@ -54,7 +55,7 @@ public sealed class AiRecipeStudioService(IAiRecipeGenerator generator, IAiRecip
         {
             OutletId = outletId, CreatedBy = userId, Model = generator.Model, Request = request, Recipe = recipe,
             GenerationMilliseconds = clock.ElapsedMilliseconds,
-            Estimate = RecipeStudioCosting.Estimate(recipe, request, await ingredientsTask, stocks, config.Settings)
+            Estimate = RecipeStudioCosting.EstimateModel(recipe, request, stocks, config.Settings)
         };
         session.ImageUrl = selectedMenuItem.ImageUrl;
         session.ImageThumbnailUrl = selectedMenuItem.ImageThumbnailUrl;
@@ -119,6 +120,11 @@ public sealed class AiRecipeStudioService(IAiRecipeGenerator generator, IAiRecip
         var saved = await pricing.GetRecipeByIdAsync(session.RecipeId).WaitAsync(ct);
         if (saved == null || saved.OutletId != outletId)
             throw new RecipeStudioException(404, "The approved recipe was not found in this outlet.");
+        if (saved.StudioSource != null)
+        {
+            saved.StudioSource.NutritionStale = session.NutritionStale;
+            saved.StudioSource.SopStale = session.SopStale;
+        }
         return saved;
     }
 
@@ -133,12 +139,13 @@ public sealed class AiRecipeStudioService(IAiRecipeGenerator generator, IAiRecip
             Ingredients = session.Recipe.Ingredients.Select((item, index) =>
             {
                 var line = estimate.Lines.ElementAtOrDefault(index);
-                var needsPricing = line == null || !line.Cost.HasValue || !line.UnitPrice.HasValue || string.IsNullOrWhiteSpace(line.IngredientId);
+                var needsPricing = line == null || !line.Cost.HasValue || !line.UnitPrice.HasValue;
                 return new IngredientUsage
                 {
                     IngredientId = line?.IngredientId ?? "", IngredientName = item.Name, Quantity = item.Quantity,
                     Unit = item.Unit, UnitPrice = line?.UnitPrice, PriceUnit = line?.PriceUnit, TotalCost = line?.Cost,
                     NeedsPricing = needsPricing,
+                    PriceSource = line?.PriceSource,
                     PricingWarning = needsPricing ? line?.Warning ?? "Link this ingredient and enter a valid local price in Recipe Calculator." : null
                 };
             }).ToList(),
@@ -160,7 +167,8 @@ public sealed class AiRecipeStudioService(IAiRecipeGenerator generator, IAiRecip
             },
             StudioSource = new RecipeStudioSource
             {
-                SessionId = session.Id, Model = session.Model, Request = session.Request, Recipe = session.Recipe
+                SessionId = session.Id, Model = session.Model, Request = session.Request, Recipe = session.Recipe,
+                NutritionStale = session.NutritionStale, SopStale = session.SopStale
             },
             SuggestedSellingPrice = estimate.Channels.FirstOrDefault()?.SellingPrice ?? 0,
             ImageUrl = session.ImageUrl, ImageThumbnailUrl = session.ImageThumbnailUrl
@@ -169,6 +177,127 @@ public sealed class AiRecipeStudioService(IAiRecipeGenerator generator, IAiRecip
         if (unresolved.Length > 0)
             recipe.Notes += $"\nNeeds pricing before cost estimates are available: {string.Join(", ", unresolved)}.";
         return recipe;
+    }
+
+    public async Task<MenuItemRecipe> SaveCalculatorAsync(string outletId, string id, MenuItemRecipe recipe, CancellationToken ct)
+    {
+        var session = await GetAsync(outletId, id, ct);
+        if ((recipe.Id != null && recipe.Id != (session.RecipeId ?? session.Id)) ||
+            (recipe.OutletId != null && recipe.OutletId != outletId) ||
+            recipe.StudioSource?.SessionId != id)
+            throw new RecipeStudioException(409, "The Calculator recipe does not match this outlet's Studio entry.");
+        if (string.IsNullOrWhiteSpace(recipe.MenuItemName) || recipe.MenuItemName.Length > 150 ||
+            recipe.OverheadCosts == null || recipe.Ingredients is not { Count: > 0 and <= 40 } ||
+            recipe.Ingredients.Any(line => line == null || string.IsNullOrWhiteSpace(line.IngredientName) ||
+                line.IngredientName.Length > 150 || line.Quantity is <= 0 or > 100000 ||
+                !new[] { "kg", "gm", "ml", "ltr", "pc" }.Contains(line.Unit) ||
+                line.UnitPrice is < 0 or > 100000) ||
+            recipe.Instructions?.Length > 45000 || recipe.Nutrition?.IsValid() == false ||
+            recipe.PricingAssumptions?.IsValid() == false ||
+            recipe.PreparationTimeMinutes is < 0 or > 240)
+            throw new RecipeStudioException(400, "Invalid recipe ingredients, instructions or nutrition values.");
+
+        var overhead = recipe.OverheadCosts;
+        var direct = recipe.StudioDirectCosts;
+        if (new[] { overhead.LabourCharge, overhead.RentAllocation, overhead.ElectricityCharge,
+            overhead.Miscellaneous, overhead.WastagePercentage, direct?.PackagingCost ?? 0,
+            direct?.FuelCost ?? 0, direct?.OtherCost ?? 0, recipe.OilUsage?.CalculatedOilCost ?? 0 }.Any(value => value < 0))
+            throw new RecipeStudioException(400, "Recipe costs must be non-negative.");
+
+        recipe.MenuItemName = InputSanitizer.Sanitize(recipe.MenuItemName).Trim();
+        if (string.IsNullOrWhiteSpace(recipe.MenuItemName))
+            throw new RecipeStudioException(400, "Enter a valid recipe name.");
+        if (!string.IsNullOrEmpty(recipe.Notes)) recipe.Notes = InputSanitizer.Sanitize(recipe.Notes);
+        if (!string.IsNullOrEmpty(recipe.Instructions))
+            recipe.Instructions = System.Net.WebUtility.HtmlDecode(InputSanitizer.Sanitize(recipe.Instructions));
+
+        var content = new AiRecipeContent
+        {
+            Name = recipe.MenuItemName.Trim(), Description = session.Recipe.Description,
+            DietaryType = recipe.DietaryType, YieldDescription = session.Recipe.YieldDescription,
+            PreparationMinutes = (int)Math.Ceiling(recipe.PreparationTimeMinutes ?? session.Recipe.PreparationMinutes),
+            Confidence = session.Recipe.Confidence, Tags = session.Recipe.Tags,
+            Allergens = session.Recipe.Allergens, Substitutions = session.Recipe.Substitutions,
+            Ingredients = recipe.Ingredients.Select(line => new AiRecipeIngredient
+                { Name = line.IngredientName, Quantity = line.Quantity, Unit = line.Unit,
+                    EstimatedUnitPrice = line.PriceSource == "model" ? line.UnitPrice : null }).ToList(),
+            Steps = (recipe.Instructions ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(step => System.Text.RegularExpressions.Regex.Replace(step, @"^\d+\.\s+", "")).ToList(),
+            Nutrition = recipe.Nutrition ?? session.Recipe.Nutrition
+        };
+        var ingredientsChanged = !session.Recipe.Ingredients.Select(line => (line.Name, line.Quantity, line.Unit))
+            .SequenceEqual(content.Ingredients.Select(line => (line.Name, line.Quantity, line.Unit)));
+        var methodChanged = !session.Recipe.Steps.SequenceEqual(content.Steps) ||
+            session.Recipe.PreparationMinutes != content.PreparationMinutes || session.Recipe.Name != content.Name;
+        session.NutritionStale |= ingredientsChanged || methodChanged;
+        session.SopStale |= ingredientsChanged || methodChanged;
+        session.Recipe = content;
+        recipe.Nutrition = content.Nutrition;
+        recipe.PreparationTimeMinutes ??= content.PreparationMinutes;
+        recipe.OutletId = outletId;
+        recipe.MenuItemName = content.Name;
+        recipe.Id = session.RecipeId ?? session.Id;
+        recipe.StudioSource = new RecipeStudioSource
+        {
+            SessionId = session.Id, Model = session.Model, Recipe = content, Request = session.Request,
+            NutritionStale = session.NutritionStale, SopStale = session.SopStale
+        };
+        session.Request = session.Request with
+        {
+            MenuItemId = recipe.MenuItemId, MenuItemName = content.Name,
+            WastagePercentage = recipe.OverheadCosts.WastagePercentage,
+            PackagingCost = recipe.StudioDirectCosts?.PackagingCost ?? 0,
+            FuelCost = recipe.StudioDirectCosts?.FuelCost ?? 0,
+            OtherDirectCost = recipe.StudioDirectCosts?.OtherCost ?? 0,
+            CafeTargetMargin = recipe.PricingAssumptions?.TargetMarginPercentage ?? session.Request.CafeTargetMargin
+        };
+        recipe.StudioSource.Request = session.Request;
+        var stocks = await inventory.GetActiveInventoryAsync(outletId).WaitAsync(ct);
+        var estimate = new AiRecipeEstimate();
+        foreach (var line in recipe.Ingredients)
+        {
+            line.PriceSource = line.PriceSource is "model" or "local" ? line.PriceSource : "manual";
+            if (line.UnitPrice.HasValue && !line.NeedsPricing && !string.IsNullOrWhiteSpace(line.PriceUnit))
+                line.TotalCost = Math.Round(RecipeStudioCosting.ConvertQuantity(line.Quantity, line.Unit, line.PriceUnit)
+                    * line.UnitPrice.Value, 2, MidpointRounding.AwayFromZero);
+            else line.TotalCost = null;
+            estimate.Lines.Add(new AiRecipeLine
+            {
+                IngredientId = line.IngredientId, Name = line.IngredientName, Quantity = line.Quantity,
+                Unit = line.Unit, UnitPrice = line.UnitPrice, PriceUnit = line.PriceUnit, Cost = line.TotalCost,
+                PriceSource = line.PriceSource ?? "manual", Warning = line.PricingWarning,
+                InStock = RecipeStudioCosting.HasStock(line.IngredientName,
+                    line.Quantity * session.Request.Servings, line.Unit, stocks)
+            });
+        }
+        if (estimate.Lines.All(line => line.Cost.HasValue))
+        {
+            estimate.IngredientCost = estimate.Lines.Sum(line => line.Cost!.Value);
+            estimate.WastageCost = Math.Round(estimate.IngredientCost.Value * overhead.WastagePercentage / 100, 2);
+            estimate.CalculatorOverheadCost = overhead.LabourCharge + overhead.RentAllocation +
+                overhead.ElectricityCharge + overhead.Miscellaneous + (recipe.OilUsage?.CalculatedOilCost ?? 0);
+            estimate.DirectCost = estimate.IngredientCost + estimate.WastageCost + estimate.CalculatorOverheadCost +
+                (direct?.PackagingCost ?? 0) + (direct?.FuelCost ?? 0) + (direct?.OtherCost ?? 0);
+            recipe.TotalIngredientCost = estimate.IngredientCost.Value;
+            recipe.TotalMakingCost = estimate.DirectCost.Value;
+            recipe.TotalOverheadCost = recipe.TotalMakingCost - recipe.TotalIngredientCost;
+        }
+        RecipeStudioCosting.ApplyPricing(estimate, session.Request, await pricing.GetRecipeSettingsAsync().WaitAsync(ct) ?? new());
+        session.Estimate = estimate;
+        recipe.UpdatedAt = MongoService.GetIstNow();
+        await store.SaveCalculatorAsync(session, recipe, ct);
+        return recipe;
+    }
+
+    public async Task<AiRecipeSession> RefreshNutritionAsync(string outletId, string id, CancellationToken ct)
+    {
+        var session = await GetAsync(outletId, id, ct);
+        var nutrition = await generator.GenerateNutritionAsync(session.Recipe, ct);
+        if (!OpenAiRecipeGenerator.ValidNutrition(nutrition))
+            throw new RecipeStudioException(502, "AI returned invalid nutrition estimates. No changes were saved.");
+        session.Recipe.Nutrition = nutrition;
+        await store.SaveNutritionAsync(session, ct);
+        return await GetAsync(outletId, id, ct);
     }
 
     public async Task<AiRecipeSession> UseMenuImageAsync(string outletId, string id, string menuItemId, CancellationToken ct)

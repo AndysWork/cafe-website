@@ -311,6 +311,38 @@ and limits its choices to that category; items without a subcategory are support
 Both values are retained with the recipe and passed as generation context.
 Existing saved recipes remain readable.
 
+### Model estimates and Calculator corrections
+
+New Studio recipes start with model-estimated INR prices per ingredient unit
+(for example, INR/gm for a quantity in gm), rather than requiring local ingredient
+matches. Cost totals and selling recommendations use those estimates and the
+configured margins, deductions and Opex contribution. These are not live market
+quotes. Recipe Calculator can correct prices directly or optionally map each
+line to a local ingredient and its price. Price provenance remains visible.
+
+Nutrition is estimated per serving: calories, macros, fibre, sugar, saturated
+fat, sodium, cholesterol and available calcium, iron, potassium and vitamins
+A, C, D and B12. Missing values mean unknown, not zero. Estimates are not
+laboratory analysis and must be reviewed independently.
+
+Saving a Studio-linked recipe in Calculator updates the same Studio history
+entry and Saved Recipes using a stable recipe ID; it becomes visible in My AI
+Recipes without creating another generation. Reopening retains corrected costs,
+ingredients, instructions, nutrition and existing SOP. Duplicated and cross-outlet
+copies are detached from the original Studio entry. Menu prices are not published.
+Deleting a Studio entry retains its Calculator recipe as an independent saved recipe.
+Ingredient or preparation changes retain nutrition and SOP but mark them outdated;
+price-only edits do not. Save corrections first, then use **Regenerate nutrition
+only** or the bilingual SOP's regenerate action explicitly in Studio. Saving does
+not call AI. Review allergen and substitution suggestions after ingredient changes.
+
+`PUT /api/ai-recipes/{id}/calculator` saves linked Calculator corrections;
+`POST /api/ai-recipes/{id}/nutrition` refreshes only nutrition for the current
+saved recipe. Both require admin authorization and the selected outlet.
+Calculator and Studio are separate MongoDB documents: failures are reported, not
+treated as successful synchronization. Retry Save after an interrupted write; the
+stable ID prevents duplicate recipes. See the [API examples](api/ai-recipe-studio.http).
+
 ## Customer Access
 
 Customers can browse the menu and add items to the cart without signing in.

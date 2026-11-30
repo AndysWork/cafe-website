@@ -48,8 +48,40 @@ PUT {{baseUrl}}/ai-recipes/{{sessionId}}/draft
 Authorization: Bearer {{token}}
 X-Outlet-Id: {{outletId}}
 
-### Calculator handoff (includes unresolved ingredients marked Needs pricing)
+### Calculator handoff (model estimates remain editable without local mapping)
 GET {{baseUrl}}/ai-recipes/{{sessionId}}/calculator
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+
+### Save Calculator corrections to the same Studio session (use the full handoff payload for real edits)
+PUT {{baseUrl}}/ai-recipes/{{sessionId}}/calculator
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+Content-Type: application/json
+
+{
+  "outletId": "{{outletId}}",
+  "menuItemName": "Paneer bites",
+  "dietaryType": "veg",
+  "studioSource": { "sessionId": "{{sessionId}}" },
+  "ingredients": [
+    { "ingredientId": "", "ingredientName": "Paneer", "quantity": 100, "unit": "gm",
+      "unitPrice": 0.4, "priceUnit": "gm", "priceSource": "manual", "totalCost": 40 }
+  ],
+  "overheadCosts": { "labourCharge": 0, "rentAllocation": 0, "electricityCharge": 0,
+    "wastagePercentage": 3, "miscellaneous": 0 },
+  "instructions": "1. Grill until cooked.",
+  "nutrition": { "calories": 300, "proteinGrams": 20, "carbohydratesGrams": 5, "fatGrams": 15,
+    "sodiumMg": 80, "calciumMg": 250, "vitaminDMcg": null }
+}
+
+### Regenerate ONLY estimated nutrition for the current saved ingredients (does not change prices or SOP)
+POST {{baseUrl}}/ai-recipes/{{sessionId}}/nutrition
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+
+### Nutrition for a missing entry: 404, never modifies another outlet
+POST {{baseUrl}}/ai-recipes/000000000000000000000000/nutrition
 Authorization: Bearer {{token}}
 X-Outlet-Id: {{outletId}}
 

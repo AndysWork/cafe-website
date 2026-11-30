@@ -274,6 +274,23 @@ export class PriceCalculatorService {
       recipe.outletId = outletId;
     }
 
+    if (recipe.studioSource?.sessionId) {
+      return this.http.put<MenuItemRecipe>(
+        `${this.apiUrl}/ai-recipes/${encodeURIComponent(recipe.studioSource.sessionId)}/calculator`, recipe
+      ).pipe(
+        map(saved => {
+          const updated = [...this.recipesSignal().filter(item => item.id !== saved.id), saved];
+          this.recipesSignal.set(updated);
+          localStorage.setItem(`cafe_recipes_${outletId}`, JSON.stringify(updated));
+          return saved;
+        }),
+        catchError(error => {
+          console.error('Error saving linked Studio recipe', error);
+          return throwError(() => error);
+        })
+      );
+    }
+
     if (recipe.id) {
       // Update existing recipe
       return this.http.put<MenuItemRecipe>(`${this.apiUrl}/recipes/${recipe.id}`, recipe)
