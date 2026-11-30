@@ -10,6 +10,8 @@ export type TakeawayPaymentMethod = 'cash_at_counter' | 'upi-qr';
 export interface WaiterTakeawayOrder {
   isStaffOrder?: boolean;
   staffDiscountAmount?: number;
+  isFamilyOrder?: boolean;
+  familyDiscountAmount?: number;
   orderId: string;
   token: string;
   status: 'pending' | 'confirmed' | 'preparing' | 'ready' | 'delivered' | 'cancelled' | string;
@@ -41,6 +43,7 @@ export interface WaiterTakeawayOrder {
 
 export interface CreateWaiterTakeawayRequest {
   isStaffOrder?: boolean;
+  isFamilyOrder?: boolean;
   customerName: string;
   phoneNumber?: string;
   items: Array<{

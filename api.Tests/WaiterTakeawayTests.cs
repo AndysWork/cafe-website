@@ -21,7 +21,7 @@ public sealed class WaiterTakeawayTests
         order.DiscountAmount = 5;
         order.LoyaltyPointsUsed = 20;
         order.LoyaltyDiscountAmount = 5;
-        StaffOrderDiscount.Apply(order);
+        OrderDiscountPolicy.Apply(order);
         Assert.Equal(discount, order.StaffDiscountAmount);
         Assert.Equal(discount, order.DiscountAmount);
         Assert.Equal(total, order.Total);
@@ -41,13 +41,63 @@ public sealed class WaiterTakeawayTests
         order.PlatformCharge = 2;
         order.DeliveryFee = 3;
         order.PackagingCharge = 10;
-        StaffOrderDiscount.Apply(order);
+        OrderDiscountPolicy.Apply(order);
         Assert.Equal(24, order.StaffDiscountAmount);
         Assert.Equal(96, order.Total);
         order.Subtotal = 50;
-        StaffOrderDiscount.Apply(order);
+        OrderDiscountPolicy.Apply(order);
         Assert.Equal(14, order.StaffDiscountAmount);
         Assert.Equal(56, order.Total);
+    }
+
+    [Theory]
+    [InlineData(100, 10, 33, 77)]
+    [InlineData(100.03, 0, 30.01, 70.02)]
+    [InlineData(0.35, 0, 0.11, 0.24)]
+    [InlineData(-5, 0, 0, 0)]
+    public void FamilyDiscountReplacesOtherSavingsAndUsesRoundedGross(
+        decimal subtotal, decimal packaging, decimal discount, decimal total)
+    {
+        var order = Takeaway();
+        order.IsFamilyOrder = true;
+        order.StaffDiscountAmount = 20;
+        order.Subtotal = subtotal;
+        order.PackagingCharge = packaging;
+        order.CouponCode = "OLD";
+        order.DiscountAmount = 5;
+        order.LoyaltyPointsUsed = 20;
+        order.LoyaltyDiscountAmount = 5;
+        OrderDiscountPolicy.Apply(order);
+        Assert.Equal(discount, order.FamilyDiscountAmount);
+        Assert.Equal(discount, order.DiscountAmount);
+        Assert.Equal(total, order.Total);
+        Assert.Equal(0, order.StaffDiscountAmount);
+        Assert.Null(order.CouponCode);
+        Assert.Equal(0, order.LoyaltyPointsUsed);
+        Assert.Equal(0, order.LoyaltyDiscountAmount);
+        if (discount > 0)
+            Assert.Contains("Family discount (30%)", new InvoiceRenderService().Render(order));
+    }
+
+    [Fact]
+    public void FamilyDiscountRecalculatesAllChargesAndRejectsStackingWithStaff()
+    {
+        var order = Takeaway();
+        order.IsFamilyOrder = true;
+        order.Subtotal = 100;
+        order.Tax = 5;
+        order.PlatformCharge = 2;
+        order.DeliveryFee = 3;
+        order.PackagingCharge = 10;
+        OrderDiscountPolicy.Apply(order);
+        Assert.Equal(36, order.FamilyDiscountAmount);
+        Assert.Equal(84, order.Total);
+        order.Subtotal = 50;
+        OrderDiscountPolicy.Apply(order);
+        Assert.Equal(21, order.FamilyDiscountAmount);
+        Assert.Equal(49, order.Total);
+        order.IsStaffOrder = true;
+        Assert.Throws<InvalidOperationException>(() => OrderDiscountPolicy.Apply(order));
     }
 
     [Fact]
@@ -57,7 +107,7 @@ public sealed class WaiterTakeawayTests
         order.Subtotal = 100;
         order.DiscountAmount = 10;
         order.Total = 90;
-        StaffOrderDiscount.Apply(order);
+        OrderDiscountPolicy.Apply(order);
         Assert.Equal(90, order.Total);
         Assert.Equal(10, order.DiscountAmount);
         Assert.Equal(0, order.StaffDiscountAmount);

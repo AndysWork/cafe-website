@@ -15,7 +15,7 @@ import { BillPrintTrigger, BillPrinterService } from '../../services/bill-printe
 import { renderTakeawayBill } from '../../utils/bill-receipt';
 import { BillPrinterControlComponent } from '../bill-printer-control/bill-printer-control.component';
 import { shopMenuPrice } from '../../utils/shop-menu-price';
-import { staffOrderDiscount } from '../../utils/staff-order-discount';
+import { familyOrderDiscount, staffOrderDiscount } from '../../utils/staff-order-discount';
 
 interface TakeawayCartLine {
   menuItem: MenuItem;
@@ -45,6 +45,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
   menuItems: MenuItem[] = [];
   cart: TakeawayCartLine[] = [];
   isStaffOrder = false;
+  isFamilyOrder = false;
   orders: WaiterTakeawayOrder[] = [];
   selectedVariants: Record<string, string> = {};
   selectedAddOns: Record<string, Set<string>> = {};
@@ -101,11 +102,25 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
   }
 
   get cartTotal(): number {
-    return this.cart.length ? Math.round((this.cartSubtotal + this.packagingCharge - this.staffDiscountAmount) * 100) / 100 : 0;
+    return this.cart.length ? Math.round((this.cartSubtotal + this.packagingCharge - this.staffDiscountAmount - this.familyDiscountAmount) * 100) / 100 : 0;
   }
 
   get staffDiscountAmount(): number {
     return this.isStaffOrder && this.cart.length ? staffOrderDiscount(this.cartSubtotal + this.packagingCharge) : 0;
+  }
+
+  get familyDiscountAmount(): number {
+    return this.isFamilyOrder && this.cart.length ? familyOrderDiscount(this.cartSubtotal + this.packagingCharge) : 0;
+  }
+
+  toggleOrderDiscount(type: 'staff' | 'family'): void {
+    if (type === 'staff') {
+      this.isStaffOrder = !this.isStaffOrder;
+      this.isFamilyOrder = false;
+    } else {
+      this.isFamilyOrder = !this.isFamilyOrder;
+      this.isStaffOrder = false;
+    }
   }
 
   get cartItemCount(): number {
@@ -167,6 +182,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
     if (!this.cart.length) {
       this.mobileCartOpen = false;
       this.isStaffOrder = false;
+      this.isFamilyOrder = false;
     }
   }
 
@@ -183,6 +199,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
     const payNow = this.paymentTiming === 'upfront';
     this.subscriptions.add(this.takeawayService.createOrder({
       isStaffOrder: this.isStaffOrder,
+      isFamilyOrder: this.isFamilyOrder,
       customerName: this.customerName.trim(),
       phoneNumber: this.phoneNumber.trim() || undefined,
       items: this.cart.map(line => ({
@@ -356,6 +373,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
 
   private resetForm(): void {
     this.isStaffOrder = false;
+    this.isFamilyOrder = false;
     this.cart = [];
     this.customerName = '';
     this.phoneNumber = '';

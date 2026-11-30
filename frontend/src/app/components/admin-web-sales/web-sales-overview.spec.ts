@@ -102,4 +102,21 @@ describe('web sales overview', () => {
     expect(result.discounts).toBe(47);
     expect(result.orderValue).toBe(263);
   });
+
+  it('keeps family metrics distinct while including their discounts only once in the selected-period total', () => {
+    const date = '2026-03-02T10:00:00Z';
+    const result = calculateWebSalesOverview([
+      order('family', date, { isFamilyOrder: true, familyDiscountAmount: 30, discountAmount: 30, total: 70 }),
+      order('staff', date, { isStaffOrder: true, staffDiscountAmount: 20, discountAmount: 20, total: 80 }),
+      order('cancelled', date, { isFamilyOrder: true, familyDiscountAmount: 300, discountAmount: 300, status: 'cancelled' }),
+      order('rejected', date, { isFamilyOrder: true, familyDiscountAmount: 300, discountAmount: 300, status: 'rejected' }),
+      order('previous', '2026-03-01T10:00:00Z', { isFamilyOrder: true, familyDiscountAmount: 30, discountAmount: 30 })
+    ], '2026-03-02', '2026-03-02');
+    expect(result.familyOrders).toBe(1);
+    expect(result.familyDiscounts).toBe(30);
+    expect(result.staffOrders).toBe(1);
+    expect(result.staffDiscounts).toBe(20);
+    expect(result.discounts).toBe(50);
+    expect(result.orderValue).toBe(150);
+  });
 });

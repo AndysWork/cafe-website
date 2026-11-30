@@ -562,21 +562,27 @@ public sealed class DineInCustomerAttributionTests
         Assert.Equal(revisedRoundTotal + 50, bill.GetProperty("amountDue").GetDecimal());
     }
 
-    [Fact]
-    public async Task StaffDiscountAppliesOnlyToTheSelectedRoundAndIsRecomputedDuringReconciliation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SpecialDiscountAppliesOnlyToTheSelectedRoundAndIsRecomputedDuringReconciliation(bool family)
     {
+        var discount = family ? 30m : 20m;
+        var payable = 100 - discount;
+        var discountField = family ? "familyDiscountAmount" : "staffDiscountAmount";
         var response = await _function.PlaceDineInOrder(Request(new CreateOrderRequest
         {
-            OutletId = OutletId, TableNumber = "T1", IsStaffOrder = true,
+            OutletId = OutletId, TableNumber = "T1", IsStaffOrder = !family, IsFamilyOrder = family,
             Items = new() { new() { MenuItemId = MenuItemId, Quantity = 1 } }
         }));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var staff = Assert.Single(_savedOrders);
-        Assert.True(staff.IsStaffOrder);
-        Assert.Equal(20, staff.StaffDiscountAmount);
-        Assert.Equal(80, staff.Total);
+        Assert.Equal(!family, staff.IsStaffOrder);
+        Assert.Equal(family, staff.IsFamilyOrder);
+        Assert.Equal(discount, family ? staff.FamilyDiscountAmount : staff.StaffDiscountAmount);
+        Assert.Equal(payable, staff.Total);
         var firstBill = ReadBody(response).GetProperty("session");
-        Assert.Equal(20, firstBill.GetProperty("staffDiscountAmount").GetDecimal());
+        Assert.Equal(discount, firstBill.GetProperty(discountField).GetDecimal());
         Assert.Equal(0, firstBill.GetProperty("orderAdjustments").GetDecimal());
         Assert.False(firstBill.GetProperty("canApplyCoupon").GetBoolean());
         var couponResponse = await _function.ApplyCoupon(Request(new { couponCode = "SAVE" }), SessionId);
@@ -584,36 +590,39 @@ public sealed class DineInCustomerAttributionTests
 
         await PlaceOrder("Asha");
         Assert.False(_savedOrders[1].IsStaffOrder);
+        Assert.False(_savedOrders[1].IsFamilyOrder);
         Assert.Equal(100, _savedOrders[1].Total);
-        Assert.Equal(180, _session!.GrandTotal);
+        Assert.Equal(100 + payable, _session!.GrandTotal);
         response = await Reconcile(staff, 2);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(40, staff.StaffDiscountAmount);
-        Assert.Equal(160, staff.Total);
-        Assert.Equal(260, _session.GrandTotal);
-        Assert.Equal(40, ReadBody(response).GetProperty("staffDiscountAmount").GetDecimal());
+        Assert.Equal(2 * discount, family ? staff.FamilyDiscountAmount : staff.StaffDiscountAmount);
+        Assert.Equal(2 * payable, staff.Total);
+        Assert.Equal(100 + 2 * payable, _session.GrandTotal);
+        Assert.Equal(2 * discount, ReadBody(response).GetProperty(discountField).GetDecimal());
         response = await Reconcile(staff, 2, manualTotal: 1);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(160, staff.Total);
-        Assert.Equal(260, _session.GrandTotal);
+        Assert.Equal(2 * payable, staff.Total);
+        Assert.Equal(100 + 2 * payable, _session.GrandTotal);
         var itemVoid = new DineInVoidRequest { OrderId = staff.Id!, MenuItemId = MenuItemId, Quantity = 1 };
         _session.VoidRequests.Add(itemVoid);
         response = await _function.ReviewVoidRequest(Request(new { decision = "approved" }, roleOverride: "admin"),
             SessionId, itemVoid.Id);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(20, staff.StaffDiscountAmount);
-        Assert.Equal(80, staff.Total);
-        Assert.Equal(180, _session.GrandTotal);
+        Assert.Equal(discount, family ? staff.FamilyDiscountAmount : staff.StaffDiscountAmount);
+        Assert.Equal(payable, staff.Total);
+        Assert.Equal(100 + payable, _session.GrandTotal);
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task CustomerCannotRequestStaffDiscount(bool dineIn)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task CustomerCannotRequestSpecialDiscount(bool dineIn, bool family)
     {
         var request = Request(new CreateOrderRequest
         {
-            OutletId = OutletId, TableNumber = "T1", IsStaffOrder = true,
+            OutletId = OutletId, TableNumber = "T1", IsStaffOrder = !family, IsFamilyOrder = family,
             Items = new() { new() { MenuItemId = MenuItemId, Quantity = 1 } }
         }, isWaiter: false);
         var response = dineIn ? await _function.PlaceDineInOrder(request) : await _orderFunction.CreateOrder(request);
@@ -622,18 +631,51 @@ public sealed class DineInCustomerAttributionTests
         Assert.Null(_session);
     }
 
+    [Theory]
+    [InlineData("dine-in")]
+    [InlineData("takeaway")]
+    [InlineData("reconcile")]
+    public async Task StaffAndFamilyFlagsTogetherAreRejectedBeforeSaving(string route)
+    {
+        if (route == "reconcile") await PlaceOrder("Asha");
+        var count = _savedOrders.Count;
+        var request = Request(new
+        {
+            outletId = OutletId, tableNumber = "T1", customerName = "Asha",
+            reason = "Correct discount designation", isStaffOrder = true, isFamilyOrder = true,
+            items = new[] { new { menuItemId = MenuItemId, quantity = 1 } }
+        }, roleOverride: "admin");
+        var response = route switch
+        {
+            "dine-in" => await _function.PlaceDineInOrder(request),
+            "takeaway" => await new WaiterTakeawayFunction(
+                _orders.Object, _menu.Object, _outlets.Object, _users.Object,
+                null!, _auth, null!, NullLoggerFactory.Instance).CreateTakeawayOrder(request),
+            _ => await _orderFunction.AdminReconcileOrder(request, _savedOrders[0].Id!)
+        };
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(count, _savedOrders.Count);
+        _orders.Verify(value => value.UpdateOrderAsync(It.IsAny<Order>()), Times.Never);
+    }
+
     [Fact]
-    public void SessionCouponsAndLoyaltyCannotDiscountStaffRoundsAgain()
+    public void SessionCouponsAndLoyaltyCannotDiscountStaffOrFamilyRoundsAgain()
     {
         var staff = new Order { IsStaffOrder = true, Subtotal = 100, Total = 80, StaffDiscountAmount = 20, DiscountAmount = 20 };
+        var family = new Order { IsFamilyOrder = true, Subtotal = 100, Total = 70, FamilyDiscountAmount = 30, DiscountAmount = 30 };
         var normal = new Order { Subtotal = 50, Total = 50 };
         var session = new DineInSession { DiscountAmount = 60, LoyaltyDiscountAmount = 10, LoyaltyPointsUsed = 40 };
-        DineInBillTotals.Apply(session, new[] { staff, normal });
-        Assert.Equal(50, StaffOrderDiscount.CouponEligibleSubtotal(new[] { staff, normal }));
+        DineInBillTotals.Apply(session, new[] { staff, family, normal });
+        Assert.Equal(50, OrderDiscountPolicy.CouponEligibleSubtotal(new[] { staff, family, normal }));
         Assert.Equal(50, session.DiscountAmount);
         Assert.Equal(0, session.LoyaltyDiscountAmount);
-        Assert.Equal(80, session.GrandTotal);
+        Assert.Equal(150, session.GrandTotal);
         Assert.Equal(0, session.LoyaltyPointsUsed);
+        session.CouponCode = "OLD";
+        DineInBillTotals.Apply(session, new[] { staff, family });
+        Assert.Equal(0, session.DiscountAmount);
+        Assert.Null(session.CouponCode);
+        Assert.Equal(150, session.GrandTotal);
     }
 
     [Fact]
@@ -683,8 +725,10 @@ public sealed class DineInCustomerAttributionTests
         Assert.Equal(88, collection.Total);
     }
 
-    [Fact]
-    public async Task ReconciliationPreservesWelcomeRedemptionWhenCouponFieldsAreCleared()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReconciliationPreservesWelcomeRedemptionWhenCouponFieldsAreCleared(bool family)
     {
         var order = new Order
         {
@@ -695,12 +739,13 @@ public sealed class DineInCustomerAttributionTests
         _savedOrders.Add(order);
         var response = await _orderFunction.AdminReconcileOrder(Request(new
         {
-            reason = "Correct historical discount", clearCouponAndLoyalty = true
+            reason = "Correct historical discount", clearCouponAndLoyalty = true, isFamilyOrder = family
         }, roleOverride: "admin"), order.Id);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Null(order.CouponCode);
-        Assert.Equal(0, order.DiscountAmount);
+        Assert.Equal(family ? 30 : 0, order.DiscountAmount);
+        Assert.Equal(family ? 70 : 100, order.Total);
         Assert.True(order.WelcomeCouponRedeemed);
     }
 
@@ -744,7 +789,7 @@ public sealed class DineInCustomerAttributionTests
     [InlineData("cash_at_counter", true)]
     [InlineData("upi-qr", true)]
     [InlineData("upi-qr", false)]
-    public async Task AdminStaffConversionUpdatesOnlySelectedRoundAndPreservesActualPartialCollections(string method, bool paid)
+    public async Task AdminSpecialConversionUpdatesOnlySelectedRoundAndPreservesActualPartialCollections(string method, bool paid)
     {
         await PlaceOrder("Asha");
         await PlaceOrder("Asha");
@@ -753,20 +798,24 @@ public sealed class DineInCustomerAttributionTests
         _session.PaymentStatus = paid ? "paid" : "partially_paid";
         _session.AmountPaid = paid ? 200 : 50;
         _session.PaymentEntries = new() { new() { Amount = _session.AmountPaid, PaymentMethod = method, Status = "confirmed" } };
-        foreach (var staff in new[] { true, true, false })
+        foreach (var (staff, family) in new[] { (true, false), (false, true), (false, true), (false, false) })
         {
+            var discount = staff ? 20 : family ? 30 : 0;
             var response = await _orderFunction.AdminReconcileOrder(Request(new
             {
-                reason = "Correct historical staff designation", isStaffOrder = staff
+                reason = "Correct historical special designation", isStaffOrder = staff, isFamilyOrder = family
             }, roleOverride: "admin"), order.Id!);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.Equal(staff, order.IsStaffOrder);
+            Assert.Equal(family, order.IsFamilyOrder);
             Assert.Equal(staff ? 20 : 0, order.StaffDiscountAmount);
-            Assert.Equal(staff ? 20 : 0, order.DiscountAmount);
-            Assert.Equal(staff ? 80 : 100, order.Total);
+            Assert.Equal(family ? 30 : 0, order.FamilyDiscountAmount);
+            Assert.Equal(discount, order.DiscountAmount);
+            Assert.Equal(100 - discount, order.Total);
             Assert.False(_savedOrders[1].IsStaffOrder);
+            Assert.False(_savedOrders[1].IsFamilyOrder);
             Assert.Equal(100, _savedOrders[1].Total);
-            var expectedBill = staff ? 180 : 200;
+            var expectedBill = 200 - discount;
             var expectedCollection = paid ? expectedBill : 50;
             Assert.Equal(expectedBill, _session.GrandTotal);
             Assert.Equal(expectedCollection, _session.AmountPaid);
@@ -779,48 +828,56 @@ public sealed class DineInCustomerAttributionTests
         }
     }
 
-    [Fact]
-    public async Task StaffConversionCorrectsPaidSessionWhenReplacingCouponLeavesRoundTotalUnchanged()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SpecialConversionCorrectsPaidSessionWhenReplacingCouponLeavesRoundTotalUnchanged(bool family)
     {
+        var discount = family ? 30 : 20;
+        var total = 100 - discount;
         await PlaceOrder("Asha");
         var order = _savedOrders[0];
-        order.DiscountAmount = 20;
+        order.DiscountAmount = discount;
         order.CouponCode = "OLD";
-        order.Total = 80;
+        order.Total = total;
         _session!.DiscountAmount = 10;
         _session.CouponCode = "SESSION";
         _session.Status = _session.PaymentStatus = "paid";
-        _session.GrandTotal = _session.AmountPaid = 70;
-        _session.PaymentEntries = new() { new() { Amount = 70, PaymentMethod = "upi-qr", Status = "confirmed" } };
+        _session.GrandTotal = _session.AmountPaid = total - 10;
+        _session.PaymentEntries = new() { new() { Amount = total - 10, PaymentMethod = "upi-qr", Status = "confirmed" } };
         var response = await _orderFunction.AdminReconcileOrder(Request(new
         {
-            reason = "Replace historical coupon with staff pricing", isStaffOrder = true
+            reason = "Replace historical coupon with special pricing", isStaffOrder = !family, isFamilyOrder = family
         }, roleOverride: "admin"), order.Id!);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(80, order.Total);
-        Assert.Equal(20, order.StaffDiscountAmount);
+        Assert.Equal(total, order.Total);
+        Assert.Equal(discount, family ? order.FamilyDiscountAmount : order.StaffDiscountAmount);
         Assert.Equal(0, _session.DiscountAmount);
         Assert.Null(_session.CouponCode);
-        Assert.Equal(80, _session.GrandTotal);
-        Assert.Equal(80, _session.AmountPaid);
-        Assert.Equal(80, _session.PaymentEntries.Sum(entry => entry.Amount));
+        Assert.Equal(total, _session.GrandTotal);
+        Assert.Equal(total, _session.AmountPaid);
+        Assert.Equal(total, _session.PaymentEntries.Sum(entry => entry.Amount));
     }
 
     [Theory]
-    [InlineData("dine-in", "waiter", null, HttpStatusCode.Forbidden)]
-    [InlineData("delivery", "admin", null, HttpStatusCode.BadRequest)]
-    [InlineData("dine-in", "admin", 1, HttpStatusCode.BadRequest)]
-    public async Task InvalidStaffConversionIsRejectedBeforeSaving(string type, string role, int? manualTotal, HttpStatusCode expected)
+    [InlineData("dine-in", "waiter", null, false, HttpStatusCode.Forbidden)]
+    [InlineData("delivery", "admin", null, false, HttpStatusCode.BadRequest)]
+    [InlineData("dine-in", "admin", 1, false, HttpStatusCode.BadRequest)]
+    [InlineData("dine-in", "waiter", null, true, HttpStatusCode.Forbidden)]
+    [InlineData("delivery", "admin", null, true, HttpStatusCode.BadRequest)]
+    [InlineData("dine-in", "admin", 1, true, HttpStatusCode.BadRequest)]
+    public async Task InvalidSpecialConversionIsRejectedBeforeSaving(string type, string role, int? manualTotal, bool family, HttpStatusCode expected)
     {
         await PlaceOrder("Asha");
         var order = _savedOrders[0];
         order.OrderType = type;
         var response = await _orderFunction.AdminReconcileOrder(Request(new
         {
-            reason = "Correct staff designation", isStaffOrder = true, manualTotalOverride = manualTotal
+            reason = "Correct special designation", isStaffOrder = !family, isFamilyOrder = family, manualTotalOverride = manualTotal
         }, roleOverride: role), order.Id!);
         Assert.Equal(expected, response.StatusCode);
         Assert.False(order.IsStaffOrder);
+        Assert.False(order.IsFamilyOrder);
         Assert.Equal(100, order.Total);
         _orders.Verify(value => value.UpdateOrderAsync(It.IsAny<Order>()), Times.Never);
     }
@@ -1085,7 +1142,7 @@ public sealed class DineInCustomerAttributionTests
         order.Items[0].Quantity = 3;
         order.Items[0].Total = order.Subtotal = order.Total = 300;
         order.IsStaffOrder = staffOrder;
-        StaffOrderDiscount.Apply(order);
+        OrderDiscountPolicy.Apply(order);
         await PlaceOrder("Asha");
         _session!.DiscountAmount = 10;
         _session.LoyaltyDiscountAmount = 5;

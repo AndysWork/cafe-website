@@ -64,7 +64,8 @@ public class InvoiceRenderService
         }
         if (order.DiscountAmount > 0)
         {
-            var label = order.IsStaffOrder ? "Staff discount (20%)" : "Discount";
+            var label = order.IsStaffOrder ? "Staff discount (20%)"
+                : order.IsFamilyOrder ? "Family discount (30%)" : "Discount";
             sb.AppendLine($"{label,-36}{-order.DiscountAmount,12:0.##}");
         }
 

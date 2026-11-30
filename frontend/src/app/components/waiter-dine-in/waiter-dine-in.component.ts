@@ -8,7 +8,7 @@ import { MenuItem, MenuService } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
 import { getOrderingUnavailableReason } from '../../models/outlet.model';
 import { WaiterTakeawayComponent } from '../waiter-takeaway/waiter-takeaway.component';
-import { staffOrderDiscount } from '../../utils/staff-order-discount';
+import { familyOrderDiscount, staffOrderDiscount } from '../../utils/staff-order-discount';
 
 interface WaiterCartLine {
   menuItem: MenuItem;
@@ -39,6 +39,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   menuItems: MenuItem[] = [];
   cart: WaiterCartLine[] = [];
   isStaffOrder = false;
+  isFamilyOrder = false;
   pendingQrOrders: PendingQrDineInOrder[] = [];
   currentSessionOrders: DineInSessionOrder[] = [];
   editingQrOrderId = '';
@@ -127,8 +128,22 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
     return this.isStaffOrder ? staffOrderDiscount(this.cartSubtotal) : 0;
   }
 
+  get familyDiscountAmount(): number {
+    return this.isFamilyOrder ? familyOrderDiscount(this.cartSubtotal) : 0;
+  }
+
+  toggleOrderDiscount(type: 'staff' | 'family'): void {
+    if (type === 'staff') {
+      this.isStaffOrder = !this.isStaffOrder;
+      this.isFamilyOrder = false;
+    } else {
+      this.isFamilyOrder = !this.isFamilyOrder;
+      this.isStaffOrder = false;
+    }
+  }
+
   get cartTotal(): number {
-    return Math.round((this.cartSubtotal - this.staffDiscountAmount) * 100) / 100;
+    return Math.round((this.cartSubtotal - this.staffDiscountAmount - this.familyDiscountAmount) * 100) / 100;
   }
 
   get cartItemCount(): number {
@@ -137,6 +152,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
 
   selectTable(tableNumber: string): void {
     this.isStaffOrder = false;
+    this.isFamilyOrder = false;
     this.selectedTableNumber = tableNumber;
     this.mobileCartOpen = false;
     this.customerName = this.selectedTable?.customerName || '';
@@ -176,6 +192,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
     if (!this.cart.length) {
       this.mobileCartOpen = false;
       this.isStaffOrder = false;
+      this.isFamilyOrder = false;
     }
   }
 
@@ -217,6 +234,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
     const outletId = this.outletService.getSelectedOutletId() || undefined;
     this.subscriptions.add(this.dineInService.placeWaiterDineInOrder({
       isStaffOrder: this.isStaffOrder,
+      isFamilyOrder: this.isFamilyOrder,
       tableNumber: this.selectedTableNumber,
       outletId,
       customerName: this.customerName.trim() || undefined,
@@ -232,6 +250,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
         this.message = response?.message || 'Order sent to the kitchen.';
         this.cart = [];
         this.isStaffOrder = false;
+        this.isFamilyOrder = false;
         this.orderNotes = '';
         this.mobileCartOpen = false;
         this.submittingOrder = false;

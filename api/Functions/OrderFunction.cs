@@ -139,10 +139,10 @@ public class OrderFunction
             // Parse request
             var (orderRequest, validationError) = await ValidationHelper.ValidateBody<CreateOrderRequest>(req);
             if (validationError != null) return validationError;
-            if (orderRequest.IsStaffOrder)
+            if (orderRequest.IsStaffOrder || orderRequest.IsFamilyOrder)
             {
                 var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
-                await forbidden.WriteAsJsonAsync(new { error = "Use the authorized waiter takeaway or dine-in screen for Staff Orders." });
+                await forbidden.WriteAsJsonAsync(new { error = "Use the authorized waiter takeaway or dine-in screen for Staff or Family Orders." });
                 return forbidden;
             }
 
@@ -1418,7 +1418,7 @@ public class OrderFunction
             var loyaltyCap = Math.Max(0, order.Subtotal + order.Tax + order.PlatformCharge + order.DeliveryFee - order.DiscountAmount);
             order.LoyaltyDiscountAmount = Math.Min(order.LoyaltyDiscountAmount, loyaltyCap);
             order.Total = Math.Max(0, order.Subtotal + order.Tax + order.PlatformCharge + order.DeliveryFee - order.DiscountAmount - order.LoyaltyDiscountAmount);
-            StaffOrderDiscount.Apply(order);
+            OrderDiscountPolicy.Apply(order);
             order.UpdatedAt = MongoService.GetIstNow();
 
             var updated = await _orderRepo.UpdateOrderAsync(order);
@@ -1494,20 +1494,27 @@ public class OrderFunction
                 order.WelcomeCouponRedeemed = true;
 
             var isStaffOrder = reconcileRequest.IsStaffOrder ?? order.IsStaffOrder;
-            if (isStaffOrder && !order.IsStaffOrder
+            var isFamilyOrder = reconcileRequest.IsFamilyOrder ?? order.IsFamilyOrder;
+            if (isStaffOrder && isFamilyOrder)
+            {
+                var badDiscount = req.CreateResponse(HttpStatusCode.BadRequest);
+                await badDiscount.WriteAsJsonAsync(new { error = "Choose either Staff Order or Family Order, not both." });
+                return badDiscount;
+            }
+            if (((isStaffOrder && !order.IsStaffOrder) || (isFamilyOrder && !order.IsFamilyOrder))
                 && !string.Equals(order.OrderType, "dine-in", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(order.OrderType, "pickup", StringComparison.OrdinalIgnoreCase))
             {
                 var invalidStaffOrder = req.CreateResponse(HttpStatusCode.BadRequest);
-                await invalidStaffOrder.WriteAsJsonAsync(new { error = "Staff Order discounts are available only for Dine-In and Takeaway orders." });
+                await invalidStaffOrder.WriteAsJsonAsync(new { error = "Staff and Family Order discounts are available only for Dine-In and Takeaway orders." });
                 return invalidStaffOrder;
             }
 
             DineInSession? reconciliationSession = null;
-            if (isStaffOrder && (reconcileRequest.ManualSubtotalOverride.HasValue || reconcileRequest.ManualTotalOverride.HasValue))
+            if ((isStaffOrder || isFamilyOrder) && (reconcileRequest.ManualSubtotalOverride.HasValue || reconcileRequest.ManualTotalOverride.HasValue))
             {
                 var invalidOverride = req.CreateResponse(HttpStatusCode.BadRequest);
-                await invalidOverride.WriteAsJsonAsync(new { error = "Staff Orders use item prices and a fixed 20% discount. Change the items or charges instead of overriding subtotal or total." });
+                await invalidOverride.WriteAsJsonAsync(new { error = "Staff and Family Orders use item prices and fixed 20% or 30% discounts. Change the items or charges instead of overriding subtotal or total." });
                 return invalidOverride;
             }
             if (!string.IsNullOrWhiteSpace(order.DineInSessionId))
@@ -1597,6 +1604,8 @@ public class OrderFunction
             {
                 order.IsStaffOrder,
                 order.StaffDiscountAmount,
+                order.IsFamilyOrder,
+                order.FamilyDiscountAmount,
                 order.CreatedAt,
                 order.Status,
                 order.PaymentStatus,
@@ -1725,12 +1734,14 @@ public class OrderFunction
                 order.LoyaltyDiscountAmount = 0;
             }
 
-            if (order.IsStaffOrder && !isStaffOrder)
+            if ((order.IsStaffOrder && !isStaffOrder) || (order.IsFamilyOrder && !isFamilyOrder))
             {
                 order.StaffDiscountAmount = 0;
+                order.FamilyDiscountAmount = 0;
                 order.DiscountAmount = 0;
             }
             order.IsStaffOrder = isStaffOrder;
+            order.IsFamilyOrder = isFamilyOrder;
 
             order.Subtotal = reconcileRequest.ManualSubtotalOverride.HasValue
                 ? Math.Round(reconcileRequest.ManualSubtotalOverride.Value, 2)
@@ -1752,10 +1763,11 @@ public class OrderFunction
             order.Total = reconcileRequest.ManualTotalOverride.HasValue
                 ? Math.Round(Math.Max(0, reconcileRequest.ManualTotalOverride.Value), 2)
                 : Math.Round(Math.Max(0, gross - order.DiscountAmount - order.LoyaltyDiscountAmount), 2);
-            StaffOrderDiscount.Apply(order);
+            OrderDiscountPolicy.Apply(order);
 
             var reconcilePaidBill = reconcileRequest.Items != null || order.Total != oldState.Total
                 || order.IsStaffOrder != oldState.IsStaffOrder
+                || order.IsFamilyOrder != oldState.IsFamilyOrder
                 || !string.Equals(order.Status, oldState.Status, StringComparison.OrdinalIgnoreCase);
             string? paidSessionPaymentMethod = null;
             if (reconcilePaidBill && reconciliationSession != null
@@ -1829,6 +1841,8 @@ public class OrderFunction
                 {
                     order.IsStaffOrder,
                     order.StaffDiscountAmount,
+                    order.IsFamilyOrder,
+                    order.FamilyDiscountAmount,
                     order.CreatedAt,
                     order.Status,
                     order.PaymentStatus,
@@ -2781,6 +2795,8 @@ public class OrderFunction
             DiscountAmount = order.DiscountAmount,
             IsStaffOrder = order.IsStaffOrder,
             StaffDiscountAmount = order.StaffDiscountAmount,
+            IsFamilyOrder = order.IsFamilyOrder,
+            FamilyDiscountAmount = order.FamilyDiscountAmount,
             LoyaltyPointsUsed = order.LoyaltyPointsUsed,
             LoyaltyDiscountAmount = order.LoyaltyDiscountAmount,
             Status = order.Status,

@@ -40,6 +40,8 @@ export interface Order {
   discountAmount?: number;
   isStaffOrder?: boolean;
   staffDiscountAmount?: number;
+  isFamilyOrder?: boolean;
+  familyDiscountAmount?: number;
   loyaltyPointsUsed?: number;
   loyaltyDiscountAmount?: number;
   status: 'pending' | 'confirmed' | 'preparing' | 'ready' | 'served' | 'out-for-delivery' | 'delivered' | 'cancelled' | 'rejected' | 'scheduled';
@@ -100,6 +102,7 @@ export interface AdminReconcileOrderItemRequest {
 
 export interface AdminReconcileOrderRequest {
   isStaffOrder?: boolean;
+  isFamilyOrder?: boolean;
   reconcileSessionPaymentMethod?: boolean;
   reason: string;
   status?: string;

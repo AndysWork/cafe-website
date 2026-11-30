@@ -30,6 +30,8 @@ export interface WebSalesOverview {
   discounts: number;
   staffDiscounts: number;
   staffOrders: number;
+  familyDiscounts: number;
+  familyOrders: number;
   paidOrderValue: number;
   awaitingPaymentValue: number;
   cancelledOrders: number;
@@ -78,6 +80,8 @@ export function calculateWebSalesOverview(orders: Order[], start: string, end: s
   let discounts = 0;
   let staffDiscounts = 0;
   let staffOrders = 0;
+  let familyDiscounts = 0;
+  let familyOrders = 0;
   let paidOrderValue = 0;
   let awaitingPaymentValue = 0;
   let cancelledOrders = 0;
@@ -103,6 +107,8 @@ export function calculateWebSalesOverview(orders: Order[], start: string, end: s
     discounts += (Number(order.discountAmount) || 0) + (Number(order.loyaltyDiscountAmount) || 0);
     staffDiscounts += Number(order.staffDiscountAmount) || 0;
     if (order.isStaffOrder) staffOrders++;
+    familyDiscounts += Number(order.familyDiscountAmount) || 0;
+    if (order.isFamilyOrder) familyOrders++;
     if (!order.dineInSessionId && order.paymentMethod !== 'dine_in_tab') {
       const paymentStatus = (order.paymentStatus || '').toLowerCase();
       if (paymentStatus === 'paid') paidOrderValue += value;
@@ -127,7 +133,7 @@ export function calculateWebSalesOverview(orders: Order[], start: string, end: s
   }
   return {
     orders: count, orderValue, grossValue, average: count ? orderValue / count : 0,
-    discounts, staffDiscounts, staffOrders, paidOrderValue, awaitingPaymentValue, cancelledOrders,
+    discounts, staffDiscounts, staffOrders, familyDiscounts, familyOrders, paidOrderValue, awaitingPaymentValue, cancelledOrders,
     trend, sources,
     items: Array.from(items.values())
       .map(({ orderIds, ...item }) => ({ ...item, orders: orderIds.size }))

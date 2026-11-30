@@ -142,6 +142,12 @@ public class Order : ISoftDeletable
     [BsonElement("staffDiscountAmount")]
     public decimal StaffDiscountAmount { get; set; }
 
+    [BsonElement("isFamilyOrder")]
+    public bool IsFamilyOrder { get; set; }
+
+    [BsonElement("familyDiscountAmount")]
+    public decimal FamilyDiscountAmount { get; set; }
+
     [BsonElement("loyaltyPointsUsed")]
     public int LoyaltyPointsUsed { get; set; }
 
@@ -470,6 +476,8 @@ public class CreateOrderRequest
 
     public bool IsStaffOrder { get; set; }
 
+    public bool IsFamilyOrder { get; set; }
+
     [Required(ErrorMessage = "Order must contain at least one item")]
     [MinLength(1, ErrorMessage = "Order must contain at least one item")]
     public List<OrderItemRequest> Items { get; set; } = new();
@@ -554,6 +562,7 @@ public class AdminConfirmPaymentRequest
 public class AdminReconcileOrderRequest
 {
     public bool? IsStaffOrder { get; set; }
+    public bool? IsFamilyOrder { get; set; }
 
     public bool ReconcileSessionPaymentMethod { get; set; }
 
@@ -745,6 +754,8 @@ public class OrderResponse
     public DateTime? RequestedDeliveryAtUtc { get; set; }
     public bool IsStaffOrder { get; set; }
     public decimal StaffDiscountAmount { get; set; }
+    public bool IsFamilyOrder { get; set; }
+    public decimal FamilyDiscountAmount { get; set; }
 
     public string? OrderSource { get; set; }
     public string? DeliveryLocationUrl { get; set; }

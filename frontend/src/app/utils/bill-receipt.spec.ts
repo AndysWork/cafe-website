@@ -106,4 +106,22 @@ describe('bill-receipt', () => {
     expect(takeaway).toMatch(/Staff discount \(20%\)\s+-22\.00/);
     expect(takeaway).toMatch(/TOTAL\s+Rs\.88\.00/);
   });
+
+  it('labels 30% family savings on both receipts without duplicate deductions or overflowing narrow paper', () => {
+    const dineIn = renderDineInBill(bill({
+      subtotal: 100, familyDiscountAmount: 30, discountAmount: 0, orderAdjustments: 0,
+      loyaltyDiscountAmount: 0, grandTotal: 70, amountDue: 70
+    }));
+    const takeaway = renderTakeawayBill({
+      orderId: 'family', token: 'K-1', status: 'pending', isFamilyOrder: true,
+      familyDiscountAmount: 33, subtotal: 100, packagingCharge: 10, total: 77,
+      paymentStatus: 'unpaid', createdAt: '2026-03-02T10:00:00Z', items: []
+    });
+    expect(text(dineIn).join('\n')).toMatch(/Family discount \(30%\)\s+-30\.00/);
+    expect(text(dineIn).join('\n')).not.toContain('Order adjustments');
+    expect(text(dineIn).join('\n')).toMatch(/TOTAL\s+Rs\.70\.00/);
+    expect(text(takeaway).join('\n')).toMatch(/Family discount \(30%\)\s+-33\.00/);
+    expect(text(takeaway).join('\n')).toMatch(/TOTAL\s+Rs\.77\.00/);
+    expect([...dineIn, ...takeaway].every(line => line.text.length <= 32)).toBeTrue();
+  });
 });

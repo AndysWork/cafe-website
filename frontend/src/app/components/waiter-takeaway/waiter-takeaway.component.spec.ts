@@ -97,6 +97,49 @@ describe('WaiterTakeawayComponent', () => {
     expect(component.canSubmit).toBeTrue();
   });
 
+  it('includes packaging in family pricing and submits only the selected discount', () => {
+    component.addToCart(tea);
+    component.customerName = 'Family';
+    component.toggleOrderDiscount('staff');
+    component.toggleOrderDiscount('family');
+    expect(component.isStaffOrder).toBeFalse();
+    expect(component.familyDiscountAmount).toBe(9);
+    expect(component.cartTotal).toBe(21);
+    component.changeQuantity(component.cart[0], 1);
+    expect(component.familyDiscountAmount).toBe(15);
+    expect(component.cartTotal).toBe(35);
+    component.submitOrder();
+    expect(takeaway.createOrder.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({
+      isStaffOrder: false, isFamilyOrder: true
+    }));
+    expect(component.isFamilyOrder).toBeFalse();
+    component.addToCart(tea);
+    component.toggleOrderDiscount('family');
+    component.changeQuantity(component.cart[0], -1);
+    expect(component.isFamilyOrder).toBeFalse();
+  });
+
+  it('renders exclusive Family Order selection and restores the undiscounted total when switched off', () => {
+    const fixture = TestBed.createComponent(WaiterTakeawayComponent);
+    component = fixture.componentInstance;
+    component.addToCart(tea);
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    const staff = element.querySelector<HTMLButtonElement>('.staff-order-button')!;
+    const family = element.querySelector<HTMLButtonElement>('.family-order-button')!;
+    staff.click();
+    family.click();
+    fixture.detectChanges();
+    expect(staff.getAttribute('aria-pressed')).toBe('false');
+    expect(family.getAttribute('aria-pressed')).toBe('true');
+    expect(element.querySelector('.bill-lines')?.textContent).toContain('Family discount (30%)');
+    expect(element.querySelector('.cart-total strong')?.textContent).toBe('₹21');
+    family.click();
+    fixture.detectChanges();
+    expect(element.querySelector('.cart-total strong')?.textContent).toBe('₹30');
+    fixture.destroy();
+  });
+
   it('updates the rendered payable when the Staff Order button is switched on and off', () => {
     const fixture = TestBed.createComponent(WaiterTakeawayComponent);
     component = fixture.componentInstance;

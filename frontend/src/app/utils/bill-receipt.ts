@@ -137,6 +137,9 @@ export function renderDineInBill(bill: DineInBill, width: ReceiptWidth = 32): Re
   if (bill.staffDiscountAmount) {
     lines.push({ text: leftRight('Staff discount (20%)', `-${money(bill.staffDiscountAmount)}`, width) });
   }
+  if (bill.familyDiscountAmount) {
+    lines.push({ text: leftRight('Family discount (30%)', `-${money(bill.familyDiscountAmount)}`, width) });
+  }
   if (bill.orderAdjustments) {
     const sign = bill.orderAdjustments > 0 ? '+' : '-';
     lines.push({ text: leftRight('Order adjustments', `${sign}${money(Math.abs(bill.orderAdjustments))}`, width) });
@@ -185,6 +188,9 @@ export function renderTakeawayBill(order: WaiterTakeawayOrder, outletName?: stri
   if (order.packagingCharge > 0) lines.push({ text: leftRight('Packaging', money(order.packagingCharge), width) });
   if (order.staffDiscountAmount) {
     lines.push({ text: leftRight('Staff discount (20%)', `-${money(order.staffDiscountAmount)}`, width) });
+  }
+  if (order.familyDiscountAmount) {
+    lines.push({ text: leftRight('Family discount (30%)', `-${money(order.familyDiscountAmount)}`, width) });
   }
   lines.push({ text: leftRight('TOTAL', `Rs.${money(order.total)}`, width), style: 'large' });
   if (isPaid) {

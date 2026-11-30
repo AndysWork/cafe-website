@@ -48,9 +48,9 @@ public static class DineInBillTotals
             .ToList();
         session.Subtotal = activeOrders.Sum(order => order.Subtotal);
         session.TaxAmount = 0;
-        if (activeOrders.Any(order => order.IsStaffOrder))
+        if (activeOrders.Any(order => order.IsStaffOrder || order.IsFamilyOrder))
         {
-            var eligible = Math.Max(0, activeOrders.Where(order => !order.IsStaffOrder).Sum(order => order.Total));
+            var eligible = Math.Max(0, activeOrders.Where(order => !order.IsStaffOrder && !order.IsFamilyOrder).Sum(order => order.Total));
             session.DiscountAmount = Math.Min(session.DiscountAmount, eligible);
             session.LoyaltyDiscountAmount = Math.Min(session.LoyaltyDiscountAmount, eligible - session.DiscountAmount);
             if (session.LoyaltyDiscountAmount == 0) session.LoyaltyPointsUsed = 0;

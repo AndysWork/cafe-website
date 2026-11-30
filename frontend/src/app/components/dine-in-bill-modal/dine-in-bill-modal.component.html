@@ -164,6 +164,10 @@
             <span>Staff discount (20% on staff rounds)</span>
             <span>- ₹{{ bill.staffDiscountAmount | number:'1.2-2' }}</span>
           </div>
+          <div class="summary-row discount-row" *ngIf="bill.familyDiscountAmount">
+            <span>Family discount (30% on family rounds)</span>
+            <span>- ₹{{ bill.familyDiscountAmount | number:'1.2-2' }}</span>
+          </div>
 
           <div class="summary-row discount-row" *ngIf="bill.loyaltyDiscountAmount > 0">
             <span>Loyalty Points Discount</span>

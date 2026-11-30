@@ -268,7 +268,7 @@ public sealed class CustomerJourneyService : ICustomerJourneyService
         if (order.Id == null || order.OutletId != session.OutletId ||
             (session.AccountId != null && session.AccountId != order.UserId))
             throw new UnauthorizedAccessException("The order does not belong to this analytics context.");
-        if (order.Channel != "web" || order.IsStaffOrder) return;
+        if (order.Channel != "web" || order.IsStaffOrder || order.IsFamilyOrder) return;
         var occurredAt = IstDateHelper.IstWallTimeToUtc(OrderDateHelper.ToIstCreatedAt(order));
         if (occurredAt < session.StartedAt.AddMinutes(-2) || occurredAt >= session.ExpiresAt)
             throw new ArgumentException("The order is outside this analytics session.");
@@ -318,7 +318,7 @@ public sealed class CustomerJourneyService : ICustomerJourneyService
         if (ids.Count == 0) return;
         var orders = await _orders.Find(o => ids.Contains(o.Id!)).Project(o => new
         {
-            o.Id, o.Status, o.IsDeleted, o.Total, o.Items, o.Channel, o.IsStaffOrder
+            o.Id, o.Status, o.IsDeleted, o.Total, o.Items, o.Channel, o.IsStaffOrder, o.IsFamilyOrder
         }).ToListAsync(ct);
         var byId = orders.ToDictionary(o => o.Id!);
         foreach (var e in events.Where(e => e.OrderId != null))
@@ -330,7 +330,7 @@ public sealed class CustomerJourneyService : ICustomerJourneyService
                 e.Items.Clear();
                 continue;
             }
-            e.Cancelled = order.IsDeleted || order.Status == "cancelled" || order.Channel != "web" || order.IsStaffOrder;
+            e.Cancelled = order.IsDeleted || order.Status == "cancelled" || order.Channel != "web" || order.IsStaffOrder || order.IsFamilyOrder;
             e.CartValue = order.Total;
             e.Items = order.Items.Select(i => new JourneyOrderedItem(i.MenuItemId, i.Name, i.Quantity, i.Total)).ToList();
         }

@@ -198,13 +198,22 @@
       </label>
 
       <button type="button" class="staff-order-button" [class.selected]="isStaffOrder"
-        [attr.aria-pressed]="isStaffOrder" [disabled]="submittingOrder" (click)="isStaffOrder = !isStaffOrder">
+        [attr.aria-pressed]="isStaffOrder" [disabled]="submittingOrder" (click)="toggleOrderDiscount('staff')">
         Staff Order · 20% off {{ isStaffOrder ? '(Applied)' : '' }}
       </button>
+      <button type="button" class="staff-order-button family-order-button" [class.selected]="isFamilyOrder"
+        [attr.aria-pressed]="isFamilyOrder" [disabled]="submittingOrder" (click)="toggleOrderDiscount('family')">
+        Family Order · 30% off {{ isFamilyOrder ? '(Applied)' : '' }}
+      </button>
       <p class="staff-order-note" *ngIf="isStaffOrder">Applies only to this round, not other table orders. No coupon or loyalty discount on this round.</p>
+      <p class="staff-order-note" *ngIf="isFamilyOrder">30% off this round only. Replaces staff, coupon and loyalty discounts on this round.</p>
       <div class="cart-discount" *ngIf="isStaffOrder">
         <span>Subtotal ₹{{ cartSubtotal | number:'1.2-2' }}</span>
         <span>Staff discount (20%) −₹{{ staffDiscountAmount | number:'1.2-2' }}</span>
+      </div>
+      <div class="cart-discount" *ngIf="isFamilyOrder">
+        <span>Subtotal ₹{{ cartSubtotal | number:'1.2-2' }}</span>
+        <span>Family discount (30%) −₹{{ familyDiscountAmount | number:'1.2-2' }}</span>
       </div>
       <div class="cart-total">
         <span>Round total</span>

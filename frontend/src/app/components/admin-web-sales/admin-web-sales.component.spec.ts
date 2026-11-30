@@ -528,7 +528,7 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     expect(component.getReconcileDraft({ ...order, id: 'missing' }).packagingCharge).toBeNull();
   });
 
-  it('separates staff badges, item quantities and payable values while retaining row actions', () => {
+  it('separates special-discount badges, item quantities and payable values while retaining row actions', () => {
     const fixture = TestBed.createComponent(AdminWebSalesComponent);
     const view = fixture.componentInstance;
     const staffOrder = { ...order, orderType: 'dine-in', dineInSessionId: 'session',
@@ -556,6 +556,14 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     row.querySelector<HTMLButtonElement>('.reconcile-action')!.click();
     expect(saveStatus).toHaveBeenCalledWith(staffOrder);
     expect(reconcile).toHaveBeenCalledWith(staffOrder);
+    view.orders = view.reconciliationOrders = [{ ...staffOrder, isStaffOrder: false, staffDiscountAmount: 0,
+      isFamilyOrder: true, familyDiscountAmount: 29.7, discountAmount: 29.7, total: 69.3 }];
+    view.initializeDrafts();
+    fixture.detectChanges();
+    const familyRow = element.querySelector<HTMLElement>('.order-row')!;
+    expect(familyRow.querySelector('.family-discount-chip')?.textContent).toContain('30% off');
+    expect(familyRow.querySelector('.order-family-saving')?.textContent).toContain('₹29.70');
+    expect(familyRow.querySelector('.order-payable')?.textContent).toBe('₹69.30');
     fixture.destroy();
   });
 
@@ -618,7 +626,7 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     }));
   });
 
-  it('renders the Staff Order reconciliation checkbox and immediately updates the preview', () => {
+  it('renders exclusive Staff and Family reconciliation choices and updates the preview and disabled controls', async () => {
     const fixture = TestBed.createComponent(AdminWebSalesComponent);
     const view = fixture.componentInstance;
     const takeaway = { ...order, orderType: 'pickup', packagingCharge: 10 };
@@ -632,10 +640,73 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     expect(checkbox.checked).toBeFalse();
     checkbox.click();
     fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
     expect(view.getReconcileDraft(takeaway).isStaffOrder).toBeTrue();
     expect(element.querySelector('.reconcile-footer .preview')?.textContent).toContain('Staff Discount: ₹22.00');
     expect(element.querySelector('.reconcile-footer .preview')?.textContent).toContain('Preview Total: ₹88.00');
+    const family = element.querySelector<HTMLInputElement>('.reconcile-family-order')!;
+    family.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(checkbox.checked).toBeFalse();
+    expect(view.getReconcileDraft(takeaway).isFamilyOrder).toBeTrue();
+    expect(element.querySelector('.reconcile-footer .preview')?.textContent).toContain('Family Discount: ₹33.00');
+    expect(element.querySelector('.reconcile-footer .preview')?.textContent).toContain('Preview Total: ₹77.00');
+    expect(element.querySelectorAll('input[type="number"]:disabled').length).toBe(4);
     fixture.destroy();
+  });
+
+  it('switches staff to family to normal pricing without retaining old discounts or manual overrides', () => {
+    const takeaway = { ...order, orderType: 'pickup', packagingCharge: 10,
+      isStaffOrder: true, staffDiscountAmount: 22, discountAmount: 22, loyaltyDiscountAmount: 5 };
+    const draft = component.getReconcileDraft(takeaway);
+    draft.reason = 'Correct family designation';
+    draft.manualSubtotalOverride = 1;
+    draft.manualTotalOverride = 1;
+    component.setReconcileFamilyOrder(takeaway, true);
+    expect(draft.isStaffOrder).toBeFalse();
+    expect(draft.manualSubtotalOverride).toBeNull();
+    expect(draft.manualTotalOverride).toBeNull();
+    expect(component.getReconcileDiscount(takeaway)).toBe(33);
+    expect(component.getReconcilePreviewTotal(takeaway)).toBe(77);
+    draft.items[0].quantity = 3;
+    expect(component.getReconcileFamilyDiscount(takeaway)).toBe(48);
+    expect(component.getReconcilePreviewTotal(takeaway)).toBe(112);
+    orderService.adminReconcileOrder.and.returnValue(new Subject<Order>());
+    component.submitReconciliation(takeaway);
+    expect(orderService.adminReconcileOrder.calls.mostRecent().args[1]).toEqual(jasmine.objectContaining({
+      isStaffOrder: false, isFamilyOrder: true, discountAmount: undefined, loyaltyDiscountAmount: undefined,
+      manualSubtotalOverride: undefined, manualTotalOverride: undefined
+    }));
+    component.setReconcileFamilyOrder(takeaway, false);
+    expect(component.getReconcilePreviewTotal(takeaway)).toBe(160);
+    component.submitReconciliation(takeaway);
+    expect(orderService.adminReconcileOrder.calls.mostRecent().args[1]).toEqual(jasmine.objectContaining({
+      isStaffOrder: false, isFamilyOrder: false, discountAmount: 0, loyaltyDiscountAmount: 0
+    }));
+  });
+
+  it('reloads family savings and collected values after family reconciliation', async () => {
+    component.startDate = component.endDate = '2026-11-08';
+    const takeaway = { ...order, orderType: 'pickup', createdAtIsUtc: true };
+    const corrected = { ...takeaway, isFamilyOrder: true, familyDiscountAmount: 30, discountAmount: 30, total: 70 };
+    component.getReconcileDraft(takeaway).reason = 'Correct historical family order';
+    component.setReconcileFamilyOrder(takeaway, true);
+    orderService.adminReconcileOrder.and.returnValue(of(corrected));
+    http.get.and.returnValues(of([]), of([corrected]),
+      of({ ...collection, cash: 70, upi: 0, total: 70, sessionMethods: {}, sessionPayments: {} }));
+    spyOn(component, 'loadUpiReconciliationReport').and.resolveTo();
+    spyOn(component, 'loadPendingDineInPayments').and.resolveTo();
+    spyOn(component, 'loadDineInOperationalSignals').and.resolveTo();
+    component.submitReconciliation(takeaway);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(component.overview.familyOrders).toBe(1);
+    expect(component.overview.familyDiscounts).toBe(30);
+    expect(component.overview.discounts).toBe(30);
+    expect(component.overview.orderValue).toBe(70);
+    expect(component.collection?.total).toBe(70);
   });
 
   it('reloads staff discount KPIs, order values and collections after applying staff reconciliation', async () => {

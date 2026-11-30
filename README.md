@@ -274,6 +274,27 @@ count headers by default. SLA alerts batch linked order reads in groups of at mo
 and UPI traversal still occurs separately; server-side summary consolidation and
 index tuning require a subsequent change with production query-plan measurements.
 
+### Staff and family order discounts
+
+Authorized staff/admin can select **Staff Order (20%)** or **Family Order (30%)**
+in the waiter dine-in and takeaway screens. Admin reconciliation supports the
+same designations for dine-in and pickup orders. Customers cannot request these
+discounts through checkout or customer dine-in ordering.
+
+Only one designation can apply. It replaces coupon and loyalty discounts on the
+selected order, with two-decimal rounding on the subtotal plus tax, platform,
+delivery and packaging charges. Dine-in discounts apply to the selected round,
+not every order at the table; ordinary rounds remain eligible for session coupons
+and loyalty. Item edits and voids recalculate the fixed discount.
+
+Receipts, bill summaries and Control Center reporting label family savings
+separately; they are already included in Order Discounts, not counted twice.
+Reconciliation cannot combine special pricing with manual subtotal/total overrides.
+Fully paid session records follow a corrected bill; actual partial collections
+stay unchanged. Historical corrections do not issue automatic refunds.
+Replacing a welcome coupon preserves its successful-use history.
+Existing orders default to no family discount and need no data migration.
+
 ## Customer Access
 
 Customers can browse the menu and add items to the cart without signing in.

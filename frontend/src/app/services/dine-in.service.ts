@@ -401,6 +401,7 @@ export class DineInService {
 
   public placeWaiterDineInOrder(payload: {
     isStaffOrder?: boolean;
+    isFamilyOrder?: boolean;
     tableNumber: string;
     outletId?: string;
     customerName?: string;

@@ -34,14 +34,15 @@
     <p *ngIf="loading" class="control-loading" role="status">Loading sales data…</p>
     <p *ngIf="!loading && !dashboardAvailable" class="control-loading" role="alert">Sales data is unavailable. <button type="button" (click)="onDateRangeChange()">Retry</button></p>
     <ng-container *ngIf="dashboardAvailable">
-    <p class="metric-note">App orders include dine-in, takeaway, phone, website and partner orders. Order metrics exclude cancelled or rejected orders unless noted. Paid Order Value is already included in App Order Value. Paid Order Value and Awaiting Payment exclude table-session and partially paid orders. Discounts are recorded order discounts; manual total overrides may differ.</p>
+    <p class="metric-note">App orders include dine-in, takeaway, phone, website and partner orders. Order metrics exclude cancelled or rejected orders unless noted. Paid Order Value is already included in App Order Value. Paid Order Value and Awaiting Payment exclude table-session and partially paid orders. Discounts include recorded coupon, loyalty, staff and family discounts; manual total overrides may differ.</p>
     <div class="control-stats">
       <article class="control-stat green"><span class="stat-icon">₹</span><div><span>App Order Value</span><strong>{{ formatCurrency(overview.orderValue) }}</strong><small>Selected period</small></div></article>
       <article class="control-stat blue"><span class="stat-icon">🛒</span><div><span>Orders</span><strong>{{ overview.orders | number }}</strong><small>Non-cancelled</small></div></article>
       <article class="control-stat violet"><span class="stat-icon">▤</span><div><span>Avg. Order Value</span><strong>{{ formatCurrency(overview.average) }}</strong><small>Per app order</small></div></article>
       <article class="control-stat yellow"><span class="stat-icon">◉</span><div><span>Gross Order Value</span><strong>{{ formatCurrency(overview.grossValue) }}</strong><small>Before discounts</small></div></article>
-      <article class="control-stat red"><span class="stat-icon">◆</span><div><span>Order Discounts</span><strong>{{ formatCurrency(overview.discounts) }}</strong><small>Coupon + loyalty + staff</small></div></article>
+      <article class="control-stat red"><span class="stat-icon">◆</span><div><span>Order Discounts</span><strong>{{ formatCurrency(overview.discounts) }}</strong><small>Coupon + loyalty + staff + family</small></div></article>
       <article class="control-stat green" title="Staff discounts on non-cancelled orders placed in the selected date range. Already included in Order Discounts."><span class="stat-icon">%</span><div><span>Staff Discount</span><strong>{{ formatCurrency(overview.staffDiscounts) }}</strong><small>{{ overview.staffOrders }} orders · Selected period</small></div></article>
+      <article class="control-stat violet" title="Family discounts on non-cancelled orders placed in the selected date range. Already included in Order Discounts."><span class="stat-icon">%</span><div><span>Family Discount</span><strong>{{ formatCurrency(overview.familyDiscounts) }}</strong><small>{{ overview.familyOrders }} orders · Selected period</small></div></article>
       <article class="control-stat cyan" title="Value of paid orders excluding table-session payments. Already included in App Order Value; this is not total recorded collection."><span class="stat-icon">✓</span><div><span>Paid Order Value</span><strong>{{ formatCurrency(overview.paidOrderValue) }}</strong><small>Excludes table sessions</small></div></article>
       <article class="control-stat orange"><span class="stat-icon">◷</span><div><span>Awaiting Payment</span><strong>{{ formatCurrency(overview.awaitingPaymentValue) }}</strong><small>Full non-session orders</small></div></article>
       <article class="control-stat red"><span class="stat-icon">×</span><div><span>Cancelled / Rejected</span><strong>{{ overview.cancelledOrders | number }}</strong><small>Orders</small></div></article>
@@ -875,7 +876,7 @@
           </tr>
           <ng-container *ngIf="!group.sessionId || !collapsedSessions.has(group.key)">
           <ng-container *ngFor="let order of group.orders; trackBy: trackById">
-            <tr class="order-row" [class.staff-order-row]="order.isStaffOrder">
+            <tr class="order-row" [class.staff-order-row]="order.isStaffOrder || order.isFamilyOrder">
               <td data-label="Order" class="order-id-cell">
                 <span class="order-id">#{{ order.id.slice(-6) }}</span>
               </td>
@@ -889,6 +890,7 @@
                 <div class="order-cell-stack">
                   <span class="order-mode-chip">{{ formatOrderMode(order) }}</span>
                   <span class="staff-discount-chip" *ngIf="order.isStaffOrder">Staff Order · 20% off</span>
+                  <span class="staff-discount-chip family-discount-chip" *ngIf="order.isFamilyOrder">Family Order · 30% off</span>
                 </div>
               </td>
               <td data-label="Items" class="order-items-cell">
@@ -904,6 +906,7 @@
                   <strong class="order-payable">{{ formatCurrency(order.total) }}</strong>
                   <small>Gross {{ formatCurrency(getGrossBeforeDiscounts(order)) }}</small>
                   <small class="order-staff-saving" *ngIf="order.staffDiscountAmount">Staff discount −{{ formatCurrency(order.staffDiscountAmount || 0) }}</small>
+                  <small class="order-staff-saving order-family-saving" *ngIf="order.familyDiscountAmount">Family discount −{{ formatCurrency(order.familyDiscountAmount || 0) }}</small>
                   <small *ngIf="getLoyaltyRedemptionAmount(order) > 0">Loyalty −{{ formatCurrency(getLoyaltyRedemptionAmount(order)) }}</small>
                 </div>
               </td>
@@ -1115,24 +1118,25 @@
                     <label>
                       Discount
                       <input type="number" min="0" step="0.01"
-                        [ngModel]="getReconcileDraft(order).isStaffOrder ? getReconcileStaffDiscount(order) : getReconcileDraft(order).discountAmount"
-                        (ngModelChange)="getReconcileDraft(order).discountAmount = $event" [disabled]="getReconcileDraft(order).isStaffOrder" />
+                        [ngModel]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder ? getReconcileDiscount(order) : getReconcileDraft(order).discountAmount"
+                        (ngModelChange)="getReconcileDraft(order).discountAmount = $event" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder" />
                     </label>
                     <label>
                       Loyalty Discount
-                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).loyaltyDiscountAmount" [disabled]="getReconcileDraft(order).isStaffOrder" />
+                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).loyaltyDiscountAmount" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder" />
                     </label>
                     <label>
                       Manual Subtotal (optional)
-                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).manualSubtotalOverride" [disabled]="getReconcileDraft(order).isStaffOrder" />
+                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).manualSubtotalOverride" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder" />
                     </label>
                     <label>
                       Manual Total (optional)
-                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).manualTotalOverride" [disabled]="getReconcileDraft(order).isStaffOrder" />
+                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).manualTotalOverride" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder" />
                     </label>
                   </div>
 
                   <p *ngIf="getReconcileDraft(order).isStaffOrder" class="staff-order-note">Staff Orders keep a fixed 20% discount on this order/round only, replacing coupons and loyalty. Item and charge corrections automatically recalculate the payable amount. Fully paid session records follow the revised bill; partial collections stay unchanged. These are historical corrections, not automatic refunds.</p>
+                  <p *ngIf="getReconcileDraft(order).isFamilyOrder" class="staff-order-note">Family Orders keep a fixed 30% discount on this order/round only, replacing staff, coupon and loyalty discounts. Item and charge corrections automatically recalculate the payable amount. Fully paid session records follow the revised bill; partial collections stay unchanged. These are historical corrections, not automatic refunds.</p>
 
                   <div class="reconcile-controls textarea-row">
                     <label>
@@ -1150,6 +1154,11 @@
                       <input type="checkbox" class="reconcile-staff-order"
                         [ngModel]="getReconcileDraft(order).isStaffOrder" (ngModelChange)="setReconcileStaffOrder(order, $event)" />
                       Staff Order — apply 20% off
+                    </label>
+                    <label *ngIf="order.orderType === 'dine-in' || order.orderType === 'pickup' || order.isFamilyOrder" class="checkbox-inline">
+                      <input type="checkbox" class="reconcile-family-order"
+                        [ngModel]="getReconcileDraft(order).isFamilyOrder" (ngModelChange)="setReconcileFamilyOrder(order, $event)" />
+                      Family Order — apply 30% off
                     </label>
                     <label *ngIf="order.dineInSessionId" class="checkbox-inline">
                       <input type="checkbox" [(ngModel)]="getReconcileDraft(order).reconcileSessionPaymentMethod"
@@ -1200,6 +1209,7 @@
                     <span class="preview">
                       Preview Subtotal: {{ formatCurrency(getReconcilePreviewSubtotal(order)) }} ·
                       <ng-container *ngIf="getReconcileDraft(order).isStaffOrder">Staff Discount: {{ formatCurrency(getReconcileStaffDiscount(order)) }} · </ng-container>
+                      <ng-container *ngIf="getReconcileDraft(order).isFamilyOrder">Family Discount: {{ formatCurrency(getReconcileFamilyDiscount(order)) }} · </ng-container>
                       Preview Total: {{ formatCurrency(getReconcilePreviewTotal(order)) }}
                     </span>
                     <button type="button" (click)="submitReconciliation(order)" [disabled]="saving || reconcilingOrderId === order.id">

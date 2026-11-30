@@ -120,6 +120,29 @@ describe('WaiterDineInComponent customer attribution', () => {
     expect(component.isStaffOrder).toBeFalse();
   });
 
+  it('switches exclusively to family pricing and resets it on submission, table change and empty cart', () => {
+    component.selectTable('T1');
+    component.addToCart(menuItem);
+    component.toggleOrderDiscount('staff');
+    component.toggleOrderDiscount('family');
+    expect(component.isStaffOrder).toBeFalse();
+    expect(component.familyDiscountAmount).toBe(6);
+    expect(component.cartTotal).toBe(14);
+    component.submitOrder();
+    expect(dineIn.placeWaiterDineInOrder.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({
+      isStaffOrder: false, isFamilyOrder: true
+    }));
+    expect(component.isFamilyOrder).toBeFalse();
+    component.addToCart(menuItem);
+    component.toggleOrderDiscount('family');
+    component.selectTable('T2');
+    expect(component.isFamilyOrder).toBeFalse();
+    component.toggleOrderDiscount('family');
+    component.changeQuantity(component.cart[0], -1);
+    expect(component.isFamilyOrder).toBeFalse();
+    expect(component.cartTotal).toBe(0);
+  });
+
   it('restores the active customer when selecting a table and clears it for a new table', () => {
     component.selectTable('T2');
     expect(component.customerName).toBe('Existing customer');

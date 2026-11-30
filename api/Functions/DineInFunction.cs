@@ -414,11 +414,17 @@ public class DineInFunction
             var isWaiterOrder = RoleHelper.HasAnyRole(
                 AuthorizationHelper.GetRolesFromAuthorizationHeader(req, _auth),
                 RoleHelper.WaiterRoles);
-            if (orderRequest.IsStaffOrder && !isWaiterOrder)
+            if ((orderRequest.IsStaffOrder || orderRequest.IsFamilyOrder) && !isWaiterOrder)
             {
                 var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
-                await forbidden.WriteAsJsonAsync(new { error = "Only authorized staff can apply the Staff Order discount." });
+                await forbidden.WriteAsJsonAsync(new { error = "Only authorized staff can apply Staff or Family Order discounts." });
                 return forbidden;
+            }
+            if (orderRequest.IsStaffOrder && orderRequest.IsFamilyOrder)
+            {
+                var badDiscount = req.CreateResponse(HttpStatusCode.BadRequest);
+                await badDiscount.WriteAsJsonAsync(new { error = "Choose either Staff Order or Family Order, not both." });
+                return badDiscount;
             }
             var waiterName = isWaiterOrder ? await ResolveWaiterNameAsync(userId, username) : null;
             var customerName = !string.IsNullOrWhiteSpace(orderRequest.CustomerName)
@@ -622,6 +628,7 @@ public class DineInFunction
                 DeliveryFee = 0,
                 Total = roundTotal,
                 IsStaffOrder = orderRequest.IsStaffOrder,
+                IsFamilyOrder = orderRequest.IsFamilyOrder,
                 PaymentStatus = "unpaid",
                 PaymentMethod = "dine_in_tab",
                 OrderType = "dine-in",
@@ -643,7 +650,7 @@ public class DineInFunction
                 UpdatedAt = MongoService.GetUtcNow()
             };
 
-            StaffOrderDiscount.Apply(order);
+            OrderDiscountPolicy.Apply(order);
             await _orderRepo.CreateOrderAsync(order);
 
             // Append order to session and update running totals
@@ -862,11 +869,11 @@ public class DineInFunction
                 var round = await _orderRepo.GetOrderByIdAsync(orderId);
                 if (round != null) couponOrders.Add(round);
             }
-            var eligibleSubtotal = StaffOrderDiscount.CouponEligibleSubtotal(couponOrders);
+            var eligibleSubtotal = OrderDiscountPolicy.CouponEligibleSubtotal(couponOrders);
             if (eligibleSubtotal <= 0)
             {
                 var badCoupon = req.CreateResponse(HttpStatusCode.BadRequest);
-                await badCoupon.WriteAsJsonAsync(new { error = "Coupons cannot be combined with Staff Order discounts. Add a non-staff round to use a coupon." });
+                await badCoupon.WriteAsJsonAsync(new { error = "Coupons cannot be combined with Staff or Family Order discounts. Add a round without either discount to use a coupon." });
                 return badCoupon;
             }
             var offer = await _offerRepo.GetOfferByCodeAsync(couponCode);
@@ -2060,7 +2067,7 @@ public class DineInFunction
 
             order.Subtotal = Math.Round(order.Items.Sum(i => i.Total), 2);
             order.Total = Math.Round(order.Subtotal + order.Tax + order.PlatformCharge + order.DeliveryFee, 2);
-            StaffOrderDiscount.Apply(order);
+            OrderDiscountPolicy.Apply(order);
             order.UpdatedAt = MongoService.GetUtcNow();
             if (!order.Items.Any())
             {
@@ -2532,6 +2539,8 @@ public class DineInFunction
                 RoundSubtotal = order.Subtotal,
                 IsStaffOrder = order.IsStaffOrder,
                 StaffDiscountAmount = order.StaffDiscountAmount,
+                IsFamilyOrder = order.IsFamilyOrder,
+                FamilyDiscountAmount = order.FamilyDiscountAmount,
                 CustomerName = order.CustomerName,
                 WaiterUserId = order.WaiterUserId,
                 WaiterName = order.WaiterName,
@@ -2587,9 +2596,11 @@ public class DineInFunction
             TotalItemsCount = totalItems,
             Subtotal = session.Subtotal,
             OrderAdjustments = sessionOrders.Where(order => !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
-                .Sum(order => order.Total - order.Subtotal + order.StaffDiscountAmount),
+                .Sum(order => order.Total - order.Subtotal + order.StaffDiscountAmount + order.FamilyDiscountAmount),
             StaffDiscountAmount = sessionOrders.Where(order => !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
                 .Sum(order => order.StaffDiscountAmount),
+            FamilyDiscountAmount = sessionOrders.Where(order => !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+                .Sum(order => order.FamilyDiscountAmount),
             DiscountAmount = session.DiscountAmount,
             CouponCode = session.CouponCode,
             LoyaltyPointsUsed = session.LoyaltyPointsUsed,
@@ -2606,7 +2617,7 @@ public class DineInFunction
             PayeeName = payeeName,
             InvoiceNumber = invoiceNum,
             EstimatedPointsToEarn = pointsToEarn,
-            CanApplyCoupon = session.Status == "active" && StaffOrderDiscount.CouponEligibleSubtotal(sessionOrders) > 0
+            CanApplyCoupon = session.Status == "active" && OrderDiscountPolicy.CouponEligibleSubtotal(sessionOrders) > 0
         };
     }
 

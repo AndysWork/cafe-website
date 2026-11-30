@@ -58,6 +58,8 @@ public class WaiterTakeawayFunction
         {
             var (request, validationError) = await ValidationHelper.ValidateBody<CreateWaiterTakeawayOrderRequest>(req);
             if (validationError != null) return validationError;
+            if (request.IsStaffOrder && request.IsFamilyOrder)
+                return await Error(req, HttpStatusCode.BadRequest, "Choose either Staff Order or Family Order, not both.");
 
             var (outletId, outletError) = await ResolveAccessibleOutletAsync(req, request.OutletId);
             if (outletError != null) return outletError;
@@ -106,6 +108,7 @@ public class WaiterTakeawayFunction
                 PackagingCharge = packagingCharge,
                 Total = subtotal + packagingCharge,
                 IsStaffOrder = request.IsStaffOrder,
+                IsFamilyOrder = request.IsFamilyOrder,
                 OrderType = "pickup",
                 Channel = "shop",
                 TakeawaySource = TakeawayOrderRules.WaiterSource,
@@ -128,7 +131,7 @@ public class WaiterTakeawayFunction
                 UpdatedAt = now
             };
 
-            StaffOrderDiscount.Apply(order);
+            OrderDiscountPolicy.Apply(order);
             await _orderRepo.CreateOrderAsync(order);
 
             await _outbox.EnqueueAsync("OrderNotificationKitchen", "Order", order.Id!,
@@ -398,6 +401,8 @@ public class WaiterTakeawayFunction
         subtotal = order.Subtotal,
         isStaffOrder = order.IsStaffOrder,
         staffDiscountAmount = order.StaffDiscountAmount,
+        isFamilyOrder = order.IsFamilyOrder,
+        familyDiscountAmount = order.FamilyDiscountAmount,
         packagingCharge = order.PackagingCharge,
         total = order.Total,
         paymentStatus = order.PaymentStatus,
@@ -438,6 +443,7 @@ public class WaiterTakeawayFunction
 public class CreateWaiterTakeawayOrderRequest
 {
     public bool IsStaffOrder { get; set; }
+    public bool IsFamilyOrder { get; set; }
 
     public string? OutletId { get; set; }
 
