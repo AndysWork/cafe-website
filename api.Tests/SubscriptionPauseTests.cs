@@ -214,7 +214,7 @@ public sealed class SubscriptionPauseTests
         menu.Setup(r => r.GetMenuItemsByIdsAsync(It.IsAny<List<string>>(), It.IsAny<string?>()))
             .ReturnsAsync(new List<CafeMenuItem> { new() { Id = "tea", Name = "Tea", OnlinePrice = 100, IsAvailable = true } });
         var (_, auth) = CreateFunction(repository);
-        var function = new SubscriptionFunction(repository.Object, menu.Object, auth, NullLoggerFactory.Instance);
+        var function = new SubscriptionFunction(repository.Object, menu.Object, Mock.Of<IUserRepository>(), auth, NullLoggerFactory.Instance);
         var curated = await function.Subscribe(Request(new { planId = "plan", durationDays = duration }, auth));
         Assert.Equal(HttpStatusCode.OK, curated.StatusCode);
         var combo = await function.CreateCustomComboSubscription(Request(new
@@ -558,26 +558,184 @@ public sealed class SubscriptionPauseTests
         repository.Verify(r => r.GetSubscriptionMenuSetsAsync("branch"), Times.Once);
     }
 
-    private static (SubscriptionFunction, AuthService) CreateFunction(Mock<IOperationsRepository> repository)
+    [Theory]
+    [InlineData("anonymous", UserId, false)]
+    [InlineData("user", UserId, true)]
+    [InlineData("user", "222222222222222222222222", true)]
+    [InlineData("user", "333333333333333333333333", false)]
+    [InlineData("admin", "333333333333333333333333", false)]
+    public async Task CustomerCatalogOnlyIncludesPublicAndPersonallyAssignedPlansWithoutExposingAssignments(
+        string role, string userId, bool seesPrivate)
+    {
+        var repository = new Mock<IOperationsRepository>();
+        var plans = new List<SubscriptionPlan>
+        {
+            new() { Id = "public", Name = "Public", IsActive = true },
+            new() { Id = "private", Name = "Private", IsActive = true, IsPrivate = true,
+                AssignedUserIds = new() { UserId, "222222222222222222222222" } },
+            new() { Id = "unassigned", Name = "Unassigned", IsActive = true, IsPrivate = true }
+        };
+        repository.Setup(r => r.GetSubscriptionPlansAsync("default", true)).ReturnsAsync(plans);
+        var (function, auth) = CreateFunction(repository);
+        var request = Request(new { }, auth, role, userId);
+        request.Query["userId"] = UserId;
+        var response = await function.GetSubscriptionPlans(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("no-store", Assert.Single(response.Headers.GetValues("Cache-Control")));
+        Assert.Equal("Authorization", Assert.Single(response.Headers.GetValues("Vary")));
+        response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(response.Body);
+        var cards = body.RootElement.EnumerateArray().ToArray();
+        Assert.Equal(seesPrivate ? new[] { "public", "private" } : new[] { "public" },
+            cards.Select(p => p.GetProperty("id").GetString()).ToArray());
+        Assert.All(cards, p => Assert.False(p.TryGetProperty("assignedUserIds", out _)));
+    }
+
+    [Fact]
+    public async Task PrivateOnlyCatalogDoesNotSeedOrExposePlansToGuestsAndRejectsInvalidAuthentication()
+    {
+        var repository = new Mock<IOperationsRepository>();
+        repository.Setup(r => r.GetSubscriptionPlansAsync("default", true)).ReturnsAsync(new List<SubscriptionPlan>
+        {
+            new() { IsPrivate = true, AssignedUserIds = new() { UserId } }
+        });
+        var (function, auth) = CreateFunction(repository);
+        var response = await function.GetSubscriptionPlans(Request(new { }, auth, "anonymous"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(response.Body);
+        Assert.Empty(body.RootElement.EnumerateArray());
+        repository.Verify(r => r.CreateSubscriptionPlanAsync(It.IsAny<SubscriptionPlan>()), Times.Never);
+        var invalid = Request(new { }, auth, "anonymous");
+        invalid.Headers.Add("Authorization", "Bearer invalid");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await function.GetSubscriptionPlans(invalid)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PrivatePlanPurchaseChecksAuthenticatedAssignmentIncludingFallbackLookupAndRevocation(bool fallbackLookup)
+    {
+        var plan = new SubscriptionPlan
+        {
+            Id = "private", Name = "Private", IsPrivate = true, IsActive = true, Price = 700, DurationDays = 7,
+            AssignedUserIds = new() { UserId }
+        };
+        var repository = new Mock<IOperationsRepository>();
+        repository.Setup(r => r.GetUserSubscriptionsAsync(It.IsAny<string>())).ReturnsAsync(new List<CustomerSubscription>());
+        repository.Setup(r => r.GetSubscriptionPlanByIdAsync("private")).ReturnsAsync(fallbackLookup ? null : plan);
+        repository.Setup(r => r.GetSubscriptionPlansAsync("default", true)).ReturnsAsync(new List<SubscriptionPlan> { plan });
+        repository.Setup(r => r.CreateCustomerSubscriptionAsync(It.IsAny<CustomerSubscription>()))
+            .ReturnsAsync((CustomerSubscription s) => s);
+        var (function, auth) = CreateFunction(repository);
+        var denied = await function.Subscribe(Request(new { planId = "private", userId = UserId }, auth,
+            userId: "333333333333333333333333"));
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        repository.Verify(r => r.CreateCustomerSubscriptionAsync(It.IsAny<CustomerSubscription>()), Times.Never);
+        Assert.Equal(HttpStatusCode.OK, (await function.Subscribe(Request(new { planId = "private" }, auth))).StatusCode);
+        repository.Verify(r => r.CreateCustomerSubscriptionAsync(It.Is<CustomerSubscription>(s =>
+            s.UserId == UserId && s.Status == "pending_payment" && s.AmountDue == 679 && s.AmountPaid == 0)), Times.Once);
+        plan.AssignedUserIds.Clear();
+        Assert.Equal(HttpStatusCode.NotFound, (await function.Subscribe(Request(new { planId = "private" }, auth))).StatusCode);
+        repository.Verify(r => r.CreateCustomerSubscriptionAsync(It.IsAny<CustomerSubscription>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task AdminCreatesPersistsAndReassignsPrivatePlansAndCanMakeThemPublic()
+    {
+        const string otherId = "abcdefabcdefabcdefabcdef";
+        var repository = new Mock<IOperationsRepository>();
+        var users = new Mock<IUserRepository>();
+        users.Setup(r => r.GetUserByIdAsync(UserId)).ReturnsAsync(new User { Id = UserId });
+        users.Setup(r => r.GetUserByIdAsync(otherId)).ReturnsAsync(new User { Id = otherId });
+        SubscriptionPlan? stored = null;
+        repository.Setup(r => r.CreateSubscriptionPlanAsync(It.IsAny<SubscriptionPlan>()))
+            .Callback<SubscriptionPlan>(p => stored = BsonSerializer.Deserialize<SubscriptionPlan>(p.ToBson()))
+            .ReturnsAsync((SubscriptionPlan p) => p);
+        var (function, auth) = CreateFunction(repository, users);
+        var created = await function.CreateSubscriptionPlan(Request(PlanAssignmentPayload(true,
+            new[] { $" {otherId.ToUpperInvariant()} ", otherId, UserId }), auth, "admin"));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.True(stored!.IsPrivate);
+        Assert.Equal(new[] { otherId, UserId }, stored.AssignedUserIds);
+        repository.Setup(r => r.GetSubscriptionPlanByIdAsync("plan")).ReturnsAsync(stored);
+        repository.Setup(r => r.GetSubscriptionPlansAsync("default", false)).ReturnsAsync(new List<SubscriptionPlan> { stored });
+        var adminCatalog = await function.GetAllSubscriptionPlans(Request(new { }, auth, "admin"));
+        adminCatalog.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(adminCatalog.Body);
+        Assert.Equal(2, body.RootElement[0].GetProperty("assignedUserIds").GetArrayLength());
+
+        Assert.Equal(HttpStatusCode.OK, (await function.UpdateSubscriptionPlan(
+            Request(PlanAssignmentPayload(true, new[] { UserId }), auth, "admin"), "plan")).StatusCode);
+        Assert.True(stored.IsPrivate);
+        Assert.Equal(new[] { UserId }, stored.AssignedUserIds);
+        Assert.Equal(HttpStatusCode.OK, (await function.UpdateSubscriptionPlan(
+            Request(PlanAssignmentPayload(false, new[] { "ignored" }), auth, "admin"), "plan")).StatusCode);
+        Assert.False(stored.IsPrivate);
+        Assert.Empty(stored.AssignedUserIds);
+        repository.Verify(r => r.UpdateSubscriptionPlanAsync("plan", stored), Times.Exactly(2));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not-an-id")]
+    [InlineData("333333333333333333333333")]
+    public async Task PrivatePlansRejectEmptyMalformedOrMissingUsersBeforeCreateOrUpdate(string? id)
+    {
+        var repository = new Mock<IOperationsRepository>();
+        var (function, auth) = CreateFunction(repository);
+        var payload = PlanAssignmentPayload(true, id == null ? null : new[] { id });
+        Assert.Equal(HttpStatusCode.BadRequest, (await function.CreateSubscriptionPlan(Request(payload, auth, "admin"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await function.UpdateSubscriptionPlan(Request(payload, auth, "admin"), "plan")).StatusCode);
+        repository.Verify(r => r.CreateSubscriptionPlanAsync(It.IsAny<SubscriptionPlan>()), Times.Never);
+        repository.Verify(r => r.UpdateSubscriptionPlanAsync(It.IsAny<string>(), It.IsAny<SubscriptionPlan>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("user", HttpStatusCode.Forbidden)]
+    [InlineData("manager", HttpStatusCode.Forbidden)]
+    [InlineData("anonymous", HttpStatusCode.Unauthorized)]
+    public async Task OnlyAdminsCanReadAssignmentsOrCreateOrUpdatePrivatePlans(string role, HttpStatusCode expected)
+    {
+        var repository = new Mock<IOperationsRepository>();
+        var (function, auth) = CreateFunction(repository);
+        var payload = PlanAssignmentPayload(true, new[] { UserId });
+        Assert.Equal(expected, (await function.GetAllSubscriptionPlans(Request(new { }, auth, role))).StatusCode);
+        Assert.Equal(expected, (await function.CreateSubscriptionPlan(Request(payload, auth, role))).StatusCode);
+        Assert.Equal(expected, (await function.UpdateSubscriptionPlan(Request(payload, auth, role), "plan")).StatusCode);
+        repository.Verify(r => r.CreateSubscriptionPlanAsync(It.IsAny<SubscriptionPlan>()), Times.Never);
+        repository.Verify(r => r.UpdateSubscriptionPlanAsync(It.IsAny<string>(), It.IsAny<SubscriptionPlan>()), Times.Never);
+    }
+
+    private static object PlanAssignmentPayload(bool isPrivate, string[]? assignedUserIds) => new
+    {
+        name = "Assigned plan", durationDays = 7, price = 700, isPrivate, assignedUserIds,
+        includedItems = new[] { new { menuItemId = "coffee", menuItemName = "Coffee" } }
+    };
+
+    private static (SubscriptionFunction, AuthService) CreateFunction(Mock<IOperationsRepository> repository, Mock<IUserRepository>? users = null)
     {
         var previous = Environment.GetEnvironmentVariable("Jwt__Secret");
         try
         {
             Environment.SetEnvironmentVariable("Jwt__Secret", Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N"));
             var auth = new AuthService();
-            return (new SubscriptionFunction(repository.Object, Mock.Of<IMenuRepository>(), auth, NullLoggerFactory.Instance), auth);
+            return (new SubscriptionFunction(repository.Object, Mock.Of<IMenuRepository>(), users?.Object ?? Mock.Of<IUserRepository>(), auth, NullLoggerFactory.Instance), auth);
         }
         finally { Environment.SetEnvironmentVariable("Jwt__Secret", previous); }
     }
 
-    private static HttpRequestData Request(object payload, AuthService auth, string role = "user")
+    private static HttpRequestData Request(object payload, AuthService auth, string role = "user", string userId = UserId)
     {
         var services = new ServiceCollection();
         services.AddOptions<WorkerOptions>().Configure(o => o.Serializer = new JsonObjectSerializer(new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         var context = new Mock<FunctionContext>();
         context.SetupProperty(c => c.InstanceServices, services.BuildServiceProvider());
         var request = new Mock<HttpRequestData>(context.Object);
-        var headers = new HttpHeadersCollection { { "Authorization", $"Bearer {auth.GenerateJwtToken(UserId, "customer", role)}" } };
+        var headers = new HttpHeadersCollection();
+        if (role != "anonymous")
+            headers.Add("Authorization", $"Bearer {auth.GenerateJwtToken(userId, "customer", role)}");
         request.SetupGet(r => r.Headers).Returns(headers);
         request.SetupGet(r => r.Url).Returns(new Uri("http://localhost/api/subscriptions/plans"));
         request.SetupGet(r => r.Query).Returns(System.Web.HttpUtility.ParseQueryString(string.Empty));

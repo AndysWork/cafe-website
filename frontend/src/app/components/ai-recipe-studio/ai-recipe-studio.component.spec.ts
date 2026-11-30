@@ -112,6 +112,33 @@ describe('AI Recipe Studio', () => {
     expect(api.generate).not.toHaveBeenCalled();
   });
 
+  it('keeps nutrition labels above their values without overlap or overflow in narrow and wide panels', () => {
+    component.session = result();
+    component.session.recipe.nutrition = {
+      ...component.session.recipe.nutrition, carbohydratesGrams: 100000, vitaminB12Mcg: 100000
+    };
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const panel = root.querySelector<HTMLElement>('.nutrition-block')!;
+    const grid = panel.querySelector<HTMLElement>('.nutrition-grid')!;
+    const cards = Array.from(grid.querySelectorAll<HTMLElement>(':scope > div'));
+
+    for (const width of [180, 260, 480]) {
+      panel.style.width = `${width}px`;
+      panel.style.boxSizing = 'border-box';
+      const bounds = grid.getBoundingClientRect();
+      expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth + 1);
+      for (const card of cards) {
+        const label = card.querySelector('small')!.getBoundingClientRect();
+        const value = card.querySelector('strong')!.getBoundingClientRect();
+        expect(label.bottom).toBeLessThanOrEqual(value.top);
+        expect(value.left).toBeGreaterThanOrEqual(bounds.left);
+        expect(value.right).toBeLessThanOrEqual(bounds.right);
+        expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth + 1);
+      }
+    }
+  });
+
   it('cancels an old outlet generation and never installs its late result', () => {
     const pending = new Subject<AiRecipeSession>();
     api.generate.and.returnValue(pending);

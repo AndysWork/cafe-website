@@ -37,6 +37,12 @@ public class SubscriptionPlan : ISoftDeletable
     [BsonElement("isDraft")]
     public bool IsDraft { get; set; }
 
+    [BsonElement("isPrivate")]
+    public bool IsPrivate { get; set; }
+
+    [BsonElement("assignedUserIds")]
+    public List<string> AssignedUserIds { get; set; } = new();
+
     [BsonElement("durationDays")]
     [AllowedValues(7, 14, 30)]
     public int DurationDays { get; set; } = 30;
@@ -247,6 +253,8 @@ public class CreateSubscriptionPlanRequest
     public string PricingMode { get; set; } = "fixed";
     public bool IsActive { get; set; } = true;
     public bool IsDraft { get; set; }
+    public bool IsPrivate { get; set; }
+    public List<string> AssignedUserIds { get; set; } = new();
 
     [AllowedValues(7, 14, 30)]
     public int DurationDays { get; set; } = 30;

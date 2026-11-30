@@ -4,6 +4,7 @@ using Cafe.Api.Models;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
+using MongoDB.Bson;
 
 namespace Cafe.Api.Functions;
 
@@ -113,6 +114,36 @@ public partial class SubscriptionFunction
         var response = req.CreateResponse(HttpStatusCode.BadRequest);
         await response.WriteAsJsonAsync(new { error = "Select unique menu items, a quantity from 1 to 20, and valid serving days for every item." });
         return response;
+    }
+
+    private async Task<HttpResponseData?> ValidatePlanAssignments(HttpRequestData req, CreateSubscriptionPlanRequest request)
+    {
+        if (!request.IsPrivate)
+        {
+            request.AssignedUserIds = new();
+            return null;
+        }
+
+        if (request.AssignedUserIds is not { Count: > 0 }
+            || request.AssignedUserIds.Any(id => !ObjectId.TryParse(id?.Trim(), out _)))
+        {
+            var invalid = req.CreateResponse(HttpStatusCode.BadRequest);
+            await invalid.WriteAsJsonAsync(new { error = "Assign at least one existing user to a private plan." });
+            return invalid;
+        }
+
+        var ids = request.AssignedUserIds.Select(id => ObjectId.Parse(id.Trim()).ToString()).Distinct(StringComparer.Ordinal).ToList();
+        foreach (var id in ids)
+        {
+            if (await _users.GetUserByIdAsync(id) == null)
+            {
+                var invalid = req.CreateResponse(HttpStatusCode.BadRequest);
+                await invalid.WriteAsJsonAsync(new { error = "One or more assigned users no longer exist. Update the plan assignments." });
+                return invalid;
+            }
+        }
+        request.AssignedUserIds = ids;
+        return null;
     }
 
     private static List<SubscriptionItem> CopyPlanItems(List<SubscriptionItem>? items) =>

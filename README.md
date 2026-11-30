@@ -324,6 +324,8 @@ Nutrition is estimated per serving: calories, macros, fibre, sugar, saturated
 fat, sodium, cholesterol and available calcium, iron, potassium and vitamins
 A, C, D and B12. Missing values mean unknown, not zero. Estimates are not
 laboratory analysis and must be reviewed independently.
+Nutrition cards reflow to the available panel width, with labels above values
+and units so longer nutrient names remain readable on smaller screens.
 
 Saving a Studio-linked recipe in Calculator updates the same Studio history
 entry and Saved Recipes using a stable recipe ID; it becomes visible in My AI
@@ -567,6 +569,16 @@ This display rounding does not change checkout or payment amounts.
 Plans retain their configured images, benefits, delivery flag and category.
 Drafts are inactive and unavailable to customer purchases; existing paid
 subscriptions are not changed by plan edits.
+
+Plans are public by default. In **Plan Details > Plan Visibility**, admins can
+choose **Private** and assign one or more existing users using name, username,
+email or phone search. Only assigned, signed-in users see that plan and can
+subscribe through the existing checkout/payment flow. Guests and other users
+cannot list or purchase it, including by submitting its ID directly. Assignment
+lists are returned only by admin endpoints, not the customer catalogue.
+Edit the plan to add/remove assignments; switching to public clears assignments
+when saved. Removing access prevents future purchases but does not cancel an
+already purchased subscription. Private drafts remain unavailable until published.
 
 Menu selections support quantities and individual serving weekdays. The weekly
 pattern repeats over the subscription and is copied into the purchased basket.

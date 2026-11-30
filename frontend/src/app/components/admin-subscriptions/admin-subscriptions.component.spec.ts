@@ -5,6 +5,7 @@ import { CustomerSubscription, SubscriptionMenuSet, SubscriptionPlan, Subscripti
 import { MenuItem, MenuService } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
 import { UIStore } from '../../store/ui.store';
+import { AdminUserRoleService } from '../../services/admin-user-role.service';
 
 describe('Admin subscription workflow', () => {
   let fixture: ComponentFixture<AdminSubscriptionsComponent>;
@@ -12,6 +13,7 @@ describe('Admin subscription workflow', () => {
   let api: jasmine.SpyObj<SubscriptionService>;
   let ui: jasmine.SpyObj<UIStore>;
   let outlets: BehaviorSubject<{ id: string }>;
+  let usersApi: jasmine.SpyObj<AdminUserRoleService>;
   const coffee: MenuItem = { id: 'coffee', name: 'Coffee', description: '', categoryId: 'drinks',
     category: 'Drinks', onlinePrice: 80, webPrice: 80, makingPrice: 20, isAvailable: true };
   const plan: SubscriptionPlan = {
@@ -41,11 +43,17 @@ describe('Admin subscription workflow', () => {
     api.deleteMenuSet.and.returnValue(of(undefined));
     api.confirmPayment.and.returnValue(of({ message: 'Payment confirmed', subscription: {} as CustomerSubscription }));
     ui = jasmine.createSpyObj<UIStore>('UIStore', ['error', 'success', 'warning']);
+    usersApi = jasmine.createSpyObj<AdminUserRoleService>('AdminUserRoleService', ['getUsers']);
+    usersApi.getUsers.and.returnValue(of([
+      { id: 'alice', username: 'alice', email: 'alice@example.test', firstName: 'Alice', lastName: 'Smith', role: 'user', isActive: true },
+      { id: 'bob', username: 'bob', email: 'bob@example.test', phoneNumber: '1234567890', role: 'user', isActive: true }
+    ]));
     await TestBed.configureTestingModule({
       imports: [AdminSubscriptionsComponent],
       providers: [
         { provide: SubscriptionService, useValue: api },
         { provide: UIStore, useValue: ui },
+        { provide: AdminUserRoleService, useValue: usersApi },
         { provide: MenuService, useValue: { getMenuItems: () => of([coffee]) } },
         { provide: OutletService, useValue: {
           selectedOutlet$: outlets, getSelectedOutlet: () => outlets.value, getSelectedOutletId: () => outlets.value.id
@@ -214,6 +222,66 @@ describe('Admin subscription workflow', () => {
     expect(component.plans[0].name).toBe('Other branch');
     expect(component.editorStep).toBeNull();
     expect(ui.warning).toHaveBeenCalled();
+  });
+
+  it('requires private assignments, searches users and saves only selected accounts', async () => {
+    component.openEditModal(plan);
+    expect(usersApi.getUsers).not.toHaveBeenCalled();
+    component.setPrivate(true);
+    component.nextStep();
+    expect(component.editorStep).toBe('details');
+    expect(component.formError).toContain('Assign at least one');
+    component.userSearch = 'SMITH';
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const option: HTMLInputElement = fixture.nativeElement.querySelector('.assignment-options input');
+    expect(fixture.nativeElement.querySelectorAll('.assignment-options input').length).toBe(1);
+    option.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(component.planForm.assignedUserIds).toEqual(['alice']);
+    component.userSearch = '1234567890';
+    expect(component.filteredUsers.map(user => user.id)).toEqual(['bob']);
+    component.toggleAssignedUser('bob', true);
+    component.toggleAssignedUser('alice', false);
+    component.nextStep();
+    component.nextStep();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.assignment-review').textContent).toContain('bob');
+    component.savePlan();
+    expect(api.updatePlan.calls.mostRecent().args[1]).toEqual(jasmine.objectContaining({
+      isPrivate: true, assignedUserIds: ['bob']
+    }));
+    expect(usersApi.getUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves assignments on edit and status changes and clears them when made public', () => {
+    const privatePlan = { ...plan, isPrivate: true, assignedUserIds: ['alice'] };
+    component.openEditModal(privatePlan);
+    component.toggleAssignedUser('bob', true);
+    expect(privatePlan.assignedUserIds).toEqual(['alice']);
+    component.toggleActive(privatePlan);
+    expect(api.updatePlan.calls.mostRecent().args[1]).toEqual(jasmine.objectContaining({
+      isPrivate: true, assignedUserIds: ['alice'], isActive: false
+    }));
+    component.setPrivate(false);
+    component.savePlan();
+    expect(api.updatePlan.calls.mostRecent().args[1]).toEqual(jasmine.objectContaining({
+      isPrivate: false, assignedUserIds: []
+    }));
+  });
+
+  it('reports user-loading failures and supports retry without losing existing assignments', () => {
+    usersApi.getUsers.and.returnValue(throwError(() => new Error('offline')));
+    component.openEditModal({ ...plan, isPrivate: true, assignedUserIds: ['alice'] });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.user-assignment [role=alert]').textContent).toContain('Retry');
+    expect(component.planForm.assignedUserIds).toEqual(['alice']);
+    usersApi.getUsers.and.returnValue(of([]));
+    component.loadUsers();
+    expect(component.usersLoaded).toBeTrue();
+    expect(component.usersError).toBe('');
+    expect(component.planForm.assignedUserIds).toEqual(['alice']);
   });
 
   it('keeps payment confirmation and refreshes the live financial metrics', () => {

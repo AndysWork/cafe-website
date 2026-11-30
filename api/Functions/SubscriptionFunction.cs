@@ -13,17 +13,20 @@ public partial class SubscriptionFunction
 {
     private readonly IOperationsRepository _mongo;
     private readonly IMenuRepository _menuRepo;
+    private readonly IUserRepository _users;
     private readonly AuthService _auth;
     private readonly ILogger _log;
 
     public SubscriptionFunction(
         IOperationsRepository mongo,
         IMenuRepository menuRepo,
+        IUserRepository users,
         AuthService auth,
         ILoggerFactory loggerFactory)
     {
         _mongo = mongo;
         _menuRepo = menuRepo;
+        _users = users;
         _auth = auth;
         _log = loggerFactory.CreateLogger<SubscriptionFunction>();
     }
@@ -34,6 +37,14 @@ public partial class SubscriptionFunction
     {
         try
         {
+            string? userId = null;
+            if (req.Headers.TryGetValues("Authorization", out _))
+            {
+                var (authenticated, authenticatedUserId, _, error) = await AuthorizationHelper.ValidateAuthenticatedUser(req, _auth);
+                if (!authenticated) return error!;
+                userId = authenticatedUserId;
+            }
+
             var outletId = req.Query["outletId"] ?? "default";
             var plans = await _mongo.GetSubscriptionPlansAsync(outletId, activeOnly: true);
 
@@ -44,7 +55,14 @@ public partial class SubscriptionFunction
             }
 
             var response = req.CreateResponse(HttpStatusCode.OK);
-            await response.WriteAsJsonAsync(plans);
+            response.Headers.Add("Cache-Control", "private, no-store");
+            response.Headers.Add("Vary", "Authorization");
+            await response.WriteAsJsonAsync(plans.Where(p => CanAccessPlan(p, userId)).Select(p => new
+            {
+                p.Id, p.OutletId, p.Name, p.Description, p.Category, p.Price, p.PricingMode,
+                p.IsDraft, p.IsPrivate, p.DurationDays, p.Benefits, p.FreeDelivery, p.DiscountPercent,
+                p.DailyItemLimit, p.IncludedItems, p.BadgeText, p.ImageUrl, p.IsActive, p.CreatedAt
+            }));
             return response;
         }
         catch (Exception ex)
@@ -94,6 +112,8 @@ public partial class SubscriptionFunction
             if (validationError != null) return validationError;
             var itemsError = await ValidatePlanItems(req, request.IncludedItems);
             if (itemsError != null) return itemsError;
+            var assignmentError = await ValidatePlanAssignments(req, request);
+            if (assignmentError != null) return assignmentError;
 
             var outletId = OutletHelper.GetOutletIdForAdmin(req, _auth);
 
@@ -106,6 +126,8 @@ public partial class SubscriptionFunction
                 Price = request.Price,
                 PricingMode = request.PricingMode,
                 IsDraft = request.IsDraft,
+                IsPrivate = request.IsPrivate,
+                AssignedUserIds = request.AssignedUserIds,
                 DurationDays = request.DurationDays > 0 ? request.DurationDays : 30,
                 Benefits = request.Benefits?.Select(InputSanitizer.Sanitize).ToList() ?? new List<string>(),
                 FreeDelivery = request.FreeDelivery,
@@ -147,6 +169,8 @@ public partial class SubscriptionFunction
             if (validationError != null) return validationError;
             var itemsError = await ValidatePlanItems(req, request.IncludedItems);
             if (itemsError != null) return itemsError;
+            var assignmentError = await ValidatePlanAssignments(req, request);
+            if (assignmentError != null) return assignmentError;
 
             var existing = await _mongo.GetSubscriptionPlanByIdAsync(id);
             if (existing == null)
@@ -162,6 +186,8 @@ public partial class SubscriptionFunction
             existing.Price = request.Price;
             existing.PricingMode = request.PricingMode;
             existing.IsDraft = request.IsDraft;
+            existing.IsPrivate = request.IsPrivate;
+            existing.AssignedUserIds = request.AssignedUserIds;
             existing.IsActive = request.IsActive && !request.IsDraft;
             existing.DurationDays = request.DurationDays > 0 ? request.DurationDays : 30;
             existing.Benefits = request.Benefits?.Select(InputSanitizer.Sanitize).ToList() ?? new List<string>();
@@ -250,7 +276,7 @@ public partial class SubscriptionFunction
                 plan = plans.FirstOrDefault(p => p.Id == request.PlanId);
             }
 
-            if (plan == null || !plan.IsActive || plan.IsDraft)
+            if (plan == null || !plan.IsActive || plan.IsDraft || !CanAccessPlan(plan, userId))
             {
                 var notFound = req.CreateResponse(HttpStatusCode.NotFound);
                 await notFound.WriteAsJsonAsync(new { error = "Subscription plan not found or inactive" });
@@ -321,6 +347,10 @@ public partial class SubscriptionFunction
             return res;
         }
     }
+
+    private static bool CanAccessPlan(SubscriptionPlan plan, string? userId) =>
+        !plan.IsPrivate || (!string.IsNullOrWhiteSpace(userId)
+            && plan.AssignedUserIds?.Contains(userId, StringComparer.Ordinal) == true);
 
     /// <summary>
     /// Creates a customized recurring combo subscription with items hand-picked by the customer.

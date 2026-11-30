@@ -1,11 +1,11 @@
 import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { ActivatedRoute, Params, Router, provideRouter } from '@angular/router';
-import { BehaviorSubject, of } from 'rxjs';
+import { BehaviorSubject, of, Subject } from 'rxjs';
 import { SubscriptionPlansComponent } from './subscription-plans.component';
 import { CustomerSubscription, SubscriptionPlan, SubscriptionService } from '../../services/subscription.service';
 import { MenuItem, MenuService } from '../../services/menu.service';
 import { AuthStore } from '../../store/auth.store';
-import { AuthService } from '../../services/auth.service';
+import { AuthService, User } from '../../services/auth.service';
 import { UIStore } from '../../store/ui.store';
 import { OutletService } from '../../services/outlet.service';
 
@@ -16,6 +16,7 @@ describe('Subscription plans presentation', () => {
   let ui: jasmine.SpyObj<UIStore>;
   let queryParams: BehaviorSubject<Params>;
   let loggedIn: boolean;
+  let currentUser: BehaviorSubject<User | null>;
   const plans: SubscriptionPlan[] = [
     {
       id: 'breakfast', name: 'Cafe Breakfast', description: 'Fresh breakfast delivered.',
@@ -37,6 +38,10 @@ describe('Subscription plans presentation', () => {
 
   beforeEach(async () => {
     loggedIn = true;
+    currentUser = new BehaviorSubject<User | null>({
+      username: 'customer', email: 'customer@example.test', role: 'user',
+      firstName: 'Cafe', lastName: 'Customer', phoneNumber: '1234567890'
+    });
     queryParams = new BehaviorSubject<Params>({});
     service = jasmine.createSpyObj<SubscriptionService>('SubscriptionService', [
       'getPlans', 'getMySubscription', 'subscribe', 'createCustomCombo', 'pauseSubscription', 'resumeSubscription'
@@ -53,7 +58,8 @@ describe('Subscription plans presentation', () => {
         { provide: MenuService, useValue: { getMenuItems: () => of([coffee]) } },
         { provide: AuthStore, useValue: {
           isLoggedIn: () => loggedIn,
-          user: () => ({ username: 'customer', firstName: 'Cafe', lastName: 'Customer', phoneNumber: '1234567890' })
+          user: () => currentUser.value,
+          user$: currentUser
         } },
         { provide: AuthService, useValue: {} },
         { provide: UIStore, useValue: ui },
@@ -69,6 +75,25 @@ describe('Subscription plans presentation', () => {
     await fixture.whenStable();
     fixture.detectChanges();
   }
+
+  it('clears private plans and checkout on account changes and ignores stale catalogue requests', async () => {
+    const stale = new Subject<SubscriptionPlan[]>();
+    service.getPlans.and.returnValue(stale);
+    await render();
+    component.plans = [{ ...plans[0], isPrivate: true }];
+    component.selectedPlanForCheckout = component.plans[0];
+    service.getPlans.and.returnValue(of([plans[1]]));
+    currentUser.next(null);
+    stale.next([{ ...plans[0], isPrivate: true }]);
+    fixture.detectChanges();
+    expect(component.plans).toEqual([plans[1]]);
+    expect(component.selectedPlanForCheckout).toBeNull();
+    expect(service.getPlans).toHaveBeenCalledTimes(2);
+    currentUser.next({ username: 'other', email: 'other@example.test', role: 'user' });
+    expect(service.getPlans).toHaveBeenCalledTimes(3);
+    currentUser.next({ username: 'other', email: 'changed@example.test', role: 'user' });
+    expect(service.getPlans).toHaveBeenCalledTimes(3);
+  });
 
   it('renders API plan prices, durations, contents and benefits without reference-image values', async () => {
     await render();

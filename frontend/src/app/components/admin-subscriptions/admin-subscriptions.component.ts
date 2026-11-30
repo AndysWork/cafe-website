@@ -11,6 +11,7 @@ import { MenuItem, MenuService } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
 import { UIStore } from '../../store/ui.store';
 import { getIstDateString } from '../../utils/date-utils';
+import { AdminUserRoleService, AdminUserSummary } from '../../services/admin-user-role.service';
 
 interface PlanForm {
   name: string;
@@ -26,6 +27,8 @@ interface PlanForm {
   freeDelivery: boolean;
   includedItems: SubscriptionItem[];
   isActive: boolean;
+  isPrivate: boolean;
+  assignedUserIds: string[];
 }
 
 @Component({
@@ -39,6 +42,8 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
   private outletService = inject(OutletService);
   private uiStore = inject(UIStore);
   private menuService = inject(MenuService);
+  private userService = inject(AdminUserRoleService);
+  private usersRequest?: Subscription;
   private outletSub?: Subscription;
   private requests = new Subscription();
   private actions = new Subscription();
@@ -54,6 +59,11 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
   confirmingPaymentId: string | null = null;
   menuItems: MenuItem[] = [];
   menuSets: SubscriptionMenuSet[] = [];
+  users: AdminUserSummary[] = [];
+  usersLoaded = false;
+  loadingUsers = false;
+  usersError = '';
+  userSearch = '';
   loading = true;
   loadingMenuItems = false;
   loadingSets = false;
@@ -108,13 +118,14 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
     this.outletSub?.unsubscribe();
     this.requests.unsubscribe();
     this.actions.unsubscribe();
+    this.usersRequest?.unsubscribe();
   }
 
   private getEmpty(): PlanForm {
     return {
       name: '', description: '', durationDays: 7, priceInput: 0, pricingMode: 'fixed',
       category: 'all-day', imageUrl: '', badgeText: '', benefits: ['Flexible Pause'],
-      freeDelivery: true, includedItems: [], isActive: true
+      freeDelivery: true, includedItems: [], isActive: true, isPrivate: false, assignedUserIds: []
     };
   }
 
@@ -223,7 +234,8 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
       priceInput: plan.pricingMode === 'per_day' ? plan.price / plan.durationDays : plan.price,
       category: plan.category || 'all-day', imageUrl: plan.imageUrl || '', badgeText: plan.badgeText || '',
       dailyItemLimit: plan.dailyItemLimit, benefits: [...plan.benefits], freeDelivery: plan.freeDelivery !== false,
-      includedItems: this.cloneItems(plan.includedItems || []), isActive: plan.isActive
+      includedItems: this.cloneItems(plan.includedItems || []), isActive: plan.isActive,
+      isPrivate: plan.isPrivate === true, assignedUserIds: [...(plan.assignedUserIds || [])]
     };
     this.openEditor();
   }
@@ -233,7 +245,38 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
     this.menuCategory = '';
     this.benefitInput = '';
     this.setName = '';
+    this.userSearch = '';
     this.editorStep = 'details';
+    if (this.planForm.isPrivate) this.loadUsers();
+  }
+  setPrivate(isPrivate: boolean): void {
+    this.planForm.isPrivate = isPrivate;
+    if (isPrivate) this.loadUsers();
+  }
+  loadUsers(): void {
+    if (this.loadingUsers || this.usersLoaded) return;
+    this.loadingUsers = true;
+    this.usersError = '';
+    this.usersRequest = this.userService.getUsers().subscribe({
+      next: users => { this.users = users; this.usersLoaded = true; this.loadingUsers = false; },
+      error: () => { this.loadingUsers = false; this.usersError = 'Failed to load users. Retry to select assignments.'; this.uiStore.error(this.usersError); }
+    });
+  }
+  userLabel(user: AdminUserSummary): string {
+    return [user.firstName?.trim(), user.lastName?.trim()].filter(Boolean).join(' ') || user.username;
+  }
+  get filteredUsers(): AdminUserSummary[] {
+    const query = this.userSearch.trim().toLowerCase();
+    return this.users.filter(user => !query
+      || `${this.userLabel(user)} ${user.username} ${user.email} ${user.phoneNumber || ''}`.toLowerCase().includes(query));
+  }
+  assignedUserLabel(id: string): string {
+    const user = this.users.find(user => user.id === id);
+    return user ? `${this.userLabel(user)} (@${user.username})` : `User ${id}`;
+  }
+  toggleAssignedUser(id: string, assigned: boolean): void {
+    this.planForm.assignedUserIds = assigned ? [...new Set([...this.planForm.assignedUserIds, id])]
+      : this.planForm.assignedUserIds.filter(userId => userId !== id);
   }
   closeModal(): void { if (!this.saving) { this.editorStep = null; this.currentPlan = null; this.formError = ''; } }
   nextStep(): void {
@@ -247,6 +290,7 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
       : !this.planForm.description.trim() ? 'Enter a description.'
       : !this.selectedTerms ? 'Choose a duration of 7, 14 or 30 days.'
       : !Number.isFinite(this.basePrice) || this.basePrice < 1 || this.basePrice > 100000 ? 'Plan price must be between ₹1 and ₹100,000.'
+      : this.planForm.isPrivate && !this.planForm.assignedUserIds.length ? 'Assign at least one user to this private plan.'
       : '';
     return !this.formError;
   }
@@ -380,6 +424,7 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
     const { priceInput, ...form } = this.planForm;
     const payload: Partial<SubscriptionPlan> = {
       ...form, name: form.name.trim(), description: form.description.trim(), price: this.basePrice,
+      assignedUserIds: form.isPrivate ? [...form.assignedUserIds] : [],
       isDraft: draft, isActive: !draft && form.isActive, includedItems: this.cloneItems(form.includedItems)
     };
     this.saving = true;

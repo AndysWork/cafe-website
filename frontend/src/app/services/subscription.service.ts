@@ -30,6 +30,8 @@ export interface SubscriptionPlan {
   price: number;
   pricingMode?: 'fixed' | 'per_day';
   isDraft?: boolean;
+  isPrivate?: boolean;
+  assignedUserIds?: string[];
   durationDays: number;
   benefits: string[];
   includedItems?: SubscriptionItem[];

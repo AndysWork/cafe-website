@@ -8,6 +8,7 @@ import { AuthStore } from '../../store/auth.store';
 import { AuthService } from '../../services/auth.service';
 import { UIStore } from '../../store/ui.store';
 import { OutletService } from '../../services/outlet.service';
+import { Subscription, distinctUntilChanged, map } from 'rxjs';
 
 interface SelectedComboItem {
   menuItem: MenuItem;
@@ -90,9 +91,13 @@ export class SubscriptionPlansComponent implements OnInit, OnDestroy {
   get maxPauseDays(): number { return this.activeSubscription?.maxPauseDays ?? 0; }
   get pauseDurationOptions(): number[] { return Array.from({ length: this.maxPauseDays }, (_, index) => index + 1); }
   private pauseRefreshTimer?: ReturnType<typeof setTimeout>;
+  private plansRequest?: Subscription;
+  private plansAuthSubscription?: Subscription;
 
   ngOnDestroy(): void {
     clearTimeout(this.pauseRefreshTimer);
+    this.plansRequest?.unsubscribe();
+    this.plansAuthSubscription?.unsubscribe();
   }
 
   // Time Slot Options
@@ -113,7 +118,13 @@ export class SubscriptionPlansComponent implements OnInit, OnDestroy {
     });
 
     this.populateUserDetails();
-    this.loadPlans();
+    this.plansAuthSubscription = this.authStore.user$.pipe(
+      map(user => user?.username ?? null),
+      distinctUntilChanged()
+    ).subscribe(() => {
+      this.selectedPlanForCheckout = null;
+      this.loadPlans();
+    });
     this.loadMenuItems();
     this.loadMySubscriptions();
   }
@@ -162,9 +173,11 @@ export class SubscriptionPlansComponent implements OnInit, OnDestroy {
 
   // --- CURATED PLANS ---
   loadPlans() {
+    this.plansRequest?.unsubscribe();
+    this.plans = [];
     this.loadingPlans = true;
     const outletId = this.outletService.getSelectedOutletId() || 'default';
-    this.subscriptionService.getPlans(outletId).subscribe({
+    this.plansRequest = this.subscriptionService.getPlans(outletId).subscribe({
       next: (plans) => {
         this.plans = plans || [];
         this.loadingPlans = false;

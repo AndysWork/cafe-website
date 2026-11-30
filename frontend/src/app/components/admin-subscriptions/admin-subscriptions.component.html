@@ -48,7 +48,7 @@
           <tbody>
             <tr *ngIf="loading"><td colspan="9" class="empty" role="status">Loading subscription plans...</td></tr>
             <tr *ngFor="let plan of pagePlans; trackBy: trackById">
-              <td><div class="plan-identity"><img *ngIf="planImage(plan); else planFallback" [src]="planImage(plan)" alt=""><ng-template #planFallback><span class="meal-fallback">♨</span></ng-template><div><strong>{{ plan.name }}</strong><small>{{ plan.description }}</small></div></div></td>
+              <td><div class="plan-identity"><img *ngIf="planImage(plan); else planFallback" [src]="planImage(plan)" alt=""><ng-template #planFallback><span class="meal-fallback">♨</span></ng-template><div><strong>{{ plan.name }}</strong><small>{{ plan.description }}</small><small class="visibility-label">{{ plan.isPrivate ? 'Private · ' + (plan.assignedUserIds?.length || 0) + ' assigned user(s)' : 'Public' }}</small></div></div></td>
               <td><span class="duration-badge" [class.weekly]="plan.durationDays === 7" [class.biweekly]="plan.durationDays === 14" [class.monthly]="plan.durationDays === 30"><svg class="icon"><use href="#sp-calendar"/></svg><span><b>{{ durationName(plan.durationDays) }}</b><small>({{ plan.durationDays }} days)</small></span></span></td>
               <td>{{ termsFor(plan)?.discountPercent ?? plan.discountPercent ?? 0 }}%</td>
               <td class="pause-cell"><b>{{ termsFor(plan)?.pauseLimit ?? 2 }}</b><small>({{ termsFor(plan)?.maxPauseDays ?? 7 }} days)</small></td>
@@ -83,6 +83,28 @@
         <h3>Plan Details</h3>
         <label class="field">Plan Name <span class="required">*</span><input type="text" [(ngModel)]="planForm.name" maxlength="200" placeholder="e.g. Weekend Gourmet Plan"></label>
         <label class="field">Description <span class="required">*</span><textarea rows="2" [(ngModel)]="planForm.description" maxlength="500" placeholder="Describe this subscription plan"></textarea></label>
+        <fieldset class="plan-visibility">
+          <legend>Plan Visibility <span class="required">*</span></legend>
+          <div class="visibility-options">
+            <label><input type="radio" name="plan-visibility" [value]="false" [ngModel]="planForm.isPrivate" (ngModelChange)="setPrivate($event)">Public: visible to everyone</label>
+            <label><input type="radio" name="plan-visibility" [value]="true" [ngModel]="planForm.isPrivate" (ngModelChange)="setPrivate($event)">Private: assigned users only</label>
+          </div>
+          <div *ngIf="planForm.isPrivate" class="user-assignment">
+            <p class="metric-note">Only admins can assign users. Assigned users can view this plan and subscribe through the normal checkout.</p>
+            <label class="field">Find users<input type="search" [(ngModel)]="userSearch" placeholder="Name, username, email or phone"></label>
+            <p *ngIf="loadingUsers" role="status">Loading users...</p>
+            <p *ngIf="usersError" class="notice error" role="alert">{{ usersError }} <button type="button" class="text-button" (click)="loadUsers()">Retry</button></p>
+            <div class="assignment-options" aria-label="Assign plan users">
+              <label *ngFor="let user of filteredUsers; trackBy: trackById">
+                <input type="checkbox" [ngModel]="planForm.assignedUserIds.includes(user.id)" (ngModelChange)="toggleAssignedUser(user.id, $event)">
+                <span><b>{{ userLabel(user) }}</b><small>&#64;{{ user.username }} · {{ user.email }}{{ user.isActive ? '' : ' (Inactive)' }}</small></span>
+              </label>
+              <p *ngIf="usersLoaded && !filteredUsers.length" class="muted">No matching users.</p>
+            </div>
+            <p class="metric-note">{{ planForm.assignedUserIds.length }} user(s) assigned</p>
+            <div class="benefit-chips"><button type="button" *ngFor="let id of planForm.assignedUserIds" [attr.aria-label]="'Unassign ' + assignedUserLabel(id)" (click)="toggleAssignedUser(id, false)">{{ assignedUserLabel(id) }} &times;</button></div>
+          </div>
+        </fieldset>
         <fieldset><legend>Subscription Duration <span class="required">*</span></legend><div class="duration-options"><label *ngFor="let term of terms" [class.selected]="planForm.durationDays === term.durationDays"><input type="radio" name="plan-duration" [value]="term.durationDays" [(ngModel)]="planForm.durationDays"><svg class="icon"><use href="#sp-calendar"/></svg><b>{{ durationName(term.durationDays) }}</b><span>{{ term.durationDays }} days</span><strong>{{ term.discountPercent }}% discount</strong></label></div></fieldset>
         <div class="rules-box"><h4>ⓘ Plan Rules (auto-applied)</h4><div><span>Discount on Plan Price</span><b>{{ selectedTerms?.discountPercent }}%</b></div><div><span>Total Pauses Allowed</span><b>{{ selectedTerms?.pauseLimit }}</b></div><div><span>Max Days per Pause</span><b>{{ selectedTerms?.maxPauseDays }} days</b></div></div>
         <fieldset><legend>Pricing <span class="required">*</span></legend><div class="pricing-modes"><label [class.selected]="planForm.pricingMode === 'fixed'"><input type="radio" name="pricing-mode" value="fixed" [ngModel]="planForm.pricingMode" (ngModelChange)="setPricingMode($event)">Fixed Price (Plan Price)</label><label [class.selected]="planForm.pricingMode === 'per_day'"><input type="radio" name="pricing-mode" value="per_day" [ngModel]="planForm.pricingMode" (ngModelChange)="setPricingMode($event)">Price per Day</label></div></fieldset>
@@ -148,8 +170,9 @@
           <p class="metric-note" *ngIf="missingCostCount">{{ missingCostCount }} item(s) have no recorded food cost. Add their making prices in Menu Management to calculate profitability.</p><p class="metric-note">Estimate uses current menu making prices and the next {{ planForm.durationDays }} calendar days starting today (IST). Excludes delivery, labour and other overheads.</p>
         </section>
         <section class="panel"><h2><svg class="icon brand"><use href="#sp-star"/></svg>Plan Features</h2><div class="review-features"><span *ngIf="planForm.freeDelivery">● Free Delivery</span><span *ngFor="let benefit of planForm.benefits">● {{ benefit }}</span></div><p *ngIf="!planForm.freeDelivery && !planForm.benefits.length" class="muted">No additional features selected.</p></section>
+        <section class="panel assignment-review"><h2>Plan Visibility</h2><p>{{ planForm.isPrivate ? 'Private: visible only to assigned users' : 'Public: visible to everyone' }}</p><ul *ngIf="planForm.isPrivate"><li *ngFor="let id of planForm.assignedUserIds">{{ assignedUserLabel(id) }}</li></ul></section>
         <section class="panel"><h2><svg class="icon brand"><use href="#sp-shield"/></svg>Subscription Rules</h2><p class="rules-banner"><svg class="icon"><use href="#sp-calendar"/></svg><span>This is a {{ durationName(planForm.durationDays) }} plan ({{ planForm.durationDays }} days) with {{ selectedTerms?.discountPercent }}% discount.<br>Customer can pause <b>{{ selectedTerms?.pauseLimit }} time(s)</b> for up to <b>{{ selectedTerms?.maxPauseDays }} days</b> each, across the entire subscription.</span></p></section>
-        <section class="panel"><h2><svg class="icon brand"><use href="#sp-layers"/></svg>Publish Plan</h2><label class="publish-toggle"><span class="check-disc"><svg class="icon"><use href="#sp-check"/></svg></span><span><b>Activate Plan Immediately</b><small>Plan will be available for customers to subscribe.</small></span><input type="checkbox" class="switch" [(ngModel)]="planForm.isActive"></label></section>
+        <section class="panel"><h2><svg class="icon brand"><use href="#sp-layers"/></svg>Publish Plan</h2><label class="publish-toggle"><span class="check-disc"><svg class="icon"><use href="#sp-check"/></svg></span><span><b>Activate Plan Immediately</b><small>{{ planForm.isPrivate ? 'Only assigned users will be able to view and subscribe.' : 'Plan will be available for customers to subscribe.' }}</small></span><input type="checkbox" class="switch" [(ngModel)]="planForm.isActive"></label></section>
       </div>
     </div>
     <footer class="wizard-footer"><button type="button" class="secondary" [disabled]="saving" (click)="goBack()"><svg class="icon reversed"><use href="#sp-arrow"/></svg>Back: {{ editorStep === 'menu' ? 'Plan Details' : 'Menu Items' }}</button><div><button *ngIf="editorStep === 'review'" type="button" class="secondary" [disabled]="saving" (click)="savePlan(true)"><svg class="icon"><use href="#sp-save"/></svg>Save as Draft</button><button type="button" class="primary" [disabled]="saving" (click)="editorStep === 'menu' ? nextStep() : savePlan()"><svg *ngIf="editorStep === 'review'" class="icon"><use href="#sp-check"/></svg>{{ saving ? 'Saving...' : editorStep === 'menu' ? 'Next: Review & Publish' : currentPlan ? 'Update Plan' : 'Publish Plan' }}<svg *ngIf="editorStep === 'menu'" class="icon"><use href="#sp-arrow"/></svg></button></div></footer>
