@@ -36,6 +36,26 @@ public sealed class AiRecipeStudioTests
         Id = ObjectId.GenerateNewId().ToString(), Name = "Paneer", Category = "dairy", Unit = "kg", MarketPrice = 1000
     };
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StoredClassificationLoadsFromStudioAndCalculatorWithoutLosingSubcategory(bool hasSubcategory)
+    {
+        var request = new BsonDocument { { "Category", "Starters" }, { "Servings", 2 } };
+        if (hasSubcategory) request.Add("SubCategory", "Paneer starters");
+        var document = new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Request", request } };
+
+        var session = BsonSerializer.Deserialize<AiRecipeSession>(document);
+        Assert.Equal("Starters", session.Request.Category);
+        Assert.Equal(hasSubcategory ? "Paneer starters" : null, session.Request.SubCategory);
+        Assert.Equal(2, session.Request.Servings);
+
+        var calculator = new MenuItemRecipe { MenuItemName = "Paneer bites", StudioSource = new() { Request = session.Request } };
+        var restored = BsonSerializer.Deserialize<MenuItemRecipe>(calculator.ToBson());
+        Assert.Equal(session.Request.SubCategory, restored.StudioSource!.Request.SubCategory);
+        Assert.Equal("Starters", restored.StudioSource.Request.Category);
+    }
+
     [Fact]
     public void ModelPricesProvideEditableCostsWithoutAnyLocalIngredientMapping()
     {
@@ -257,6 +277,38 @@ public sealed class AiRecipeStudioTests
         Assert.Contains("Paneer", handler.Body);
         Assert.DoesNotContain("estimatedUnitPrice", handler.Body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("12345", handler.Body);
+    }
+
+    [Theory]
+    [InlineData("length", null, "output token limit")]
+    [InlineData("content_filter", null, "declined")]
+    [InlineData("stop", "Request refused.", "declined")]
+    [InlineData("tool_calls", null, "unexpected completion status")]
+    public async Task IncompleteNutritionExplainsTheProviderFailureAndPreservesSavedEstimates(
+        string finishReason, string? refusal, string expectedMessage)
+    {
+        var handler = new ResponseHandler(JsonSerializer.Serialize(new
+        {
+            choices = new[] { new { finish_reason = finishReason, message = new { content = "", refusal } } }
+        }));
+        var generator = new OpenAiRecipeGenerator(new HttpClient(handler), new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["OpenAI:ApiKey"] = "not-a-real-key" }).Build());
+        var session = new AiRecipeSession { OutletId = "outlet", Recipe = Content(), NutritionStale = true };
+        var savedNutrition = session.Recipe.Nutrition;
+        var store = new Mock<IAiRecipeStudioRepository>();
+        store.Setup(repo => repo.GetAsync("outlet", session.Id, It.IsAny<CancellationToken>())).ReturnsAsync(session);
+        var service = new AiRecipeStudioService(generator, store.Object, Mock.Of<IPricingRepository>(),
+            Mock.Of<IInventoryRepository>(), Mock.Of<IMenuRepository>(),
+            new BlobStorageService(new BlobServiceClient("UseDevelopmentStorage=true"), NullLogger<BlobStorageService>.Instance));
+
+        var error = await Assert.ThrowsAsync<RecipeStudioException>(() =>
+            service.RefreshNutritionAsync("outlet", session.Id, CancellationToken.None));
+
+        Assert.Equal(502, error.StatusCode);
+        Assert.Contains(expectedMessage, error.Message);
+        Assert.Same(savedNutrition, session.Recipe.Nutrition);
+        Assert.True(session.NutritionStale);
+        store.Verify(repo => repo.SaveNutritionAsync(It.IsAny<AiRecipeSession>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private static AiRecipeStudioService StudioService(Mock<IAiRecipeStudioRepository> store,

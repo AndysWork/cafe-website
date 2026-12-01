@@ -341,6 +341,11 @@ not call AI. Review allergen and substitution suggestions after ingredient chang
 `PUT /api/ai-recipes/{id}/calculator` saves linked Calculator corrections;
 `POST /api/ai-recipes/{id}/nutrition` refreshes only nutrition for the current
 saved recipe. Both require admin authorization and the selected outlet.
+Nutrition regeneration allows a 10,000-token completion budget because reasoning
+models use that budget for both internal reasoning and the final nutrition JSON.
+Token-limit exhaustion, provider refusals and unexpected completion statuses
+return distinct errors; incomplete responses never replace saved nutrition or
+clear its outdated marker. These POST requests are not automatically retried.
 Calculator and Studio are separate MongoDB documents: failures are reported, not
 treated as successful synchronization. Retry Save after an interrupted write; the
 stable ID prevents duplicate recipes. See the [API examples](api/ai-recipe-studio.http).

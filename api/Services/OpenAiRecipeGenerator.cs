@@ -88,11 +88,12 @@ public sealed class OpenAiRecipeGenerator(HttpClient client, IConfiguration conf
             All values are non-negative numbers. Use null for unknown micronutrients, not zero.
             This is an approximate estimate, not laboratory analysis or medical advice.
             """;
+        // Reasoning tokens share this budget with the visible nutrition JSON.
         var result = await CompleteAsync<RecipeNutrition>(Model, instructions, new
         {
             recipe.Name, ingredients = recipe.Ingredients.Select(item => new { item.Name, item.Quantity, item.Unit }),
             recipe.Steps
-        }, 1200, ct);
+        }, 10000, ct);
         if (!ValidNutrition(result))
             throw new RecipeStudioException(502, "AI returned invalid nutrition estimates. No changes were saved.");
         return result;
@@ -153,9 +154,17 @@ public sealed class OpenAiRecipeGenerator(HttpClient client, IConfiguration conf
             using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken),
                 cancellationToken: cancellationToken);
             var choice = json.RootElement.GetProperty("choices")[0];
-            if (choice.GetProperty("finish_reason").GetString() != "stop")
-                throw new RecipeStudioException(502, "AI response was incomplete or refused. Try again.");
-            var content = choice.GetProperty("message").GetProperty("content").GetString();
+            var finishReason = choice.GetProperty("finish_reason").GetString();
+            if (finishReason == "length")
+                throw new RecipeStudioException(502, "AI reached the output token limit before completing its response. No changes were saved. Try again.");
+            var reply = choice.GetProperty("message");
+            if (finishReason == "content_filter" ||
+                (reply.TryGetProperty("refusal", out var refusal) && refusal.ValueKind == JsonValueKind.String &&
+                    !string.IsNullOrWhiteSpace(refusal.GetString())))
+                throw new RecipeStudioException(502, "AI provider declined this request. No changes were saved. Review the recipe and try again.");
+            if (finishReason != "stop")
+                throw new RecipeStudioException(502, "AI returned an unexpected completion status. No changes were saved. Try again.");
+            var content = reply.GetProperty("content").GetString();
             return JsonSerializer.Deserialize<T>(content ?? "", JsonOptions) ??
                 throw new RecipeStudioException(502, "AI returned an empty response. Try again.");
         }
