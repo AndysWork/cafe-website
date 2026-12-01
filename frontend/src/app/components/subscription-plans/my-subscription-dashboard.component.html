@@ -1,0 +1,80 @@
+<section class="my-dashboard" aria-labelledby="my-subscription-heading">
+  <header class="dashboard-heading"><div><h1 id="my-subscription-heading">My Subscription</h1><p>Manage your meal plan, track deliveries and share your feedback.</p></div><button type="button" class="refresh-button" (click)="load()" [disabled]="loading || saving" aria-label="Refresh meal deliveries">↻ Refresh</button></header>
+
+  <section class="glass-card subscription-summary">
+    <div class="summary-main">
+      <img *ngIf="heroImage; else heroFallback" class="plan-photo" [src]="heroImage" alt="">
+      <ng-template #heroFallback><div class="plan-photo food-fallback" aria-hidden="true">🍱</div></ng-template>
+      <div class="plan-copy">
+        <span class="plan-status" [class.paused]="subscription.status === 'paused'">{{ subscription.status === 'paused' ? 'Ⅱ Deliveries paused' : '✓ Active' }}</span>
+        <h3>{{ subscription.planName }}</h3>
+        <div class="plan-pills"><span>▣ {{ subscription.durationDays }} Days Plan</span><span>{{ subscription.subscriptionType === 'custom_combo' ? '♧ Custom Combo' : '♧ Curated Meals' }}</span></div>
+        <p class="plan-dates">Ends {{ subscription.endDate.slice(0, 10) | date:'dd MMM yyyy' }} <span>·</span> {{ dashboard?.meals?.length ?? '—' }} scheduled baskets</p>
+      </div>
+      <div class="completion-ring" role="progressbar" [attr.aria-valuenow]="progress" aria-valuemin="0" aria-valuemax="100" aria-label="Staff-confirmed meal deliveries" [style.--completion]="progress + '%'"><div><strong>{{ dashboard ? progress + '%' : '—' }}</strong><span>Delivered</span></div></div>
+    </div>
+    <nav class="quick-actions" aria-label="Subscription actions">
+      <button type="button" (click)="tab = 'upcoming'; panel = null"><span aria-hidden="true">▦</span><b>Meal Schedule</b></button>
+      <button *ngIf="subscription.status === 'active'" type="button" class="pause-toggle" (click)="panel = panel === 'pause' ? null : 'pause'" [attr.aria-expanded]="panel === 'pause'"><span aria-hidden="true">Ⅱ</span><b>Pause Plan</b><small>{{ subscription.pausesRemaining ?? '—' }} left</small></button>
+      <button *ngIf="subscription.status === 'paused'" type="button" class="btn-sub-resume" [disabled]="processing" (click)="resume.emit()"><span aria-hidden="true">▷</span><b>Resume Plan</b></button>
+      <button type="button" [disabled]="!canChange || !dashboard || !dashboard.swapsRemaining || !swapDays.length" (click)="openSwap()"><span aria-hidden="true">⇄</span><b>Swap Meal</b><small>{{ dashboard?.swapsRemaining ?? '—' }} left this week</small></button>
+      <button type="button" [disabled]="!canChange || !dashboard" (click)="openCustomization()"><span aria-hidden="true">♜</span><b>Customize</b><small>Next Week</small></button>
+      <button type="button" (click)="panel = panel === 'details' ? null : 'details'" [attr.aria-expanded]="panel === 'details'"><span aria-hidden="true">ⓘ</span><b>Plan Details</b></button>
+    </nav>
+  </section>
+
+  <section class="glass-card action-panel subscription-pause-policy" *ngIf="panel === 'pause' || subscription.status === 'paused'">
+    <h3>{{ subscription.status === 'paused' ? 'Your deliveries are paused' : 'Take a break' }}</h3>
+    <p>This {{ subscription.durationDays }}-day subscription allows {{ subscription.pauseLimit }} pause(s), for up to {{ subscription.maxPauseDays }} days each. Your end date extends by the pause days used; partial days count as full days.</p>
+    <p>{{ subscription.pausesRemaining }} of {{ subscription.pauseLimit }} pauses remaining for this subscription.</p>
+    <p *ngIf="subscription.status === 'paused' && subscription.pauseEndsAtUtc">Deliveries resume automatically on <strong>{{ subscription.pauseEndsAtUtc | date:'dd MMM yyyy, h:mm a':'+0530' }} IST</strong>. You can resume early above.</p>
+    <div class="panel-controls" *ngIf="subscription.status === 'active'"><label class="pause-duration">Pause duration<select [ngModel]="pauseDays" (ngModelChange)="pauseDaysChange.emit($event)" [disabled]="processing || !subscription.maxPauseDays || subscription.pausesRemaining === 0"><option *ngFor="let days of pauseOptions" [ngValue]="days">{{ days }} {{ days === 1 ? 'day' : 'days' }}</option></select></label><button type="button" class="lime-button btn-sub-pause" [disabled]="processing || !subscription.maxPauseDays || subscription.pausesRemaining === 0" (click)="pause.emit()">Pause Deliveries</button></div>
+  </section>
+
+  <section class="glass-card action-panel" *ngIf="panel === 'details'">
+    <h3>Plan details</h3><dl class="plan-details"><div><dt>Delivery window</dt><dd>{{ subscription.deliveryTimeSlot || 'Not specified' }}</dd></div><div><dt>Delivery days</dt><dd>{{ (subscription.deliveryDays || ['Everyday']).join(', ') }}</dd></div><div><dt>Delivery address</dt><dd>{{ subscription.deliveryAddress || 'Not specified' }}</dd></div><div><dt>Amount paid</dt><dd>₹{{ subscription.amountPaid | number:'1.2-2' }}{{ subscription.freeDelivery ? ' · Free delivery' : '' }}</dd></div></dl>
+    <h4>Purchased meal basket</h4><ul><li *ngFor="let item of choices">{{ item.menuItemName }} × {{ item.dailyQuantity }} <small>({{ (item.servingDays || ['Everyday']).join(', ') }})</small></li></ul>
+    <p>Swaps reset on Monday (IST). Meals can only be changed before staff confirms delivery.</p>
+    <button type="button" class="cancel-button btn-sub-cancel" [disabled]="processing || saving" (click)="cancel.emit()">Cancel Plan</button>
+  </section>
+
+  <p *ngIf="loading" class="dashboard-notice" role="status">Loading your meals...</p>
+  <p *ngIf="error" class="dashboard-notice error" role="alert">{{ error }} <button type="button" (click)="load()">Retry</button></p>
+
+  <ng-container *ngIf="dashboard as data">
+    <section class="glass-card action-panel" *ngIf="panel === 'swap'">
+      <h3>Swap a meal <small>One per IST week</small></h3><p>Choose another item from your purchased basket. Swaps do not change your subscription price.</p>
+      <p *ngIf="!swapChoices.length" class="dashboard-notice">Every item in your purchased basket is already scheduled on this day. There is no different meal to swap in.</p>
+      <div class="swap-form"><label>Meal date<select [(ngModel)]="swapDate" (ngModelChange)="swapDateChanged()"><option *ngFor="let day of swapDays" [value]="day.date">{{ dateLabel(day.date) }}</option></select></label><label>Replace<select [(ngModel)]="swapFrom"><option *ngFor="let item of swapItems" [value]="item.menuItemId">{{ item.menuItemName }} × {{ item.dailyQuantity }}</option></select></label><label>With<select [(ngModel)]="swapTo"><option value="">Choose a meal</option><option *ngFor="let item of swapChoices" [value]="item.menuItemId">{{ item.menuItemName }} × {{ item.dailyQuantity }}</option></select></label></div>
+      <button type="button" class="lime-button" [disabled]="saving || !swapTo" (click)="swapMeal()">{{ saving ? 'Saving...' : 'Confirm Swap' }}</button>
+    </section>
+    <section class="glass-card action-panel" *ngIf="panel === 'customize'">
+      <h3>Customize next week</h3><p>Rearrange your purchased meals while keeping the same total quantity of each item for the week. No extra charges or credits.</p>
+      <p *ngIf="!weekDraft.length">There are no scheduled meals next week within this subscription.</p>
+      <div class="week-editor"><label *ngFor="let day of weekDraft"><b>{{ dateLabel(day.date) }}</b><select *ngFor="let id of day.menuItemIds; let i = index; trackBy: trackSlot" [(ngModel)]="day.menuItemIds[i]" [attr.aria-label]="dateLabel(day.date) + ' meal ' + (i + 1)"><option *ngFor="let item of choices" [value]="item.menuItemId">{{ item.menuItemName }} × {{ item.dailyQuantity }}</option></select></label></div>
+      <button type="button" class="lime-button" [disabled]="saving || !weekDraft.length" (click)="saveWeek()">{{ saving ? 'Saving...' : 'Save Next Week' }}</button>
+    </section>
+
+    <nav class="meal-tabs" aria-label="Meal schedule views"><button type="button" [class.selected]="tab === 'today'" [attr.aria-pressed]="tab === 'today'" (click)="tab = 'today'">♜ <span>Today's Meal</span></button><button type="button" [class.selected]="tab === 'upcoming'" [attr.aria-pressed]="tab === 'upcoming'" (click)="tab = 'upcoming'">▣ <span>Upcoming Meals</span></button><button type="button" [class.selected]="tab === 'history'" [attr.aria-pressed]="tab === 'history'" (click)="tab = 'history'">◷ <span>Meal History</span></button></nav>
+    <p *ngIf="subscription.status === 'paused'" class="dashboard-notice">Deliveries are paused. The meals below are planned baskets, not confirmed deliveries.</p>
+    <p *ngIf="!visibleMeals.length" class="glass-card no-meals">{{ tab === 'history' ? 'No staff-confirmed meal deliveries yet.' : tab === 'today' ? 'No meal is scheduled for today.' : 'No upcoming meals in this subscription.' }}</p>
+    <section class="glass-card meal-card" *ngFor="let day of visibleMeals">
+      <header class="meal-date"><b>{{ day.date === data.today ? "Today's Meal" : dateLabel(day.date) }}</b><span [class.delivered]="day.deliveredAtUtc">{{ day.deliveredAtUtc ? '✓ Delivery confirmed' : 'Awaiting delivery confirmation' }}</span></header>
+      <div class="meal-card-body"><div class="meal-basket"><article class="meal-item" *ngFor="let item of day.items"><img *ngIf="image(item); else mealFallback" [src]="image(item)" alt=""><ng-template #mealFallback><span class="meal-photo-placeholder" aria-hidden="true">🍱</span></ng-template><div><h3>{{ item.menuItemName }}</h3><p>{{ description(item) }}</p><span class="quantity-pill">{{ item.dailyQuantity }} {{ item.dailyQuantity === 1 ? 'serving' : 'servings' }}</span><span class="veg-pill" *ngIf="item.isVeg === true">❧ Vegetarian</span></div></article></div>
+        <aside class="nutrition-card" aria-label="Meal basket nutrition"><h4>Nutrition <small>per basket</small></h4><div *ngFor="let nutrient of nutrients" class="nutrient-row"><span><i aria-hidden="true">{{ nutrient.icon }}</i>{{ nutrient.label }}</span><strong>{{ day.nutrition?.[nutrient.key] == null ? '—' : (day.nutrition![nutrient.key] | number:'1.0-1') }}<small *ngIf="day.nutrition?.[nutrient.key] != null"> {{ nutrient.unit }}</small></strong></div><p>Saved recipe estimates. Missing or outdated values are unavailable.</p></aside>
+      </div>
+      <button *ngIf="day.deliveredAtUtc" type="button" class="feedback-link" (click)="selectFeedback(day.date)">{{ day.rating ? 'Edit meal feedback · ' + day.rating + '/5' : 'Rate this meal' }}</button>
+    </section>
+
+    <div class="feedback-grid">
+      <section class="glass-card feedback-card"><header><span class="lime-icon" aria-hidden="true">↔</span><div><h3>How was your meal?</h3><p>Your feedback helps us make your next meals even better.</p></div></header>
+        <label class="delivered-picker">Delivered meal<select [ngModel]="feedbackDate" (ngModelChange)="selectFeedback($event)" [disabled]="!delivered.length || saving"><option value="">Select a confirmed delivery</option><option *ngFor="let day of delivered" [value]="day.date">{{ dateLabel(day.date) }}</option></select></label>
+        <div class="mood-options" role="group" aria-label="Meal rating"><button type="button" *ngFor="let rating of ratings" [disabled]="!feedbackDate || saving" [class.selected]="feedbackRating === rating.value" [attr.aria-pressed]="feedbackRating === rating.value" (click)="feedbackRating = rating.value"><span aria-hidden="true">{{ rating.emoji }}</span><small>{{ rating.label }}</small></button></div>
+        <p *ngIf="!delivered.length" class="hint">Ratings unlock once staff confirms your first delivery.</p>
+      </section>
+      <section class="glass-card feedback-card"><h3>Tell us more <small>(Optional)</small></h3><div class="feedback-tags" role="group" aria-label="Meal feedback tags"><button type="button" *ngFor="let tag of tags" [disabled]="!feedbackDate || saving" [class.selected]="feedbackTags.includes(tag)" [attr.aria-pressed]="feedbackTags.includes(tag)" (click)="toggleTag(tag)">{{ tag }}</button></div><label class="sr-only" for="meal-feedback-comment">Specific meal feedback</label><textarea id="meal-feedback-comment" [(ngModel)]="feedbackComment" maxlength="500" rows="2" [disabled]="!feedbackDate || saving" placeholder="Any specific feedback or suggestion?"></textarea><button type="button" class="lime-button feedback-submit" [disabled]="!feedbackDate || !feedbackRating || saving" (click)="saveFeedback()">{{ saving ? 'Saving...' : 'Submit Feedback' }}</button></section>
+      <section class="glass-card progress-card"><header><span class="lime-icon" aria-hidden="true">♧</span><div><h3>Your Progress</h3><p>Based on staff-confirmed deliveries.</p></div></header><div class="progress-stats"><div><span aria-hidden="true">🔥</span><strong>{{ totalNutrient('calories') === null ? '—' : (totalNutrient('calories') | number:'1.0-0') }}</strong><small>kcal delivered</small></div><div><span aria-hidden="true">↔</span><strong>{{ totalNutrient('proteinGrams') === null ? '—' : (totalNutrient('proteinGrams') | number:'1.0-1') + ' g' }}</strong><small>Protein delivered</small></div><div><span aria-hidden="true">◎</span><strong>{{ delivered.length }} / {{ data.meals.length }}</strong><small>Baskets delivered</small></div></div></section>
+      <section class="glass-card weekly-card"><header><span class="lime-icon" aria-hidden="true">★</span><div><h3>Weekly Rating</h3><p>{{ data.weeklyRating ? 'Your saved rating: ' + data.weeklyRating + '/5' : "Rate this week's delivered meals" }}</p></div></header><div class="star-options" role="group" aria-label="Weekly meal rating"><button type="button" *ngFor="let star of stars" [disabled]="!hasWeeklyDelivery || saving" [class.filled]="weeklyRating >= star" [attr.aria-label]="star + ' stars'" [attr.aria-pressed]="weeklyRating === star" (click)="weeklyRating = star">{{ weeklyRating >= star ? '★' : '☆' }}</button></div><button type="button" class="lime-button" [disabled]="!hasWeeklyDelivery || !weeklyRating || saving" (click)="saveRating()">Submit Rating</button></section>
+    </div>
+  </ng-container>
+</section>

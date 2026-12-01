@@ -9,6 +9,7 @@ import { AuthService } from '../../services/auth.service';
 import { UIStore } from '../../store/ui.store';
 import { OutletService } from '../../services/outlet.service';
 import { Subscription, distinctUntilChanged, map } from 'rxjs';
+import { MySubscriptionDashboardComponent } from './my-subscription-dashboard.component';
 
 interface SelectedComboItem {
   menuItem: MenuItem;
@@ -18,7 +19,7 @@ interface SelectedComboItem {
 @Component({
   selector: 'app-subscription-plans',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
+  imports: [CommonModule, FormsModule, RouterModule, MySubscriptionDashboardComponent],
   templateUrl: './subscription-plans.component.html',
   styleUrls: ['./subscription-plans.component.scss']
 })

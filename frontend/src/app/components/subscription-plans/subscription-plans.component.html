@@ -1,6 +1,6 @@
-<div class="subscriptions-page">
+<div class="subscriptions-page" [class.my-subscription-page]="activeTab === 'my-subscriptions'">
   <!-- Hero Banner -->
-  <div class="page-hero">
+  <div class="page-hero" *ngIf="activeTab !== 'my-subscriptions'">
     <svg class="hero-drink" viewBox="0 0 100 130" aria-hidden="true">
       <path d="M66 4 50 83" stroke="#dcff00" stroke-width="7" stroke-linecap="round"/>
       <path d="M20 40h60l-9 76q-21 13-42 0Z" fill="#e9fbff" stroke="#fff" stroke-width="3"/>
@@ -542,125 +542,11 @@
 
       <div *ngIf="!loadingMySubscriptions">
         <!-- Active Subscription Card -->
-        <div *ngIf="activeSubscription" class="active-subscription-hero">
-          <div class="active-header">
-            <div class="header-tag-group">
-              <span class="status-badge" [class]="activeSubscription.status">
-                {{ activeSubscription.status === 'active' ? '🟢 Active Plan' : '⏸️ Deliveries Paused' }}
-              </span>
-              <span class="type-pill">
-                {{ activeSubscription.subscriptionType === 'custom_combo' ? '🍱 Custom Meal Combo' : '🌟 Curated Meal Plan' }}
-              </span>
-            </div>
-            <h2 class="active-plan-title">{{ activeSubscription.planName }}</h2>
-          </div>
-
-          <!-- Progress Bar -->
-          <div class="timeline-bar-box">
-            <div class="timeline-labels">
-              <span>Day {{ (activeSubscription.durationDays || 30) - getDaysRemaining(activeSubscription) }} of {{ activeSubscription.durationDays || 30 }}</span>
-              <strong>{{ getDaysRemaining(activeSubscription) }} Days Remaining</strong>
-            </div>
-            <div class="progress-track">
-              <div class="progress-fill" [style.width.%]="getProgressPercentage(activeSubscription)"></div>
-            </div>
-            <div class="timeline-dates">
-              <span>Started: {{ formatDate(activeSubscription.startDate) }}</span>
-              <span>Valid Until: {{ formatDate(activeSubscription.endDate) }}</span>
-            </div>
-          </div>
-
-          <!-- Key Details Grid -->
-          <div class="active-details-grid">
-            <div class="detail-tile">
-              <span class="tile-icon">🕒</span>
-              <div class="tile-content">
-                <span class="tile-label">Delivery Slot</span>
-                <strong>{{ activeSubscription.deliveryTimeSlot || '12:30 PM - 2:00 PM' }}</strong>
-              </div>
-            </div>
-
-            <div class="detail-tile">
-              <span class="tile-icon">📅</span>
-              <div class="tile-content">
-                <span class="tile-label">Scheduled Days</span>
-                <strong>{{ (activeSubscription.deliveryDays || ['Everyday']).join(', ') }}</strong>
-              </div>
-            </div>
-
-            <div class="detail-tile">
-              <span class="tile-icon">📍</span>
-              <div class="tile-content">
-                <span class="tile-label">Delivery Address</span>
-                <strong>{{ activeSubscription.deliveryAddress || 'On File' }}</strong>
-              </div>
-            </div>
-
-            <div class="detail-tile">
-              <span class="tile-icon">💰</span>
-              <div class="tile-content">
-                <span class="tile-label">Total Paid{{ activeSubscription.freeDelivery ? ' (Free Delivery)' : '' }}</span>
-                <strong>₹{{ activeSubscription.amountPaid | number:'1.0-0' }}</strong>
-              </div>
-            </div>
-          </div>
-
-          <!-- Included Items -->
-          <div class="active-items-section" *ngIf="activeSubscription.items && activeSubscription.items.length > 0">
-            <h4>Meal Basket:</h4>
-            <div class="active-items-chips">
-              <span *ngFor="let item of activeSubscription.items" class="meal-item-chip">
-                <strong>{{ item.dailyQuantity }}x</strong> {{ item.menuItemName }}
-                <small *ngIf="item.servingDays?.length && !item.servingDays?.includes('Everyday')">({{ item.servingDays?.join(', ') }})</small>
-              </span>
-            </div>
-          </div>
-
-          <!-- Actions: Pause, Resume, Cancel -->
-          <div class="subscription-pause-policy">
-            <p>This {{ activeSubscription.durationDays }}-day subscription allows {{ activeSubscription.pauseLimit }} pause(s) in total, for up to {{ maxPauseDays }} days each.
-              Your end date extends by the pause days used; partial days count as full days.</p>
-            <p>{{ activeSubscription.pausesRemaining }} of {{ activeSubscription.pauseLimit }} pauses remaining for this subscription.</p>
-            <p *ngIf="activeSubscription.status === 'paused' && activeSubscription.pauseEndsAtUtc">
-              Deliveries resume automatically on
-              <strong>{{ activeSubscription.pauseEndsAtUtc | date:'dd MMM yyyy, h:mm a':'+0530' }} IST</strong>.
-              You can resume early below.
-            </p>
-          </div>
-          <div class="active-sub-actions">
-            <label *ngIf="activeSubscription.status === 'active'" class="pause-duration">
-              Pause duration
-              <select [(ngModel)]="pauseDays" [disabled]="processingAction || !maxPauseDays || activeSubscription.pausesRemaining === 0">
-                <option *ngFor="let days of pauseDurationOptions" [ngValue]="days">{{ days }} {{ days === 1 ? 'day' : 'days' }}</option>
-              </select>
-            </label>
-            <button
-              *ngIf="activeSubscription.status === 'active'"
-              type="button"
-              class="btn-sub-pause"
-              [disabled]="processingAction || !maxPauseDays || activeSubscription.pausesRemaining === 0"
-              (click)="pauseActiveSubscription()">
-              ⏸️ Pause Deliveries
-            </button>
-
-            <button
-              *ngIf="activeSubscription.status === 'paused'"
-              type="button"
-              class="btn-sub-resume"
-              [disabled]="processingAction"
-              (click)="resumeActiveSubscription()">
-              ▶️ Resume Deliveries
-            </button>
-
-            <button
-              type="button"
-              class="btn-sub-cancel"
-              [disabled]="processingAction"
-              (click)="cancelActiveSubscription()">
-              ✕ Cancel Plan
-            </button>
-          </div>
-        </div>
+        <app-my-subscription-dashboard *ngIf="activeSubscription"
+          [subscription]="activeSubscription" [plans]="plans" [menuItems]="menuItems"
+          [processing]="processingAction" [(pauseDays)]="pauseDays"
+          (pause)="pauseActiveSubscription()" (resume)="resumeActiveSubscription()"
+          (cancel)="cancelActiveSubscription()"></app-my-subscription-dashboard>
 
         <!-- No Active Subscription State -->
         <div *ngIf="!activeSubscription" class="empty-subscription-card">

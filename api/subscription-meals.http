@@ -1,0 +1,71 @@
+@baseUrl = http://localhost:7071/api
+@customerToken = REPLACE_WITH_CUSTOMER_TOKEN
+@staffToken = REPLACE_WITH_ADMIN_OR_ASSIGNED_MANAGER_TOKEN
+@csrfToken = REPLACE_WITH_SESSION_CSRF_TOKEN
+@subscriptionId = REPLACE_WITH_PURCHASED_SUBSCRIPTION_ID
+@outletId = REPLACE_WITH_OUTLET_ID
+@date = 2026-12-01
+@weekStart = 2026-11-30
+
+### Customer dashboard (only the owner can read it)
+GET {{baseUrl}}/subscriptions/{{subscriptionId}}/meals
+Authorization: Bearer {{customerToken}}
+
+### One swap per current IST week, before delivery confirmation
+POST {{baseUrl}}/subscriptions/{{subscriptionId}}/meals/swap
+Authorization: Bearer {{customerToken}}
+X-CSRF-Token: {{csrfToken}}
+Content-Type: application/json
+
+{
+  "date": "{{date}}",
+  "fromMenuItemId": "REPLACE_WITH_SCHEDULED_ITEM_ID",
+  "toMenuItemId": "REPLACE_WITH_ANOTHER_PURCHASED_ITEM_ID"
+}
+
+### Rearrange next week; keep total weekly quantities for each item unchanged
+PUT {{baseUrl}}/subscriptions/{{subscriptionId}}/meals/next-week
+Authorization: Bearer {{customerToken}}
+X-CSRF-Token: {{csrfToken}}
+Content-Type: application/json
+
+{
+  "days": [
+    { "date": "2026-12-07", "menuItemIds": ["REPLACE_WITH_ITEM_B"] },
+    { "date": "2026-12-10", "menuItemIds": ["REPLACE_WITH_ITEM_A"] }
+  ]
+}
+
+### Staff delivery board for the selected outlet
+GET {{baseUrl}}/manage/subscriptions/meals/today
+Authorization: Bearer {{staffToken}}
+X-Outlet-Id: {{outletId}}
+
+### Use the revision returned by the staff delivery board, after delivery
+POST {{baseUrl}}/manage/subscriptions/{{subscriptionId}}/meals/delivered
+Authorization: Bearer {{staffToken}}
+X-Outlet-Id: {{outletId}}
+X-CSRF-Token: {{csrfToken}}
+Content-Type: application/json
+
+{ "date": "{{date}}", "revision": 0 }
+
+### Feedback requires a confirmed delivery on this date
+PUT {{baseUrl}}/subscriptions/{{subscriptionId}}/meals/feedback
+Authorization: Bearer {{customerToken}}
+X-CSRF-Token: {{csrfToken}}
+Content-Type: application/json
+
+{ "date": "{{date}}", "rating": 5, "tags": ["Tasty", "Fresh"], "comment": "Enjoyed the meal." }
+
+### Rating requires a confirmed delivery in the current Monday-Sunday IST week
+PUT {{baseUrl}}/subscriptions/{{subscriptionId}}/meals/weekly-rating
+Authorization: Bearer {{customerToken}}
+X-CSRF-Token: {{csrfToken}}
+Content-Type: application/json
+
+{ "weekStart": "{{weekStart}}", "rating": 4 }
+
+### A different customer's subscription must return 404
+GET {{baseUrl}}/subscriptions/REPLACE_WITH_ANOTHER_CUSTOMERS_SUBSCRIPTION_ID/meals
+Authorization: Bearer {{customerToken}}

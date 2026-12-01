@@ -65,6 +65,19 @@
       <footer class="pagination"><span>Showing {{ firstRow }} – {{ lastRow }} of <b>{{ filteredPlans.length }} plans</b></span><div><button type="button" class="icon-button" aria-label="Previous page" [disabled]="page <= 1" (click)="page = page - 1">‹</button><span class="page-number">{{ page }}</span><button type="button" class="icon-button" aria-label="Next page" [disabled]="page >= pageCount" (click)="page = page + 1">›</button><select aria-label="Plans per page" [(ngModel)]="pageSize" (ngModelChange)="page = 1"><option [ngValue]="10">10 / page</option><option [ngValue]="20">20 / page</option><option [ngValue]="50">50 / page</option></select></div></footer>
       <p class="metric-note">Revenue is confirmed subscription payments this IST calendar month. Subscribers counts active or paused paid customers per plan.</p>
 
+      <section class="panel meal-deliveries">
+        <header class="panel-heading"><h2>Today's Meal Deliveries (IST)</h2><button type="button" class="secondary" [disabled]="loadingDeliveries || confirmingDeliveryId !== null" (click)="loadMealDeliveries()">Refresh</button></header>
+        <p class="metric-note">Confirm only after the customer's complete basket has been delivered. This updates their meal history and nutrition progress.</p>
+        <p *ngIf="loadingDeliveries" role="status">Loading scheduled deliveries...</p>
+        <p *ngIf="deliveryError" class="notice error" role="alert">{{ deliveryError }} <button type="button" class="text-button" (click)="loadMealDeliveries()">Retry</button></p>
+        <p *ngIf="!loadingDeliveries && !deliveryError && !mealDeliveries.length" class="metric-note">No scheduled subscription deliveries today.</p>
+        <article class="meal-delivery-row" *ngFor="let delivery of mealDeliveries">
+          <div><strong>{{ delivery.customerName || 'Customer' }} · {{ delivery.planName }}</strong><p>{{ delivery.timeSlot }} · {{ delivery.customerPhone }}</p><p>{{ delivery.address }}</p><ul><li *ngFor="let item of delivery.meal.items">{{ item.menuItemName }} × {{ item.dailyQuantity }}</li></ul><p *ngIf="delivery.meal.rating">Feedback: {{ delivery.meal.rating }}/5 · {{ delivery.meal.feedbackTags.join(', ') }} {{ delivery.meal.feedback }}</p></div>
+          <span *ngIf="delivery.meal.deliveredAtUtc">✓ Delivery confirmed</span><span *ngIf="!delivery.meal.deliveredAtUtc && delivery.status === 'paused'">Deliveries paused</span>
+          <button *ngIf="!delivery.meal.deliveredAtUtc && delivery.status === 'active'" type="button" class="primary" [disabled]="confirmingDeliveryId !== null" (click)="confirmMealDelivery(delivery)">{{ confirmingDeliveryId === delivery.subscriptionId ? 'Confirming...' : 'Confirm Delivered' }}</button>
+        </article>
+      </section>
+
       <section class="panel pending-payments" *ngIf="pendingPayments.length">
         <h2>Pending Payment Confirmation <span class="count">{{ pendingPayments.length }}</span></h2>
         <div class="payment-row" *ngFor="let subscription of pendingPayments; trackBy: trackById">

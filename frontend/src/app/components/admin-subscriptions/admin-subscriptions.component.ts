@@ -5,7 +5,7 @@ import { Subscription } from 'rxjs';
 import { distinctUntilChanged, filter } from 'rxjs/operators';
 import {
   CustomerSubscription, getSubscriptionPlanSellingPrice, SUBSCRIPTION_TERMS, SubscriptionItem, SubscriptionMenuSet,
-  SubscriptionOverview, SubscriptionPlan, SubscriptionService
+  SubscriptionOverview, SubscriptionPlan, SubscriptionService, SubscriptionMealDelivery
 } from '../../services/subscription.service';
 import { MenuItem, MenuService } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
@@ -57,6 +57,10 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
   pendingPayments: CustomerSubscription[] = [];
   paymentReferenceDraft: Record<string, string> = {};
   confirmingPaymentId: string | null = null;
+  mealDeliveries: SubscriptionMealDelivery[] = [];
+  loadingDeliveries = false;
+  deliveryError = '';
+  confirmingDeliveryId: string | null = null;
   menuItems: MenuItem[] = [];
   menuSets: SubscriptionMenuSet[] = [];
   users: AdminUserSummary[] = [];
@@ -100,6 +104,7 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
       this.saving = false;
       this.savingSet = false;
       this.confirmingPaymentId = null;
+      this.confirmingDeliveryId = null;
       this.paymentReferenceDraft = {};
       this.closeModal();
       this.actions.unsubscribe();
@@ -143,6 +148,7 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
     }));
     this.loadOverview();
     this.loadPendingPayments();
+    this.loadMealDeliveries();
     this.loadingMenuItems = true;
     this.requests.add(this.menuService.getMenuItems().subscribe({
       next: items => {
@@ -176,6 +182,29 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
     this.requests.add(this.subscriptionService.getMenuSets().subscribe({
       next: sets => { this.menuSets = sets; this.loadingSets = false; },
       error: () => { this.loadingSets = false; this.uiStore.error('Failed to load saved menu sets'); }
+    }));
+  }
+
+  loadMealDeliveries(): void {
+    this.mealDeliveries = [];
+    this.loadingDeliveries = true;
+    this.deliveryError = '';
+    this.requests.add(this.subscriptionService.getMealDeliveries().subscribe({
+      next: deliveries => { this.mealDeliveries = deliveries; this.loadingDeliveries = false; },
+      error: () => { this.loadingDeliveries = false; this.deliveryError = 'Meal deliveries could not be loaded. Please retry.'; this.uiStore.error(this.deliveryError); }
+    }));
+  }
+  confirmMealDelivery(delivery: SubscriptionMealDelivery): void {
+    if (this.confirmingDeliveryId || delivery.meal.deliveredAtUtc || delivery.status !== 'active') return;
+    if (!confirm(`Confirm delivery of ${delivery.customerName || 'this customer'}'s meal basket? This updates their meal and nutrition progress.`)) return;
+    this.confirmingDeliveryId = delivery.subscriptionId;
+    this.actions.add(this.subscriptionService.confirmMealDelivery(delivery).subscribe({
+      next: response => { this.confirmingDeliveryId = null; this.uiStore.success(response.message); this.loadMealDeliveries(); },
+      error: error => {
+        this.confirmingDeliveryId = null;
+        this.uiStore.error(error?.error?.error || 'Failed to confirm meal delivery');
+        if (error?.status === 409) this.loadMealDeliveries();
+      }
     }));
   }
 

@@ -181,6 +181,11 @@ public class CustomerSubscription
     [BsonElement("revision")]
     public int Revision { get; set; }
 
+    public List<SubscriptionMealDay> MealDays { get; set; } = new();
+    public List<string> MealSwapWeeks { get; set; } = new();
+    public List<string> MealPausedDates { get; set; } = new();
+    public List<SubscriptionWeekRating> WeekRatings { get; set; } = new();
+
     [BsonIgnore]
     public int PauseLimit => SubscriptionTerms.ForExistingSubscription(DurationDays).PauseLimit;
 

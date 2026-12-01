@@ -587,6 +587,30 @@ be applied or deleted. Existing items without serving days remain everyday items
 This schedule describes the basket; it does not introduce automatic delivery
 order generation.
 
+**My Subscription** uses the turquoise/lime dashboard with a delivery progress
+ring, today's basket, upcoming meals, confirmed meal history, recipe nutrition,
+meal feedback and weekly ratings. It uses the purchased basket and serving/delivery
+weekdays, not sample meals or nutrition figures from the design.
+Customers can swap one undelivered meal per Monday-Sunday IST week, using only
+another item already included in their purchase. Next-week customization rearranges
+the purchased meals while preserving each item's total weekly quantity; neither
+action changes the price. Paid, active, unpaused subscriptions are required.
+
+Admins/managers confirm today's complete basket under **Subscription Plans >
+Today's Meal Deliveries (IST)**, after delivery. Outlet access and the displayed
+basket revision are checked on the server. Completion and nutrition progress count
+only these confirmations, not elapsed dates or customer assertions. Existing
+subscriptions start with no delivery confirmations; past deliveries are not inferred.
+Saved recipes link by menu item ID and outlet. Nutrition is multiplied by basket
+quantities, marked as recipe estimates, and snapshotted at delivery; unknown or
+outdated nutrition stays unavailable rather than becoming zero. Progress totals
+are unavailable when confirmed deliveries have incomplete corresponding nutrition.
+Feedback is available only for confirmed deliveries; weekly ratings require a
+confirmed delivery in the current IST week. Feedback, ratings, swaps and schedules
+persist in the purchased subscription with revision-checked updates. This adds
+delivery confirmation, not automatic order generation or dispatch.
+Example requests are in [subscription-meals.http](api/subscription-meals.http).
+
 The admin overview uses confirmed (`paid`) subscriptions: lifetime subscription
 count, current/prior IST calendar-month payment counts and actual `AmountPaid`
 revenue, and distinct current paid customers per plan (including valid pauses).

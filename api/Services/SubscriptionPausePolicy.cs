@@ -68,6 +68,12 @@ public static class SubscriptionPausePolicy
         var days = ConsumedDays(sub, now);
         var startedUtc = IstDateHelper.IstWallTimeToUtc(started);
         if (!sub.PauseStartsUtc.Contains(startedUtc)) sub.PauseStartsUtc.Add(startedUtc);
+        for (var index = 0; index < days; index++)
+        {
+            var date = SubscriptionMealPolicy.DateKey(started.Date.AddDays(index));
+            if (!sub.MealPausedDates.Contains(date) && !sub.MealDays.Any(day => day.Date == date && day.DeliveredAtUtc != null))
+                sub.MealPausedDates.Add(date);
+        }
         sub.EndDate = sub.EndDate.AddDays(days);
         sub.TotalDaysPaused += days;
         sub.Status = sub.EndDate > now ? "active" : "expired";

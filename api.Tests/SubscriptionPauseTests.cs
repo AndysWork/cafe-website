@@ -708,6 +708,44 @@ public sealed class SubscriptionPauseTests
         repository.Verify(r => r.UpdateSubscriptionPlanAsync(It.IsAny<string>(), It.IsAny<SubscriptionPlan>()), Times.Never);
     }
 
+    [Fact]
+    public async Task MealEndpointsEnforceOwnershipAndStaffOutletBeforeAccessingOrUpdatingMeals()
+    {
+        var repository = new Mock<IOperationsRepository>();
+        repository.Setup(r => r.GetCustomerSubscriptionByIdAsync("sub")).ReturnsAsync(new CustomerSubscription
+        {
+            Id = "sub", UserId = UserId, OutletId = "branch"
+        });
+        var (_, auth) = CreateFunction(repository);
+        var meals = new Mock<ISubscriptionMealService>();
+        meals.Setup(m => m.Dashboard(It.IsAny<CustomerSubscription>()))
+            .ReturnsAsync(new SubscriptionMealDashboard("2026-12-01", "2026-11-30", "2026-12-07", 1, new(), null, 0));
+        var users = new Mock<IUserRepository>();
+        users.Setup(r => r.GetUserByIdAsync(UserId)).ReturnsAsync(new User { Id = UserId, AssignedOutlets = new() { "branch" } });
+        var outlets = new Mock<IOutletRepository>();
+        outlets.Setup(r => r.GetOutletByIdAsync(It.IsAny<string>(), It.IsAny<bool>()))
+            .ReturnsAsync((string id, bool _) => new Outlet { Id = id, IsActive = true });
+        var function = new SubscriptionMealFunction(repository.Object, meals.Object, auth,
+            NullLogger<SubscriptionMealFunction>.Instance, users.Object, Mock.Of<IStaffRepository>(), outlets.Object);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await function.Get(Request(new { }, auth, "anonymous"), "sub")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await function.Get(Request(new { }, auth, userId: "other"), "sub")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await function.Swap(Request(new { }, auth, userId: "other"), "sub")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await function.Confirm(Request(new { date = "2026-12-01" }, auth), "sub")).StatusCode);
+        var wrongOutlet = Request(new { date = "2026-12-01" }, auth, "admin");
+        wrongOutlet.Headers.Add("X-Outlet-Id", "other");
+        Assert.Equal(HttpStatusCode.NotFound, (await function.Confirm(wrongOutlet, "sub")).StatusCode);
+        meals.Verify(m => m.Confirm(It.IsAny<CustomerSubscription>(), It.IsAny<ConfirmSubscriptionMealRequest>(), It.IsAny<string>()), Times.Never);
+        Assert.Equal(HttpStatusCode.OK, (await function.Get(Request(new { }, auth), "sub")).StatusCode);
+        var staff = Request(new { date = "2026-12-01", revision = 2 }, auth, "manager");
+        staff.Headers.Add("X-Outlet-Id", "branch");
+        meals.Setup(m => m.Confirm(It.IsAny<CustomerSubscription>(), It.IsAny<ConfirmSubscriptionMealRequest>(), UserId)).Returns(Task.CompletedTask);
+        Assert.Equal(HttpStatusCode.OK, (await function.Confirm(staff, "sub")).StatusCode);
+        meals.Verify(m => m.Confirm(It.IsAny<CustomerSubscription>(), It.Is<ConfirmSubscriptionMealRequest>(r => r.Revision == 2), UserId), Times.Once);
+        var unauthorizedBranch = Request(new { date = "2026-12-01" }, auth, "manager");
+        unauthorizedBranch.Headers.Add("X-Outlet-Id", "other");
+        Assert.Equal(HttpStatusCode.Forbidden, (await function.Deliveries(unauthorizedBranch)).StatusCode);
+    }
+
     private static object PlanAssignmentPayload(bool isPrivate, string[]? assignedUserIds) => new
     {
         name = "Assigned plan", durationDays = 7, price = 700, isPrivate, assignedUserIds,

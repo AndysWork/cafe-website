@@ -44,10 +44,14 @@ describe('Subscription plans presentation', () => {
     });
     queryParams = new BehaviorSubject<Params>({});
     service = jasmine.createSpyObj<SubscriptionService>('SubscriptionService', [
-      'getPlans', 'getMySubscription', 'subscribe', 'createCustomCombo', 'pauseSubscription', 'resumeSubscription'
+      'getPlans', 'getMySubscription', 'subscribe', 'createCustomCombo', 'pauseSubscription', 'resumeSubscription', 'getMealDashboard'
     ]);
     service.getPlans.and.returnValue(of(plans));
     service.getMySubscription.and.returnValue(of({ active: null, history: [] }));
+    service.getMealDashboard.and.returnValue(of({
+      today: '2026-12-01', weekStart: '2026-11-30', nextWeekStart: '2026-12-07',
+      swapsRemaining: 1, meals: [], weeklyRating: null, revision: 0
+    }));
     ui = jasmine.createSpyObj<UIStore>('UIStore', ['error', 'warning', 'success']);
     await TestBed.configureTestingModule({
       imports: [SubscriptionPlansComponent],
@@ -238,6 +242,8 @@ describe('Subscription plans presentation', () => {
     spyOn(window, 'confirm').and.returnValue(true);
     await render();
     const root: HTMLElement = fixture.nativeElement;
+    root.querySelector<HTMLButtonElement>('.pause-toggle')!.click();
+    fixture.detectChanges();
     const select = root.querySelector<HTMLSelectElement>('.pause-duration select')!;
     select.value = select.options[2].value;
     select.dispatchEvent(new Event('change'));
@@ -257,6 +263,8 @@ describe('Subscription plans presentation', () => {
     service.getMySubscription.and.returnValue(of({ active: activeSubscription({ pausesRemaining: 0 }), history: [] }));
     await render();
     const root: HTMLElement = fixture.nativeElement;
+    root.querySelector<HTMLButtonElement>('.pause-toggle')!.click();
+    await render();
     expect(root.querySelector<HTMLButtonElement>('.btn-sub-pause')!.disabled).toBeTrue();
     expect(root.querySelector<HTMLSelectElement>('.pause-duration select')!.disabled).toBeTrue();
     component.pauseActiveSubscription();
@@ -282,7 +290,7 @@ describe('Subscription plans presentation', () => {
     expect(service.resumeSubscription).toHaveBeenCalledOnceWith('sub');
     expect(component.activeSubscription?.endDate).toBe('2026-12-03T10:00:00');
     expect(component.activeSubscription?.pausesRemaining).toBe(1);
-    expect(fixture.nativeElement.querySelector('.btn-sub-pause')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.pause-toggle')).not.toBeNull();
   });
 
   it('reloads the subscription at its automatic-resume deadline', fakeAsync(() => {
@@ -308,6 +316,8 @@ describe('Subscription plans presentation', () => {
       }), history: [] }));
       queryParams.next({ tab: 'my' });
       await render();
+      fixture.nativeElement.querySelector('.pause-toggle').click();
+      fixture.detectChanges();
       const options = fixture.nativeElement.querySelectorAll('.pause-duration option') as NodeListOf<HTMLOptionElement>;
       expect(options.length).toBe(maxPauseDays);
       expect(component.pauseDays).toBe(maxPauseDays);

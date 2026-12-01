@@ -54,6 +54,7 @@ var host = new HostBuilder()
         s.AddSingleton<IStaffRepository>(sp => sp.GetRequiredService<MongoService>());
         s.AddSingleton<IOutletRepository>(sp => sp.GetRequiredService<MongoService>());
         s.AddSingleton<IOperationsRepository>(sp => sp.GetRequiredService<MongoService>());
+        s.AddSingleton<ISubscriptionMealService, SubscriptionMealService>();
         s.AddSingleton<INotificationRepository>(sp => sp.GetRequiredService<MongoService>());
         s.AddSingleton<IAnalyticsRepository>(sp => sp.GetRequiredService<MongoService>());
         s.AddSingleton<ICustomerJourneyService, CustomerJourneyService>();

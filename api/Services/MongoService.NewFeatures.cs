@@ -1018,6 +1018,14 @@ public partial class MongoService : IOperationsRepository
         return (await RefreshSubscriptionPausesAsync(new() { sub }))[0];
     }
 
+    public async Task<List<CustomerSubscription>> GetSubscriptionDeliveryCandidatesAsync(string outletId, DateTime date)
+    {
+        var candidates = await _customerSubscriptions.Find(s => s.OutletId == outletId && s.PaymentStatus == "paid"
+            && (s.Status == "active" || s.Status == "paused") && s.StartDate < date.AddDays(1) && s.EndDate > date)
+            .SortBy(s => s.CreatedAt).ToListAsync();
+        return await RefreshSubscriptionPausesAsync(candidates);
+    }
+
     public async Task<bool> UpdateCustomerSubscriptionAsync(string id, CustomerSubscription sub)
     {
         if (string.IsNullOrWhiteSpace(id) || sub == null) return false;

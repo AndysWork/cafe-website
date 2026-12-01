@@ -121,6 +121,46 @@ export interface MySubscriptionResponse {
   history: CustomerSubscription[];
 }
 
+export interface SubscriptionMealNutrition {
+  calories: number | null;
+  proteinGrams: number | null;
+  carbohydratesGrams: number | null;
+  fatGrams: number | null;
+  fibreGrams: number | null;
+}
+
+export interface SubscriptionMealDay {
+  date: string;
+  items: SubscriptionItem[];
+  deliveredAtUtc?: string | null;
+  nutrition?: SubscriptionMealNutrition | null;
+  rating?: number | null;
+  feedbackTags: string[];
+  feedback?: string | null;
+}
+
+export interface SubscriptionMealDashboard {
+  today: string;
+  weekStart: string;
+  nextWeekStart: string;
+  swapsRemaining: number;
+  meals: SubscriptionMealDay[];
+  weeklyRating: number | null;
+  revision: number;
+}
+
+export interface SubscriptionMealDelivery {
+  subscriptionId: string;
+  planName: string;
+  customerName?: string;
+  customerPhone?: string;
+  address?: string;
+  timeSlot?: string;
+  status: string;
+  revision: number;
+  meal: SubscriptionMealDay;
+}
+
 export interface SubscriptionOverview {
   totalSubscriptions: number;
   newSubscriptionsThisMonth: number;
@@ -223,6 +263,42 @@ export class SubscriptionService {
     return this.http.get<MySubscriptionResponse>(`${this.apiUrl}/subscriptions/my`).pipe(
       catchError(handleServiceError('SubscriptionService.getMySubscription'))
     );
+  }
+
+  getMealDashboard(id: string): Observable<SubscriptionMealDashboard> {
+    return this.http.get<SubscriptionMealDashboard>(`${this.apiUrl}/subscriptions/${id}/meals`)
+      .pipe(catchError(handleServiceError('SubscriptionService.getMealDashboard')));
+  }
+
+  swapMeal(id: string, date: string, fromMenuItemId: string, toMenuItemId: string): Observable<SubscriptionMealDashboard> {
+    return this.http.post<SubscriptionMealDashboard>(`${this.apiUrl}/subscriptions/${id}/meals/swap`, { date, fromMenuItemId, toMenuItemId })
+      .pipe(catchError(handleServiceError('SubscriptionService.swapMeal')));
+  }
+
+  customizeWeek(id: string, days: { date: string; menuItemIds: string[] }[]): Observable<SubscriptionMealDashboard> {
+    return this.http.put<SubscriptionMealDashboard>(`${this.apiUrl}/subscriptions/${id}/meals/next-week`, { days })
+      .pipe(catchError(handleServiceError('SubscriptionService.customizeWeek')));
+  }
+
+  saveMealFeedback(id: string, date: string, rating: number, tags: string[], comment: string): Observable<SubscriptionMealDashboard> {
+    return this.http.put<SubscriptionMealDashboard>(`${this.apiUrl}/subscriptions/${id}/meals/feedback`, { date, rating, tags, comment })
+      .pipe(catchError(handleServiceError('SubscriptionService.saveMealFeedback')));
+  }
+
+  rateWeek(id: string, weekStart: string, rating: number): Observable<SubscriptionMealDashboard> {
+    return this.http.put<SubscriptionMealDashboard>(`${this.apiUrl}/subscriptions/${id}/meals/weekly-rating`, { weekStart, rating })
+      .pipe(catchError(handleServiceError('SubscriptionService.rateWeek')));
+  }
+
+  getMealDeliveries(): Observable<SubscriptionMealDelivery[]> {
+    return this.http.get<SubscriptionMealDelivery[]>(`${this.apiUrl}/manage/subscriptions/meals/today`)
+      .pipe(catchError(handleServiceError('SubscriptionService.getMealDeliveries')));
+  }
+
+  confirmMealDelivery(delivery: SubscriptionMealDelivery): Observable<{ message: string }> {
+    return this.http.post<{ message: string }>(`${this.apiUrl}/manage/subscriptions/${delivery.subscriptionId}/meals/delivered`,
+      { date: delivery.meal.date, revision: delivery.revision })
+      .pipe(catchError(handleServiceError('SubscriptionService.confirmMealDelivery')));
   }
 
   pauseSubscription(id: string, days: number): Observable<{ message: string; subscription: CustomerSubscription }> {

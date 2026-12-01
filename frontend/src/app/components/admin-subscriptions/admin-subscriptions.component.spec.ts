@@ -28,7 +28,7 @@ describe('Admin subscription workflow', () => {
     outlets = new BehaviorSubject({ id: 'cafe' });
     api = jasmine.createSpyObj<SubscriptionService>('SubscriptionService', [
       'getAllPlans', 'getOverview', 'getPendingPayments', 'getMenuSets', 'saveMenuSet', 'deleteMenuSet',
-      'createPlan', 'updatePlan', 'deletePlan', 'confirmPayment'
+      'createPlan', 'updatePlan', 'deletePlan', 'confirmPayment', 'getMealDeliveries', 'confirmMealDelivery'
     ]);
     api.getAllPlans.and.returnValue(of([plan]));
     api.getOverview.and.returnValue(of({
@@ -36,6 +36,7 @@ describe('Admin subscription workflow', () => {
       monthlyRevenue: 4125, previousMonthRevenue: 3000, planSubscribers: { plan: 12 }
     }));
     api.getPendingPayments.and.returnValue(of([]));
+    api.getMealDeliveries.and.returnValue(of([]));
     api.getMenuSets.and.returnValue(of([]));
     api.createPlan.and.returnValue(of(plan));
     api.updatePlan.and.returnValue(of(plan));
@@ -282,6 +283,22 @@ describe('Admin subscription workflow', () => {
     expect(component.usersLoaded).toBeTrue();
     expect(component.usersError).toBe('');
     expect(component.planForm.assignedUserIds).toEqual(['alice']);
+  });
+
+  it('confirms staff delivery with the displayed basket revision and refreshes the delivery board', () => {
+    const delivery = {
+      subscriptionId: 'sub', planName: 'Breakfast', status: 'active', revision: 3,
+      customerName: 'Customer', meal: { date: '2026-12-01', items: plan.includedItems!, feedbackTags: [] }
+    };
+    component.mealDeliveries = [delivery];
+    api.confirmMealDelivery.and.returnValue(of({ message: 'Meal delivery confirmed.' }));
+    spyOn(window, 'confirm').and.returnValue(true);
+    component.confirmMealDelivery(delivery);
+    expect(api.confirmMealDelivery).toHaveBeenCalledOnceWith(delivery);
+    expect(api.getMealDeliveries).toHaveBeenCalledTimes(2);
+    expect(ui.success).toHaveBeenCalledWith('Meal delivery confirmed.');
+    component.confirmMealDelivery({ ...delivery, status: 'paused' });
+    expect(api.confirmMealDelivery).toHaveBeenCalledTimes(1);
   });
 
   it('keeps payment confirmation and refreshes the live financial metrics', () => {

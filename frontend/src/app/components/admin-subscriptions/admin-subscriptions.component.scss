@@ -70,6 +70,10 @@ h2 small { font-size: 12px; }
 .plan-toolbar select { max-width: 180px; }
 .panel { padding: 16px; border-radius: 12px; border: 1px solid var(--border); background: linear-gradient(130deg, #fff, #fafbff); box-shadow: 0 2px 5px #2b237b0d; min-width: 0; }
 .panel > h2, .panel-heading { margin-bottom: 13px; }
+.meal-deliveries { margin-top: 20px; }
+.meal-delivery-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 0; border-top: 1px solid var(--border); margin-top: 10px; }
+.meal-delivery-row > div { min-width: 0; flex: 1 1 240px; overflow-wrap: anywhere; }
+.meal-delivery-row p, .meal-delivery-row li { font-size: 12px; margin-top: 4px; }
 .panel-heading { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
 .table-wrap { min-width: 0; overflow-x: auto; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: left; font-size: 12px; }
