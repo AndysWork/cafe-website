@@ -52,6 +52,15 @@ export function getSubscriptionPlanSellingPrice(plan: SubscriptionPlan): number 
   return round(plan.price - round(plan.price * discountPercent / 100));
 }
 
+export function formatSubscriptionLastDay(endDate: string): string {
+  // Match the meal schedule's exclusive calendar boundary, without browser timezone shifts.
+  const lastDay = new Date(`${endDate.slice(0, 10)}T00:00:00Z`);
+  lastDay.setUTCDate(lastDay.getUTCDate() - 1);
+  return lastDay.toLocaleDateString('en-IN', {
+    timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric'
+  });
+}
+
 export interface CustomerSubscription {
   id?: string;
   userId: string;

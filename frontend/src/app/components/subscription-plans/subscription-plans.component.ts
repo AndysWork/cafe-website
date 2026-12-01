@@ -2,7 +2,7 @@ import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterModule, Router, ActivatedRoute } from '@angular/router';
-import { SubscriptionService, SubscriptionPlan, CustomerSubscription, SubscriptionItem, SUBSCRIPTION_TERMS, getSubscriptionPlanSellingPrice } from '../../services/subscription.service';
+import { SubscriptionService, SubscriptionPlan, CustomerSubscription, SubscriptionItem, SUBSCRIPTION_TERMS, getSubscriptionPlanSellingPrice, formatSubscriptionLastDay } from '../../services/subscription.service';
 import { MenuService, MenuItem } from '../../services/menu.service';
 import { AuthStore } from '../../store/auth.store';
 import { AuthService } from '../../services/auth.service';
@@ -24,6 +24,7 @@ interface SelectedComboItem {
   styleUrls: ['./subscription-plans.component.scss']
 })
 export class SubscriptionPlansComponent implements OnInit, OnDestroy {
+  readonly formatSubscriptionLastDay = formatSubscriptionLastDay;
   private subscriptionService = inject(SubscriptionService);
   private menuService = inject(MenuService);
   public authStore = inject(AuthStore);

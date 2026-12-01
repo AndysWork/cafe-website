@@ -232,6 +232,18 @@ describe('Subscription plans presentation', () => {
     status: 'active', durationDays: 30, pausesRemaining: 2, pauseLimit: 2, maxPauseDays: 7, ...overrides
   });
 
+  it('shows the last included day instead of the expiry boundary in subscription history', async () => {
+    queryParams.next({ tab: 'my' });
+    service.getMySubscription.and.returnValue(of({ active: null, history: [activeSubscription({
+      status: 'expired', startDate: '2026-12-01', endDate: '2026-12-08', durationDays: 7
+    })] }));
+    await render();
+    const root: HTMLElement = fixture.nativeElement;
+    const dates = root.querySelector('.hist-meta')?.textContent;
+    expect(dates).toContain('07 Dec 2026');
+    expect(dates).not.toContain('08 Dec 2026');
+  });
+
   it('submits the selected pause duration and displays remaining allowance and the IST resume time', async () => {
     queryParams.next({ tab: 'my' });
     const sub = activeSubscription();
@@ -289,6 +301,7 @@ describe('Subscription plans presentation', () => {
     fixture.detectChanges();
     expect(service.resumeSubscription).toHaveBeenCalledOnceWith('sub');
     expect(component.activeSubscription?.endDate).toBe('2026-12-03T10:00:00');
+    expect(fixture.nativeElement.querySelector('.plan-dates').textContent).toContain('Last subscription day: 02 Dec 2026');
     expect(component.activeSubscription?.pausesRemaining).toBe(1);
     expect(fixture.nativeElement.querySelector('.pause-toggle')).not.toBeNull();
   });

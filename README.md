@@ -596,6 +596,10 @@ order generation.
 ring, today's basket, upcoming meals, confirmed meal history, recipe nutrition,
 meal feedback and weekly ratings. It uses the purchased basket and serving/delivery
 weekdays, not sample meals or nutrition figures from the design.
+The displayed last subscription day is inclusive: a seven-day subscription
+starting 1 December shows 7 December. The stored end date remains the exclusive
+8 December expiry boundary used by the meal schedule. History and pause-resume
+messages use the same inclusive date; pause extensions still apply normally.
 Customers can swap one undelivered meal per Monday-Sunday IST week, using only
 another item already included in their purchase. Next-week customization rearranges
 the purchased meals while preserving each item's total weekly quantity; neither

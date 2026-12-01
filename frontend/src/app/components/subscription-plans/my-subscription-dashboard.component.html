@@ -9,7 +9,7 @@
         <span class="plan-status" [class.paused]="subscription.status === 'paused'">{{ subscription.status === 'paused' ? 'Ⅱ Deliveries paused' : '✓ Active' }}</span>
         <h3>{{ subscription.planName }}</h3>
         <div class="plan-pills"><span>▣ {{ subscription.durationDays }} Days Plan</span><span>{{ subscription.subscriptionType === 'custom_combo' ? '♧ Custom Combo' : '♧ Curated Meals' }}</span></div>
-        <p class="plan-dates">Ends {{ subscription.endDate.slice(0, 10) | date:'dd MMM yyyy' }} <span>·</span> {{ dashboard?.meals?.length ?? '—' }} scheduled baskets</p>
+        <p class="plan-dates">Last subscription day: {{ formatSubscriptionLastDay(subscription.endDate) }} <span>·</span> {{ dashboard?.meals?.length ?? '—' }} scheduled baskets</p>
       </div>
       <div class="completion-ring" role="progressbar" [attr.aria-valuenow]="progress" aria-valuemin="0" aria-valuemax="100" aria-label="Staff-confirmed meal deliveries" [style.--completion]="progress + '%'"><div><strong>{{ dashboard ? progress + '%' : '—' }}</strong><span>Delivered</span></div></div>
     </div>

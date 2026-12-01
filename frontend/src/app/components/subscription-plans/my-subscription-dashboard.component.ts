@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Observable, Subscription } from 'rxjs';
 import {
   CustomerSubscription, SubscriptionItem, SubscriptionMealDashboard, SubscriptionMealDay,
-  SubscriptionMealNutrition, SubscriptionPlan, SubscriptionService
+  SubscriptionMealNutrition, SubscriptionPlan, SubscriptionService, formatSubscriptionLastDay
 } from '../../services/subscription.service';
 import { MenuItem } from '../../services/menu.service';
 import { UIStore } from '../../store/ui.store';
@@ -17,6 +17,7 @@ import { UIStore } from '../../store/ui.store';
   styleUrls: ['./my-subscription-dashboard.component.scss']
 })
 export class MySubscriptionDashboardComponent implements OnChanges, OnDestroy {
+  readonly formatSubscriptionLastDay = formatSubscriptionLastDay;
   @Input({ required: true }) subscription!: CustomerSubscription;
   @Input() plans: SubscriptionPlan[] = [];
   @Input() menuItems: MenuItem[] = [];

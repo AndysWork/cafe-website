@@ -570,7 +570,7 @@
                   <span class="hist-badge" [class]="sub.status">{{ sub.status }}</span>
                 </div>
                 <div class="hist-meta">
-                  <span>{{ formatDate(sub.startDate) }} → {{ formatDate(sub.endDate) }}</span>
+                  <span>{{ formatDate(sub.startDate) }} → {{ formatSubscriptionLastDay(sub.endDate) }}</span>
                   <span>•</span>
                   <span *ngIf="sub.paymentStatus === 'paid'">₹{{ sub.amountPaid | number:'1.0-0' }} paid</span>
                   <span *ngIf="sub.paymentStatus !== 'paid'">₹{{ (sub.amountDue || 0) | number:'1.0-0' }} awaiting confirmation</span>

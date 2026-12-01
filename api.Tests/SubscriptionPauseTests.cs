@@ -318,8 +318,12 @@ public sealed class SubscriptionPauseTests
         repository.Setup(r => r.GetCustomerSubscriptionByIdAsync(sub.Id!)).ReturnsAsync(sub);
         repository.Setup(r => r.UpdateCustomerSubscriptionAsync(sub.Id!, sub)).ReturnsAsync(true);
         var (function, auth) = CreateFunction(repository);
-        Assert.Equal(HttpStatusCode.OK, (await function.ResumeSubscription(Request(new { }, auth), sub.Id!)).StatusCode);
+        var response = await function.ResumeSubscription(Request(new { }, auth), sub.Id!);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(end.AddDays(2), sub.EndDate);
+        response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(response.Body);
+        Assert.Contains($"Last subscription day: {end.AddDays(1):dd MMM yyyy}", body.RootElement.GetProperty("message").GetString());
         var scheduler = new SubscriptionPauseScheduler(repository.Object, NullLogger<SubscriptionPauseScheduler>.Instance);
         await scheduler.Run(new TimerInfo());
         repository.Verify(r => r.ResumeDueSubscriptionPausesAsync(It.IsAny<DateTime>()), Times.Once);

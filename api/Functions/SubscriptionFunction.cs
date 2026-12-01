@@ -673,7 +673,7 @@ public partial class SubscriptionFunction
             var response = req.CreateResponse(HttpStatusCode.OK);
             await response.WriteAsJsonAsync(new
             {
-                message = $"Your subscription was extended by {pausedDays} day(s) until {sub.EndDate:dd MMM yyyy}. Current status: {sub.Status}.",
+                message = $"Your subscription was extended by {pausedDays} day(s). Last subscription day: {sub.EndDate.AddDays(-1):dd MMM yyyy}. Current status: {sub.Status}.",
                 subscription = sub
             });
             return response;

@@ -48,6 +48,21 @@ describe('My subscription dashboard', () => {
   });
   afterEach(() => fixture.destroy());
 
+  it('displays the inclusive last subscription day across durations and calendar boundaries', () => {
+    const root: HTMLElement = fixture.nativeElement;
+    for (const [startDate, endDate, durationDays, expected] of [
+      ['2026-12-01', '2026-12-08T23:30:00Z', 7, '07 Dec 2026'],
+      ['2026-12-01', '2026-12-15T10:00:00', 14, '14 Dec 2026'],
+      ['2026-12-01', '2026-12-31', 30, '30 Dec 2026'],
+      ['2026-12-25', '2027-01-01', 7, '31 Dec 2026'],
+      ['2028-02-23', '2028-03-01T00:00:00+05:30', 7, '29 Feb 2028']
+    ] as const) {
+      fixture.componentRef.setInput('subscription', { ...subscription, startDate, endDate, durationDays });
+      fixture.detectChanges();
+      expect(root.querySelector('.plan-dates')?.textContent).toContain(`Last subscription day: ${expected}`);
+    }
+  });
+
   it('uses real delivered baskets for completion and nutrition, never elapsed days or sample values', () => {
     const root: HTMLElement = fixture.nativeElement;
     expect(api.getMealDashboard).toHaveBeenCalledOnceWith('sub');
