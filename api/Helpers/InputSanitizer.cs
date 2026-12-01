@@ -1,6 +1,4 @@
-using System.Text;
 using System.Text.RegularExpressions;
-using System.Web;
 
 namespace Cafe.Api.Helpers;
 
@@ -18,7 +16,7 @@ public static class InputSanitizer
     private static readonly Regex IframePattern = new(@"<iframe[^>]*>.*?</iframe>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
 
     /// <summary>
-    /// Sanitizes input string by removing HTML tags and dangerous characters
+    /// Sanitizes plain-text input. Encode it separately when inserting it into HTML.
     /// </summary>
     public static string Sanitize(string? input)
     {
@@ -41,9 +39,6 @@ public static class InputSanitizer
 
         // Remove data URIs
         sanitized = DataUriPattern.Replace(sanitized, "");
-
-        // HTML encode to prevent XSS
-        sanitized = HttpUtility.HtmlEncode(sanitized);
 
         // Trim whitespace
         sanitized = sanitized.Trim();

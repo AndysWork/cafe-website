@@ -209,7 +209,7 @@ public sealed class AiRecipeStudioService(IAiRecipeGenerator generator, IAiRecip
             throw new RecipeStudioException(400, "Enter a valid recipe name.");
         if (!string.IsNullOrEmpty(recipe.Notes)) recipe.Notes = InputSanitizer.Sanitize(recipe.Notes);
         if (!string.IsNullOrEmpty(recipe.Instructions))
-            recipe.Instructions = System.Net.WebUtility.HtmlDecode(InputSanitizer.Sanitize(recipe.Instructions));
+            recipe.Instructions = InputSanitizer.Sanitize(recipe.Instructions);
 
         var content = new AiRecipeContent
         {

@@ -69,7 +69,6 @@ public sealed class PhoneDeliveryOrderFunction
             if (validationError != null) return validationError;
             request = request with
             {
-                DeliveryLocationUrl = WebUtility.HtmlDecode(request.DeliveryLocationUrl),
                 PaymentMethod = request.PaymentMethod.Trim().ToLowerInvariant()
             };
             var (outletId, outletError) = await ResolveOutlet(req, request.OutletId);

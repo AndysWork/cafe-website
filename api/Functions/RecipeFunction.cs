@@ -249,7 +249,7 @@ namespace Cafe.Api.Functions
 
                 if (!string.IsNullOrEmpty(recipe.Instructions))
                 {
-                    recipe.Instructions = WebUtility.HtmlDecode(InputSanitizer.Sanitize(recipe.Instructions));
+                    recipe.Instructions = InputSanitizer.Sanitize(recipe.Instructions);
                 }
 
                 recipe.CreatedAt = MongoService.GetIstNow();
@@ -333,7 +333,7 @@ namespace Cafe.Api.Functions
 
                 if (!string.IsNullOrEmpty(recipe.Instructions))
                 {
-                    recipe.Instructions = WebUtility.HtmlDecode(InputSanitizer.Sanitize(recipe.Instructions));
+                    recipe.Instructions = InputSanitizer.Sanitize(recipe.Instructions);
                 }
 
                 recipe.Id = id;

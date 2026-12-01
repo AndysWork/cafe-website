@@ -769,6 +769,14 @@ api/
 5. `RequestLoggingMiddleware` — HTTP request/response logging
 6. `ApiVersionMiddleware` — API version negotiation via header/query, deprecation headers, supported versions list
 
+`InputSanitizer.Sanitize` returns plain text, not HTML-encoded text. Encode values at HTML output
+boundaries (including email and print templates); input sanitization is not a substitute for
+context-appropriate output escaping. Existing stored HTML entities are not automatically migrated.
+The Angular renderer displays legacy encoded ampersands as plain text in text nodes and descriptive
+attributes; it leaves model data, form values, URLs, and identifiers unchanged. This renderer delegates
+to Angular's internal `ɵDomRendererFactory2`, so verify compatibility when upgrading Angular or adding
+an alternative renderer such as Angular animations.
+
 ### 3.4 Security Architecture
 
 The frontend CSP in `frontend/public/staticwebapp.config.json` allows the image storage
