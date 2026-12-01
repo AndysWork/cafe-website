@@ -361,8 +361,8 @@
             </div>
 
             <div class="form-group">
-              <label>Delivery Time Slot Window</label>
-              <select [(ngModel)]="comboDeliverySlot">
+              <label for="combo-delivery-slot">Delivery Time Slot Window</label>
+              <select id="combo-delivery-slot" [(ngModel)]="comboDeliverySlot">
                 <option *ngFor="let slot of timeSlots" [value]="slot">{{ slot }}</option>
               </select>
             </div>
@@ -616,8 +616,8 @@
 
         <!-- Delivery Time Slot -->
         <div class="form-group">
-          <label>Preferred Delivery Window</label>
-          <select [(ngModel)]="checkoutDeliverySlot">
+          <label for="checkout-delivery-slot">Preferred Delivery Window</label>
+          <select id="checkout-delivery-slot" [(ngModel)]="checkoutDeliverySlot">
             <option *ngFor="let slot of timeSlots" [value]="slot">{{ slot }}</option>
           </select>
         </div>

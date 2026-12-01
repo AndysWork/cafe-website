@@ -198,6 +198,7 @@ public sealed class SubscriptionPauseTests
     [InlineData(30, 10)]
     public async Task PurchaseEndpointsApplyConfiguredDiscountsToCuratedPlansAndCustomCombos(int duration, int percent)
     {
+        const string deliveryWindow = "3.00 PM to 4.30 PM (Pre Workout Punch)";
         var repository = new Mock<IOperationsRepository>();
         repository.Setup(r => r.GetUserSubscriptionsAsync(UserId)).ReturnsAsync(new List<CustomerSubscription>());
         repository.Setup(r => r.GetSubscriptionPlanByIdAsync("plan")).ReturnsAsync(new SubscriptionPlan
@@ -215,7 +216,7 @@ public sealed class SubscriptionPauseTests
             .ReturnsAsync(new List<CafeMenuItem> { new() { Id = "tea", Name = "Tea", OnlinePrice = 100, IsAvailable = true } });
         var (_, auth) = CreateFunction(repository);
         var function = new SubscriptionFunction(repository.Object, menu.Object, Mock.Of<IUserRepository>(), auth, NullLoggerFactory.Instance);
-        var curated = await function.Subscribe(Request(new { planId = "plan", durationDays = duration }, auth));
+        var curated = await function.Subscribe(Request(new { planId = "plan", durationDays = duration, deliveryTimeSlot = deliveryWindow }, auth));
         Assert.Equal(HttpStatusCode.OK, curated.StatusCode);
         var combo = await function.CreateCustomComboSubscription(Request(new
         {
@@ -223,12 +224,12 @@ public sealed class SubscriptionPauseTests
             durationDays = duration,
             deliveryAddress = "Cafe road",
             customerPhone = "1234567890",
-            deliveryTimeSlot = "Lunch",
+            deliveryTimeSlot = deliveryWindow,
             items = new[] { new { menuItemId = "tea", quantity = 1 } }
         }, auth));
         Assert.Equal(HttpStatusCode.Created, combo.StatusCode);
         repository.Verify(r => r.CreateCustomerSubscriptionAsync(It.Is<CustomerSubscription>(sub =>
-            sub.DurationDays == duration && sub.DiscountPercent == percent &&
+            sub.DurationDays == duration && sub.DiscountPercent == percent && sub.DeliveryTimeSlot == deliveryWindow &&
             sub.DiscountAmount == duration * percent && sub.AmountDue == duration * (100 - percent))), Times.Exactly(2));
     }
 

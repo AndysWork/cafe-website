@@ -591,6 +591,9 @@ Reusable named menu sets are stored per outlet in `SubscriptionMenuSets` and can
 be applied or deleted. Existing items without serving days remain everyday items.
 This schedule describes the basket; it does not introduce automatic delivery
 order generation.
+Curated and custom-combo checkout both offer
+**3.00 PM to 4.30 PM (Pre Workout Punch)** as a delivery window and retain the
+selected window on the purchased subscription.
 
 **My Subscription** uses the turquoise/lime dashboard with a delivery progress
 ring, today's basket, upcoming meals, confirmed meal history, recipe nutrition,

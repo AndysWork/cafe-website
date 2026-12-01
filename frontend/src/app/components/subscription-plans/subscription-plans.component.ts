@@ -106,6 +106,7 @@ export class SubscriptionPlansComponent implements OnInit, OnDestroy {
   readonly timeSlots: string[] = [
     '8:00 AM - 9:30 AM (Breakfast)',
     '12:30 PM - 2:00 PM (Lunch)',
+    '3.00 PM to 4.30 PM (Pre Workout Punch)',
     '4:30 PM - 6:00 PM (Evening Snacks)',
     '7:30 PM - 9:00 PM (Dinner)'
   ];

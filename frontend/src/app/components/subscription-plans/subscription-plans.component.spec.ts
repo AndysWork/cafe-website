@@ -232,6 +232,37 @@ describe('Subscription plans presentation', () => {
     status: 'active', durationDays: 30, pausesRemaining: 2, pauseLimit: 2, maxPauseDays: 7, ...overrides
   });
 
+  it('selects and submits Pre Workout Punch for both curated plans and custom combos', async () => {
+    const slot = '3.00 PM to 4.30 PM (Pre Workout Punch)';
+    const saved = activeSubscription({ deliveryTimeSlot: slot });
+    service.subscribe.and.returnValue(of({ message: 'Saved', subscription: saved }));
+    service.createCustomCombo.and.returnValue(of({ message: 'Saved', subscription: saved }));
+    await render();
+    service.getMySubscription.and.returnValue(of({ active: saved, history: [] }));
+    component.openPlanCheckout(plans[0]);
+    await render();
+    const root: HTMLElement = fixture.nativeElement;
+    const curatedSlot = root.querySelector<HTMLSelectElement>('#checkout-delivery-slot')!;
+    expect(Array.from(curatedSlot.options).some(option => option.value === slot)).toBeTrue();
+    curatedSlot.value = slot;
+    curatedSlot.dispatchEvent(new Event('change'));
+    component.checkoutAddress = 'Cafe road';
+    component.confirmSubscribeCurated();
+    expect(service.subscribe).toHaveBeenCalledOnceWith(jasmine.objectContaining({ deliveryTimeSlot: slot }));
+
+    component.setTab('custom');
+    component.addItemToCombo(coffee);
+    await render();
+    const comboSlot = root.querySelector<HTMLSelectElement>('#combo-delivery-slot')!;
+    expect(Array.from(comboSlot.options).some(option => option.value === slot)).toBeTrue();
+    comboSlot.value = slot;
+    comboSlot.dispatchEvent(new Event('change'));
+    component.comboDeliveryAddress = 'Cafe road';
+    component.confirmCreateCustomCombo();
+    expect(service.createCustomCombo).toHaveBeenCalledOnceWith(jasmine.objectContaining({ deliveryTimeSlot: slot }));
+    expect(component.activeSubscription?.deliveryTimeSlot).toBe(slot);
+  });
+
   it('shows the last included day instead of the expiry boundary in subscription history', async () => {
     queryParams.next({ tab: 'my' });
     service.getMySubscription.and.returnValue(of({ active: null, history: [activeSubscription({
