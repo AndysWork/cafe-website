@@ -27,23 +27,33 @@ public class OperationalExpense
     [BsonElement("costInputs")]
     public List<OperationalCostInput> CostInputs { get; set; } = new List<OperationalCostInput>();
 
+    [BsonElement("costSchemaVersion")]
+    [BsonIgnoreIfDefault]
+    public int CostSchemaVersion { get; set; }
+
     // Legacy fields preserved for backward compatibility with historical records
     [BsonElement("rent")]
+    [BsonIgnoreIfDefault]
     public decimal Rent { get; set; }
 
     [BsonElement("cookSalary")]
+    [BsonIgnoreIfDefault]
     public decimal CookSalary { get; set; }
 
     [BsonElement("helperSalary")]
+    [BsonIgnoreIfDefault]
     public decimal HelperSalary { get; set; }
 
     [BsonElement("electricity")]
+    [BsonIgnoreIfDefault]
     public decimal Electricity { get; set; }
 
     [BsonElement("machineMaintenance")]
+    [BsonIgnoreIfDefault]
     public decimal MachineMaintenance { get; set; }
 
     [BsonElement("misc")]
+    [BsonIgnoreIfDefault]
     public decimal Misc { get; set; }
 
     [BsonElement("totalOperationalCost")]

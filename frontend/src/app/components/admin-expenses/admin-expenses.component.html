@@ -6,28 +6,31 @@
     <div class="expense-source-tabs">
       <button
         class="tab-btn"
-        [class.active]="currentExpenseSource === 'Offline'"
+        [class.active]="!showExpenseView && currentExpenseSource === 'Offline'"
         (click)="switchExpenseSource('Offline')"
       >
         🏪 Offline Expenses
       </button>
       <button
         class="tab-btn"
-        [class.active]="currentExpenseSource === 'Online'"
+        [class.active]="!showExpenseView && currentExpenseSource === 'Online'"
         (click)="switchExpenseSource('Online')"
       >
         🌐 Online Expenses
       </button>
       <button
         class="tab-btn"
-        [class.active]="currentExpenseSource === 'Operational'"
+        [class.active]="!showExpenseView && currentExpenseSource === 'Operational'"
         (click)="switchExpenseSource('Operational')"
       >
         💼 Operational Costs
       </button>
+      <button class="tab-btn" [class.active]="showExpenseView" (click)="openExpensePeriodView()">
+        📋 View Expenses
+      </button>
     </div>
 
-    <div class="header-actions">
+    <div class="header-actions" *ngIf="!showExpenseView">
       <button
         class="btn-primary"
         (click)="
@@ -95,7 +98,7 @@
 
   <!-- Summary Section -->
   <div
-    *ngIf="summary && currentExpenseSource !== 'Operational'"
+    *ngIf="!showExpenseView && summary && currentExpenseSource !== 'Operational'"
     class="summary-card"
   >
     <h2>Expense Summary - {{ formatDate(summary.date) }}</h2>
@@ -121,8 +124,76 @@
     </div>
   </div>
 
+  <section *ngIf="showExpenseView" class="expense-period-view">
+    <h2>View Expenses</h2>
+    <p>Review offline and online expenses and notes for the selected period and outlet. Operational costs are excluded.</p>
+    <div class="period-filters">
+      <label>From
+        <input type="date" [(ngModel)]="expenseViewRange.startDate" (ngModelChange)="clearExpensePeriodView()" />
+      </label>
+      <label>To
+        <input type="date" [(ngModel)]="expenseViewRange.endDate" (ngModelChange)="clearExpensePeriodView()" />
+      </label>
+      <label>Source
+        <select [(ngModel)]="expenseViewSource" (ngModelChange)="clearExpensePeriodView()">
+          <option value="All">All offline and online expenses</option>
+          <option value="Offline">Offline</option>
+          <option value="Online">Online</option>
+        </select>
+      </label>
+      <button type="button" class="btn-info" (click)="loadExpensePeriodView()">Apply</button>
+    </div>
+    <p *ngIf="expenseViewLoading" role="status">Loading expenses...</p>
+    <p *ngIf="expenseViewError" class="period-error" role="alert">{{ expenseViewError }}</p>
+    <p *ngIf="!expenseViewLoading && !expenseViewError && !expenseView">Choose filters and select Apply to view expenses.</p>
+    <ng-container *ngIf="expenseView as view">
+      <p *ngIf="appliedExpenseViewRange">
+        {{ formatDate(appliedExpenseViewRange.startDate) }} – {{ formatDate(appliedExpenseViewRange.endDate) }}.
+      </p>
+      <div class="period-metrics">
+        <div><span>Total expenses</span><strong>{{ formatCurrency(view.total) }}</strong></div>
+        <div><span>Records</span><strong>{{ view.records.length }}</strong></div>
+        <div><span>Daily average</span><strong>{{ formatCurrency(view.dailyAverage) }}</strong></div>
+        <div><span>Highest expense type</span><strong>{{ view.categories.length && view.categories[0].total > 0 ? view.categories[0].type : 'None' }}</strong></div>
+      </div>
+      <p *ngIf="view.records.length === 0" class="period-empty">No expenses found for this period and source.</p>
+      <ng-container *ngIf="view.records.length > 0">
+        <h3>Totals by expense type</h3>
+        <div class="period-table-wrapper">
+          <table>
+            <thead><tr><th>Expense type</th><th>Entries</th><th>Total</th><th>Share</th></tr></thead>
+            <tbody>
+              <tr *ngFor="let category of view.categories; trackBy: trackByIndex">
+                <td>{{ category.type }}</td>
+                <td>{{ category.count }}</td>
+                <td>{{ formatCurrency(category.total) }}</td>
+                <td>{{ category.percentage | number:'1.1-1' }}%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>Totals by source</h3>
+        <div class="period-source-totals">
+          <div *ngFor="let source of view.sources; trackBy: trackByIndex">
+            <span>{{ source.source }}</span><strong>{{ formatCurrency(source.total) }}</strong>
+          </div>
+        </div>
+        <h3>Expense records and notes</h3>
+        <div class="period-records">
+          <article *ngFor="let record of view.records; trackBy: trackByObjId" class="period-record">
+            <div class="period-record-header">
+              <strong>{{ record.type }}</strong><strong>{{ formatCurrency(record.amount) }}</strong>
+            </div>
+            <p>{{ record.source }} · {{ formatDate(record.date) }} · {{ record.paymentMethod }}</p>
+            <p class="period-note"><strong>Notes:</strong> {{ record.notes || 'No notes' }}</p>
+          </article>
+        </div>
+      </ng-container>
+    </ng-container>
+  </section>
+
   <!-- Expenses List -->
-  <div class="expenses-list" *ngIf="currentExpenseSource !== 'Operational'">
+  <div class="expenses-list" *ngIf="!showExpenseView && currentExpenseSource !== 'Operational'">
     <div *ngIf="loading" class="loading">Loading...</div>
 
     <div *ngIf="!loading && filteredExpenses.length === 0" class="empty-state">
@@ -265,7 +336,7 @@
   <!-- Operational Expenses Section -->
   <div
     class="operational-expenses-section"
-    *ngIf="currentExpenseSource === 'Operational'"
+    *ngIf="!showExpenseView && currentExpenseSource === 'Operational'"
   >
     <div class="operational-info-banner">
       <div class="info-icon">💼</div>
@@ -548,7 +619,6 @@
                 [(ngModel)]="operationalFormData.month"
                 name="month"
                 [disabled]="isOperationalEditMode"
-                (change)="autoFillInputsFromExpenses()"
                 required
               >
                 <option *ngFor="let month of months; trackBy: trackByIndex" [ngValue]="month.value">
@@ -563,18 +633,11 @@
                 [(ngModel)]="operationalFormData.year"
                 name="year"
                 [disabled]="isOperationalEditMode"
-                (change)="autoFillInputsFromExpenses()"
                 min="2020"
                 max="2100"
                 required
               />
             </div>
-          </div>
-
-          <div class="form-group">
-            <button class="btn-secondary" type="button" (click)="autoFillInputsFromExpenses()" [disabled]="autoCalculatingExpenseValues">
-              {{ autoCalculatingExpenseValues ? "Calculating…" : "Auto-fill Gas, Water, Staff Food, Petrol from Expenses" }}
-            </button>
           </div>
 
           <div class="form-section">

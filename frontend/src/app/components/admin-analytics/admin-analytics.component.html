@@ -388,7 +388,10 @@
       <p>Loading expense analytics...</p>
     </div>
 
-    <div *ngIf="!expenseLoading && !expenseAnalytics" class="empty-state">
+    <div *ngIf="expenseError" class="empty-state" role="alert">
+      <p>Unable to load expense analytics. Please try again.</p>
+    </div>
+    <div *ngIf="!expenseLoading && !expenseError && !expenseAnalytics" class="empty-state">
       <p>No expense data available for the selected date range</p>
     </div>
 
@@ -403,7 +406,7 @@
               {{ formatCurrency(expenseAnalytics.summary.totalExpenses) }}
             </p>
             <span class="card-subtext"
-              >{{ expenseAnalytics.summary.expenseCount }} transactions</span
+              >{{ expenseAnalytics.summary.expenseCount }} recorded transactions<span *ngIf="expenseSource === 'All'"> + operational costs</span></span
             >
           </div>
         </div>
@@ -415,7 +418,7 @@
             <p class="card-value">
               {{ formatCurrency(expenseAnalytics.summary.averageExpense) }}
             </p>
-            <span class="card-subtext">Per transaction</span>
+            <span class="card-subtext">Recorded expenses per transaction</span>
           </div>
         </div>
 
@@ -443,14 +446,25 @@
             >
               {{ formatPercentage(expenseAnalytics.summary.growthRate) }}
             </p>
-            <span class="card-subtext">vs. last month</span>
+            <span class="card-subtext">Recorded expenses vs. last month</span>
+          </div>
+        </div>
+      </div>
+
+      <div *ngIf="expenseSource === 'All'" class="insight-section">
+        <h2>Operational Costs (Prorated)</h2>
+        <p>Monthly actual costs are prorated to the selected dates: {{ formatCurrency(operationalCostTotal) }}</p>
+        <div class="payment-breakdown">
+          <div *ngFor="let cost of operationalCostBreakdown; trackBy: trackByIndex" class="payment-card">
+            <div class="payment-header"><h3>{{ cost.label }}</h3></div>
+            <div class="payment-amount">{{ formatCurrency(cost.total) }}</div>
           </div>
         </div>
       </div>
 
       <!-- Top Expense Types -->
       <div class="insight-section">
-        <h2>🏆 Top Expense Categories</h2>
+        <h2>🏆 Recorded Expense Categories</h2>
         <div class="top-items-grid">
           <div
             *ngFor="let item of expenseAnalytics.topExpenseTypes; let i = index; trackBy: trackByIndex"
@@ -480,7 +494,7 @@
         "
         class="insight-section"
       >
-        <h2>📍 Expense Source Breakdown</h2>
+        <h2>📍 Recorded Expense Source Breakdown</h2>
         <div class="payment-breakdown">
           <div
             *ngFor="let source of expenseAnalytics.sourceBreakdown; trackBy: trackByIndex"
@@ -503,7 +517,7 @@
               ></div>
             </div>
             <span class="payment-percentage"
-              >{{ source.percentage | number:'1.1-1' }}% of total</span
+              >{{ source.percentage | number:'1.1-1' }}% of recorded expenses</span
             >
           </div>
         </div>
@@ -511,7 +525,7 @@
 
       <!-- Payment Method Breakdown -->
       <div class="insight-section">
-        <h2>💳 Payment Method Breakdown</h2>
+        <h2>💳 Recorded Expense Payment Methods</h2>
         <div class="payment-breakdown">
           <div
             *ngFor="let payment of expenseAnalytics.paymentMethodBreakdown; trackBy: trackByIndex"
@@ -533,7 +547,7 @@
               ></div>
             </div>
             <span class="payment-percentage"
-              >{{ payment.percentage | number:'1.1-1' }}% of total</span
+              >{{ payment.percentage | number:'1.1-1' }}% of recorded expenses</span
             >
           </div>
         </div>
@@ -541,7 +555,7 @@
 
       <!-- Weekly Trend -->
       <div class="insight-section">
-        <h2>📊 Weekly Expense Trend</h2>
+        <h2>📊 Weekly Recorded Expense Trend</h2>
         <div class="trend-chart">
           <div
             *ngFor="let week of expenseAnalytics.weeklyTrend; trackBy: trackByIndex"
@@ -564,7 +578,7 @@
 
       <!-- Monthly Comparison -->
       <div class="insight-section">
-        <h2>📈 Monthly Expense Comparison</h2>
+        <h2>📈 Monthly Recorded Expense Comparison</h2>
         <div class="monthly-chart">
           <div
             *ngFor="let month of expenseAnalytics.monthlyComparison; trackBy: trackByIndex"
@@ -590,7 +604,7 @@
 
       <!-- Peak Expense Days -->
       <div class="insight-section">
-        <h2>🔥 Top 10 Highest Expense Days</h2>
+        <h2>🔥 Top 10 Highest Recorded Expense Days</h2>
         <div class="peak-days-list">
           <div
             *ngFor="let day of expenseAnalytics.peakExpenseDays; let i = index; trackBy: trackByIndex"
@@ -613,6 +627,9 @@
     <div *ngIf="earningsLoading" class="loading">
       <p>Loading earnings data...</p>
     </div>
+    <div *ngIf="earningsError" class="empty-state" role="alert">
+      <p>Unable to load earnings analytics. Please try again.</p>
+    </div>
 
     <ng-container *ngIf="!earningsLoading && earningsData">
       <div class="insights-container">
@@ -626,7 +643,7 @@
                 {{ formatCurrency(earningsData?.totalRevenue || 0) }}
               </p>
               <span class="card-subtext" style="color: #999 !important"
-                >Offline + Online Sales</span
+                >Recorded sales + app orders + platform payouts</span
               >
             </div>
           </div>
@@ -702,6 +719,7 @@
         <!-- Revenue Breakdown -->
         <div class="insight-section">
           <h3>💰 Revenue Breakdown</h3>
+          <p>Web Sales includes dine-in, takeaway, phone and website app orders, including unpaid orders. If an app order is also entered as an offline sale, it is counted in both.</p>
           <div class="revenue-breakdown">
             <div class="breakdown-card">
               <h4>🏪 Offline Store Sales (Recorded)</h4>
@@ -724,9 +742,9 @@
             </div>
 
             <div class="breakdown-card online-platform">
-              <h4>📱 Online Platforms + Web</h4>
+              <h4>📱 Platform Payouts + Web Sales</h4>
               <p class="amount">
-                {{ formatCurrency(earningsData?.onlinePlatformCollection || 0) }}
+                {{ formatCurrency(earningsData?.onlineAndAppRevenue || 0) }}
               </p>
               <div class="breakdown-details">
                 <span
@@ -741,11 +759,17 @@
                   >🌐 Web Sales:
                   {{ formatCurrency(earningsData?.webSalesIncome || 0) }}</span
                 >
+                <span *ngIf="earningsData?.zomatoReportAdjustment">
+                  Zomato report adjustments: {{ formatCurrency(earningsData.zomatoReportAdjustment) }}
+                </span>
                 <span class="orders-count"
                   >{{ (earningsData?.zomatoSwiggyOrders || 0) + (earningsData?.webSalesOrders || 0) }} orders</span
                 >
               </div>
             </div>
+            <p *ngIf="earningsData?.partialZomatoReports">
+              Zomato report-level adjustments are included only for complete report periods within the selected dates.
+            </p>
           </div>
         </div>
 
@@ -757,9 +781,9 @@
           <h3>📱 Online Platform Analysis</h3>
           <div class="platform-details">
             <div class="detail-card">
-              <span class="label">Platform Income (Payout)</span>
+              <span class="label">Platform Payouts + App Order Value</span>
               <span class="value income-amount">{{
-                formatCurrency(earningsData?.onlinePlatformCollection || 0)
+                formatCurrency(earningsData?.onlineAndAppRevenue || 0)
               }}</span>
             </div>
             <div class="detail-card">
@@ -837,14 +861,14 @@
 
         <!-- Collections Summary -->
         <div class="insight-section">
-          <h3>💰 Collections Summary</h3>
+          <h3>💰 Reconciliation Collections (not used in P&amp;L)</h3>
           <div class="collections-summary">
             <div class="collection-card">
               <h4>💵 Cash Collection</h4>
               <p class="amount">
                 {{ formatCurrency(earningsData?.totalCashCollection || 0) }}
               </p>
-              <span class="subtext">Actual cash counted</span>
+              <span class="subtext">Counted cash and coins, less opening balances, plus cash expenses</span>
             </div>
 
             <div class="collection-card">
@@ -855,35 +879,12 @@
               <span class="subtext">Card/UPI/online payments</span>
             </div>
 
-            <div
-              class="collection-card"
-              *ngIf="earningsData?.offlineCollectionVariance !== undefined && Math.abs(earningsData?.offlineCollectionVariance || 0) > 0.01"
-              [class.variance-positive]="(earningsData?.offlineCollectionVariance || 0) > 0"
-              [class.variance-negative]="(earningsData?.offlineCollectionVariance || 0) < 0"
-            >
-              <h4>📊 Collection Variance</h4>
-              <p class="amount" [class.positive]="(earningsData?.offlineCollectionVariance || 0) > 0" [class.negative]="(earningsData?.offlineCollectionVariance || 0) < 0">
-                {{ formatCurrency(earningsData?.offlineCollectionVariance || 0) }}
-              </p>
-              <span class="subtext">Difference: Collections vs Sales</span>
-            </div>
-
-            <div class="collection-card">
-              <h4>📱 Online Platform</h4>
-              <p class="amount">
-                {{
-                  formatCurrency(earningsData?.onlinePlatformCollection || 0)
-                }}
-              </p>
-              <span class="subtext">Zomato/Swiggy/Web Sales</span>
-            </div>
-
             <div class="collection-card total">
-              <h4>📊 Total Collection</h4>
+              <h4>📊 Reconciliation Total</h4>
               <p class="amount total">
                 {{ formatCurrency(earningsData?.totalCollection || 0) }}
               </p>
-              <span class="subtext">All collections</span>
+              <span class="subtext">Cash and online reconciliation</span>
             </div>
           </div>
         </div>
@@ -900,11 +901,18 @@
       <p>Loading online sales insights...</p>
     </div>
 
-    <div *ngIf="!onlineLoading && !onlineAnalytics" class="empty-state">
+    <div *ngIf="onlineError" class="empty-state" role="alert">
+      <p>Unable to load online sales analytics. Please try again.</p>
+    </div>
+    <div *ngIf="!onlineLoading && !onlineError && !onlineAnalytics" class="empty-state">
       <p>No online sales data available for the selected date range</p>
     </div>
 
     <div *ngIf="!onlineLoading && onlineAnalytics" class="insights-container">
+      <p>Web Sales includes app orders for dine-in, takeaway, phone and website. Values are order totals, including unpaid orders, and may differ from collections.</p>
+      <p *ngIf="getActivePlatformData().partialReports">
+        Zomato report-level adjustments are included only for complete report periods within the selected dates.
+      </p>
       <!-- Platform Tabs -->
       <div class="platform-tabs">
         <button
@@ -1017,7 +1025,7 @@
             <p class="card-value">
               {{ formatCurrency(getActivePlatformData().totalMonthlyCharges) }}
             </p>
-            <span class="card-subtext">Platform fees</span>
+            <span class="card-subtext">Platform fees prorated to selected dates</span>
           </div>
         </div>
 
@@ -1028,7 +1036,15 @@
             <p class="card-value">
               {{ formatCurrency(getActivePlatformData().totalIncome) }}
             </p>
-            <span class="card-subtext">Actual earnings</span>
+            <span class="card-subtext">Recorded payouts plus report adjustments, less monthly platform fees</span>
+          </div>
+        </div>
+
+        <div class="summary-card" *ngIf="getActivePlatformData().reportAdjustment">
+          <div class="card-content">
+            <h3>Zomato Report Adjustments</h3>
+            <p class="card-value">{{ formatCurrency(getActivePlatformData().reportAdjustment) }}</p>
+            <span class="card-subtext">Additions less deductions for complete report periods</span>
           </div>
         </div>
 
@@ -1235,7 +1251,7 @@
 
       <!-- Daily Trend -->
       <div class="insight-section">
-        <h2>📈 Daily Income Trend</h2>
+        <h2>📈 Daily Payout Trend (before monthly platform fees)</h2>
         <div class="trend-chart">
           <div
             *ngFor="let day of getActivePlatformData().dailyTrend; trackBy: trackByIndex"

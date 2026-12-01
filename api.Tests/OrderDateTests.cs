@@ -92,6 +92,76 @@ public class OrderDateTests
     }
 
     [Fact]
+    public async Task BusinessOnlineAnalyticsIncludesAllAppOrderTypesWithoutChangingEarningsScope()
+    {
+        var orders = new Mock<IMongoCollection<Order>>();
+        var optionsSeen = new List<FindOptions<Order, Order>>();
+        var filtersSeen = new List<FilterDefinition<Order>>();
+        var date = new DateTime(2026, 11, 8, 10, 0, 0, DateTimeKind.Utc);
+        var rows = new List<Order>
+        {
+            new() { Id = "web", OrderType = "delivery", Channel = "web", Total = 10, CreatedAt = date },
+            new() { Id = "dine-in", OrderType = "dine-in", Channel = "shop", Total = 20, CreatedAt = date },
+            new() { Id = "takeaway", OrderType = "pickup", Channel = "shop", Total = 30, CreatedAt = date },
+            new() { Id = "phone", OrderType = "delivery", Channel = "web", OrderSource = "phone", Total = 40, CreatedAt = date }
+        };
+        orders.Setup(collection => collection.FindAsync(It.IsAny<FilterDefinition<Order>>(),
+                It.IsAny<FindOptions<Order, Order>>(), It.IsAny<CancellationToken>()))
+            .Callback<FilterDefinition<Order>, FindOptions<Order, Order>, CancellationToken>(
+                (filter, options, _) => { filtersSeen.Add(filter); optionsSeen.Add(options); })
+            .ReturnsAsync(() => Cursor(optionsSeen.Count % 2 == 1 ? rows : new List<Order>()));
+        var service = (MongoService)RuntimeHelpers.GetUninitializedObject(typeof(MongoService));
+        typeof(MongoService).GetField("_orders", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(service, orders.Object);
+        var day = date.Date;
+        const string outlet = "222222222222222222222222";
+
+        var all = await service.GetAnalyticsOnlineSalesByDateRangeAsync("Web Sales", day, day, outlet, true, true);
+        var earnings = await service.GetAnalyticsOnlineSalesByDateRangeAsync("Web Sales", day, day, outlet, true);
+
+        Assert.Equal(4, all.Count);
+        Assert.Equal(100, all.Sum(sale => sale.Payout));
+        Assert.All(all, sale => Assert.Equal("Web Sales", sale.Platform));
+        Assert.Equal("web", Assert.Single(earnings).OrderId);
+        Assert.All(optionsSeen, options => Assert.Null(options.Limit));
+        var registry = BsonSerializer.SerializerRegistry;
+        var filter = filtersSeen[0].Render(new RenderArgs<Order>(registry.GetSerializer<Order>(), registry)).ToJson();
+        Assert.Contains(outlet, filter);
+        Assert.Contains("cancelled", filter);
+        Assert.Contains("rejected", filter);
+        Assert.Contains("isDeleted", filter);
+    }
+
+    [Fact]
+    public async Task PagedSalesRangeUsesFullDatesAndStableOrdering()
+    {
+        var sales = new Mock<IMongoCollection<Sales>>();
+        FilterDefinition<Sales>? capturedFilter = null;
+        FindOptions<Sales, Sales>? capturedOptions = null;
+        sales.Setup(collection => collection.FindAsync(It.IsAny<FilterDefinition<Sales>>(),
+                It.IsAny<FindOptions<Sales, Sales>>(), It.IsAny<CancellationToken>()))
+            .Callback<FilterDefinition<Sales>, FindOptions<Sales, Sales>, CancellationToken>(
+                (filter, options, _) => { capturedFilter = filter; capturedOptions = options; })
+            .ReturnsAsync(() => Cursor(new List<Sales>()));
+        var service = (MongoService)RuntimeHelpers.GetUninitializedObject(typeof(MongoService));
+        typeof(MongoService).GetField("_sales", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(service, sales.Object);
+        var start = new DateTime(2024, 1, 1);
+        var end = new DateTime(2026, 12, 31);
+
+        await service.GetSalesByDateRangeAsync(start, end, "222222222222222222222222", 2, 500);
+
+        var registry = BsonSerializer.SerializerRegistry;
+        var serializer = registry.GetSerializer<Sales>();
+        var filter = capturedFilter!.Render(new RenderArgs<Sales>(serializer, registry));
+        Assert.Equal(new DateTime(2023, 12, 31, 18, 30, 0, DateTimeKind.Utc), filter["date"]["$gte"].ToUniversalTime());
+        Assert.Equal(new DateTime(2026, 12, 31, 18, 30, 0, DateTimeKind.Utc), filter["date"]["$lt"].ToUniversalTime());
+        Assert.Equal(500, capturedOptions!.Skip);
+        Assert.Equal(500, capturedOptions.Limit);
+        var sort = capturedOptions.Sort.Render(new RenderArgs<Sales>(serializer, registry));
+        Assert.Equal(-1, sort["date"].AsInt32);
+        Assert.Equal(-1, sort["_id"].AsInt32);
+    }
+
+    [Fact]
     public async Task DashboardOrderQueryCombinesPeriodWithLiveQueuesAndRestrictsTheOutlet()
     {
         var orders = new Mock<IMongoCollection<Order>>();

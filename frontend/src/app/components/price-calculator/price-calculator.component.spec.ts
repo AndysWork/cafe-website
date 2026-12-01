@@ -954,7 +954,7 @@ describe('recipe cost calculation', () => {
 
   it('identifies expected categories supplied by normalization as defaults', () => {
     spyOn(TestBed.inject(HttpClient), 'get').and.returnValue(of({
-      id: 'one', year: 2026, month: 10,
+      id: 'one', year: 2026, month: 10, costSchemaVersion: 1,
       costInputs: [{ key: 'rent', label: 'Rent', actualValue: 0, expectedValue: 123 }]
     }));
     const expenseService = new OperationalExpenseService(TestBed.inject(HttpClient));

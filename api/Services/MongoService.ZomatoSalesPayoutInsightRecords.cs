@@ -82,6 +82,19 @@ public partial class MongoService
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<List<ZomatoSalesPayoutInsightRecord>> GetZomatoSourceRecordsForAnalyticsAsync(
+        string? outletId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken)
+    {
+        var builder = Builders<ZomatoSalesPayoutInsightRecord>.Filter;
+        var filter = builder.Lte(x => x.PeriodStartDate, endDate.Date)
+            & builder.Gte(x => x.PeriodEndDate, startDate.Date);
+        if (!string.IsNullOrWhiteSpace(outletId))
+            filter &= builder.Eq(x => x.OutletId, outletId);
+        return await _zomatoSalesPayoutInsightRecords.Find(filter)
+            .Project<ZomatoSalesPayoutInsightRecord>(Builders<ZomatoSalesPayoutInsightRecord>.Projection.Exclude(x => x.InsightsPayload))
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<long> DeleteZomatoSalesPayoutInsightRecordsByPeriodAsync(string outletId, DateTime startDate, DateTime endDate)
     {
         if (string.IsNullOrWhiteSpace(outletId))

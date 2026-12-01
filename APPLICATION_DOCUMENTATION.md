@@ -104,6 +104,37 @@
 | 20 | **GST Reports** | Generate GST summary and GSTR-1 export |
 | 21 | **Report Export** | Export sales, expenses, orders, and profit/loss reports as downloadable files |
 
+Operational costs use seven manually entered actuals: Staff Salary (expected ₹80,000), Rent
+(₹32,000), Electricity (₹10,000), Internet + CCTV (₹2,000), Cleaning (₹10,000),
+Promotions (₹4,000), and EMI (₹22,000). Expected values remain editable. Monthly totals
+sum actual values; no category is populated from other expenses.
+
+**View Expenses:** In Expense Management, use the View Expenses tab to select an inclusive
+date range and an expense source. It shows totals by type and source, record counts, daily
+average, and individual records with notes. It excludes operational costs and uses all pages
+of daily expenses for the selected outlet.
+
+**Historical operational-cost migration:** This permanently removes discontinued categories,
+replaces old expected values, and recalculates stored totals, affecting financial reports.
+Retained categories keep their actual amounts. Take and verify a database backup first, and
+pause operational-expense writes while running the migration. Configure `Mongo__ConnectionString`
+and `Mongo__Database` as environment variables without committing credentials. From the repository
+root, review the dry-run record count and before/after totals:
+
+```powershell
+dotnet run --project .\tools\OperationalCostMigration\OperationalCostMigration.csproj
+```
+
+After confirming the backup and dry-run results, apply with:
+
+```powershell
+dotnet run --project .\tools\OperationalCostMigration\OperationalCostMigration.csproj -- --apply --confirm-backup
+```
+
+The migration skips already migrated records and detects concurrent edits. If interrupted or a
+conflict occurs, review the reported count and run the dry run again before retrying. Until migration
+is applied, some reports that read stored totals directly can differ from the updated expense screens.
+
 #### Pricing Tools
 | # | Feature | Description |
 |---|---------|-------------|
@@ -294,6 +325,7 @@ Wallet functionality has been removed from the product (July 2026).
 - **Cash Collection / UPI Collection** are visible on desktop and mobile in both dashboards, using the same read-time report as Web Sales (`GET /manage/reports/order-period-collection`). They follow the selected IST order-date range and outlet, not the receipt/reconciliation date or Daily Cash Reconciliation till counts. Confirmed dine-in split payments are counted once per resolved session; pending payments are excluded. Corrected order totals/payment methods and reconciled session payments are recalculated on each report read. Other/unallocated amounts and unknown collection amounts are disclosed separately, not silently counted as Cash/UPI. Switching range/outlet clears old totals immediately; loading or failure displays a dash, never a fabricated zero. Managers can only read collections for an active assigned outlet; no reconciliation/write permissions are added.
 - **Custom dates:** select Custom dates, choose From/To and use **Apply dates** on either dashboard. Both boundaries are inclusive IST dates; the selected range drives sales, expenses, app/item analytics, latest orders, Cash/UPI collections, and CSV filenames. Comparisons use the immediately preceding equal-length period. Missing/invalid dates, a reversed range, or dates outside the supported comparison boundaries show an error without changing the last applied figures. Editing dates does not apply them until submitted; outlet changes and automatic refresh retain an applied custom range. Choose a preset to return to a rolling range. Finance reads cover the selected and comparison periods without the historical 5,000-record cap. Order reads include the selected period plus older orders needed for current operations and reconciliation; all pages are loaded and a later-page failure is reported rather than displaying incomplete figures. Live operations, tables, staffing and stock still describe the current state.
 - **Net Sales** retains the existing recorded-payout basis: online payouts (including Web Sales once) plus recorded offline sales. Sales Records and Avg. Sale Value use those records, not app-order counts. App discounts/refunds and paid-app value have their own scope; paid-app value excludes consolidated dine-in bills. Gross Contribution is unavailable because historical item costs are not tracked.
+- **Business Analytics:** Expense Analytics includes actual monthly operational costs in the All Expenses total, prorated by the number of selected calendar days in each month. Its operational cost breakdown is separate from the recorded-expense categories, payment methods, trends, and growth. Online and Earnings Analytics include recorded Zomato and Swiggy sales and retained Zomato report orders for the selected outlet and dates. Both show Web Sales as non-cancelled app orders across dine-in, takeaway, phone, website and other channels, using order totals including unpaid orders; it is not a collections total. Earnings P&L uses recorded offline sales plus app order totals and platform payouts, less expenses; reconciliation collections are shown separately and are not added to P&L. If an app order is also entered as an offline sale, both records are counted. Current and comparison periods use the same basis and load all pages of recorded sales and expenses. Zomato report orders are deduplicated against recorded orders per outlet; missing settlements contribute no payout until available. Report-level Zomato additions and deductions apply only when the complete report period is selected, as on the dashboard. Earnings deducts prorated monthly platform charges once as expenses. Online Analytics displays payouts after those charges. Do not separately enter a report deduction again as a monthly platform charge. Historical platform orders appear only when their dates are included in the selected range.
 - Item quantities and values come from non-cancelled app-order items before order-level discounts or settlement. Imported platform/offline item prices are not estimated. Catalog categories fill missing order-item categories. CSV includes all matching items, not just the visible rows.
 - Kitchen alerts use the existing 20-minute SLA; delivery delays use requested delivery deadlines. Attendance coverage means recorded attendance, not an inferred staffing requirement. Action links open the corresponding authorized workspaces.
 - **Expense Insights** stays visible below Quick Actions in the desktop sidebar (stacked after item analytics on mobile) for both Admin and Manager dashboards. It follows the main date range and comparison controls, with totals, daily average, record count, category shares, and largest expense. Expense links retain role-specific access. The former sales/customer-insight and detailed all-time/six-month disclosures have been removed from both dashboards.

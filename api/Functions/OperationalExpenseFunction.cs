@@ -113,34 +113,6 @@ public class OperationalExpenseFunction
         }
     }
 
-    // GET: Calculate rent for a month from offline expenses (Admin only)
-    [Function("CalculateRentForMonth")]
-    public async Task<HttpResponseData> CalculateRentForMonth(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "operational-expenses/calculate-rent/{year}/{month}")] HttpRequestData req, int year, int month)
-    {
-        try
-        {
-            var (isAuthorized, _, _, errorResponse) = 
-                await AuthorizationHelper.ValidateCashierRole(req, _auth);
-            
-            if (!isAuthorized)
-                return errorResponse!;
-
-            var outletId = OutletHelper.GetOutletIdForAdmin(req, _auth);
-            var rentAmount = await _mongo.CalculateRentForMonthAsync(month, year, outletId);
-            var response = req.CreateResponse(HttpStatusCode.OK);
-            await response.WriteAsJsonAsync(new { rent = rentAmount });
-            return response;
-        }
-        catch (Exception ex)
-        {
-            _log.LogError(ex, "Error calculating rent for {month}/{year}");
-            var error = req.CreateResponse(HttpStatusCode.InternalServerError);
-            await error.WriteAsJsonAsync(new { error = "Failed to calculate rent" });
-            return error;
-        }
-    }
-
     // POST: Create new operational expense (Admin only)
     [Function("CreateOperationalExpense")]
     public async Task<HttpResponseData> CreateOperationalExpense(
@@ -325,11 +297,18 @@ public class OperationalExpenseFunction
             return "At least one cost input is required";
         }
 
+        var allowed = OperationalCostTypes.Defaults.ToDictionary(item => item.Key, item => item.Label, StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var input in costInputs)
         {
             if (string.IsNullOrWhiteSpace(input.Key))
             {
                 return "Each cost input must include a key";
+            }
+
+            if (!allowed.TryGetValue(input.Key, out var label) || !seen.Add(input.Key))
+            {
+                return "Operational cost types must be supported and unique";
             }
 
             if (string.IsNullOrWhiteSpace(input.Label))
@@ -341,6 +320,7 @@ public class OperationalExpenseFunction
             {
                 return "Expected and actual values cannot be negative";
             }
+            input.Label = label;
         }
 
         return null;

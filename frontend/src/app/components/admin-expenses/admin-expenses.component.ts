@@ -10,15 +10,14 @@ import {
   OperationalExpense,
   CreateOperationalExpenseRequest,
   UpdateOperationalExpenseRequest,
-  OperationalCostInput,
-  AUTO_CALCULATED_COST_INPUT_EXPENSE_TYPES,
-  normalizeExpenseType
+  OperationalCostInput
 } from '../../services/operational-expense.service';
 import { OutletService } from '../../services/outlet.service';
 import { UIStore } from '../../store/ui.store';
 import { Subscription } from 'rxjs';
 import { filter } from 'rxjs/operators';
 import { getIstDateString, formatIstDate, convertToIst, getIstNow, extractIstDateString } from '../../utils/date-utils';
+import { buildExpensePeriodView, ExpensePeriodView, ExpenseViewSource } from './expense-period-view';
 
 @Component({
   selector: 'app-admin-expenses',
@@ -31,6 +30,7 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
   protected outletService = inject(OutletService);
   private uiStore = inject(UIStore);
   private outletSubscription?: Subscription;
+  private expenseViewSubscription?: Subscription;
 
   expenses: Expense[] = [];
   offlineExpenseTypes: OfflineExpenseType[] = [];
@@ -43,6 +43,13 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
   editingId: string | null = null;
   summary: ExpenseSummary | null = null;
   summaryDate: string = getIstDateString();
+  showExpenseView = false;
+  expenseViewLoading = false;
+  expenseViewError = '';
+  expenseView: ExpensePeriodView | null = null;
+  expenseViewRange = { startDate: `${getIstDateString().slice(0, 7)}-01`, endDate: getIstDateString() };
+  expenseViewSource: ExpenseViewSource = 'All';
+  appliedExpenseViewRange: { startDate: string; endDate: string } | null = null;
 
   // Grouping - matching sales management
   groupedExpenses: { [year: string]: { [month: string]: { [week: string]: Expense[] } } } = {};
@@ -86,7 +93,6 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
   showOperationalModal = false;
   isOperationalEditMode = false;
   editingOperationalId: string | null = null;
-  autoCalculatingExpenseValues = false;
   groupedOperationalExpenses: { [year: number]: OperationalExpense[] } = {};
   expandedOperationalYears: Set<number> = new Set();
 
@@ -137,6 +143,7 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
         this.loadOfflineExpenseTypes();
         this.loadOnlineExpenseTypes();
         this.loadOperationalExpenses();
+        if (this.showExpenseView) this.loadExpensePeriodView();
       });
 
     // Load immediately if outlet is already selected
@@ -150,6 +157,7 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     this.outletSubscription?.unsubscribe();
+    this.expenseViewSubscription?.unsubscribe();
   }
 
   private initializeComponent() {
@@ -277,6 +285,8 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
   }
 
   switchExpenseSource(source: 'Offline' | 'Online' | 'Operational') {
+    this.showExpenseView = false;
+    this.clearExpensePeriodView();
     this.currentExpenseSource = source;
     if (source !== 'Operational') {
       this.formData.expenseSource = source;
@@ -284,6 +294,47 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
     } else {
       this.groupOperationalExpensesByYear();
     }
+  }
+
+  openExpensePeriodView() {
+    this.showExpenseView = true;
+    this.loadExpensePeriodView();
+  }
+
+  clearExpensePeriodView() {
+    this.expenseViewSubscription?.unsubscribe();
+    this.expenseViewLoading = false;
+    this.expenseViewError = '';
+    this.expenseView = null;
+    this.appliedExpenseViewRange = null;
+  }
+
+  loadExpensePeriodView() {
+    this.clearExpensePeriodView();
+    const range = { ...this.expenseViewRange };
+    const validDate = (value: string) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const date = new Date(`${value}T00:00:00Z`);
+      return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+    };
+    if (!validDate(range.startDate) || !validDate(range.endDate) || range.startDate > range.endDate) {
+      this.expenseViewError = 'Choose valid dates with the start date on or before the end date.';
+      return;
+    }
+    const source = this.expenseViewSource;
+    this.expenseViewLoading = true;
+    this.expenseViewSubscription = this.expenseService.getAllExpensesByDateRange(range.startDate, range.endDate).subscribe({
+      next: expenses => {
+        this.expenseView = buildExpensePeriodView(expenses, range, source);
+        this.appliedExpenseViewRange = range;
+        this.expenseViewLoading = false;
+      },
+      error: error => {
+        console.error('Error loading expense period view:', error);
+        this.expenseViewError = 'Unable to load expenses. Please try again.';
+        this.expenseViewLoading = false;
+      }
+    });
   }
 
   toggleYear(year: string) {
@@ -744,7 +795,6 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
     this.editingOperationalId = null;
     this.resetOperationalForm();
     this.showOperationalModal = true;
-    this.autoFillInputsFromExpenses();
   }
 
   openOperationalEditModal(expense: OperationalExpense) {
@@ -763,7 +813,6 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
       notes: expense.notes || ''
     };
     this.showOperationalModal = true;
-    this.autoFillInputsFromExpenses();
   }
 
   closeOperationalModal() {
@@ -781,34 +830,6 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
       transactionType: 'Cash',
       notes: ''
     };
-  }
-
-  autoFillInputsFromExpenses() {
-    if (!this.operationalFormData.month || !this.operationalFormData.year) {
-      this.uiStore.warning('Please select month and year first');
-      return;
-    }
-
-    const { startDate, endDate } = this.getMonthDateRange(this.operationalFormData.year, this.operationalFormData.month);
-    this.autoCalculatingExpenseValues = true;
-
-    this.expenseService.getExpensesByDateRange(startDate, endDate).subscribe({
-      next: (expenses) => {
-        for (let i = 0; i < this.operationalFormData.costInputs.length; i++) {
-          const input = this.operationalFormData.costInputs[i];
-          const autoCalculatedValue = this.getAutoCalculatedValueForInput(input.key, expenses);
-          if (autoCalculatedValue !== null) {
-            this.operationalFormData.costInputs[i].actualValue = autoCalculatedValue;
-          }
-        }
-        this.autoCalculatingExpenseValues = false;
-      },
-      error: (error) => {
-        console.error('Error auto-calculating operational values from expenses:', error);
-        this.uiStore.error('Failed to auto-calculate values from expenses');
-        this.autoCalculatingExpenseValues = false;
-      }
-    });
   }
 
   saveOperationalExpense() {
@@ -1041,33 +1062,6 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
       expectedValue: Number(item.expectedValue) || 0,
       actualValue: Number(item.actualValue) || 0
     }));
-  }
-
-  private getAutoCalculatedValueForInput(costInputKey: string, expenses: Expense[]): number | null {
-    const aliases = AUTO_CALCULATED_COST_INPUT_EXPENSE_TYPES[costInputKey];
-    if (!aliases || aliases.length === 0) {
-      return null;
-    }
-
-    const aliasSet = new Set(aliases.map(alias => normalizeExpenseType(alias)));
-    return expenses.reduce((sum, expense) => {
-      const normalizedType = normalizeExpenseType(expense.expenseType || '');
-      if (!aliasSet.has(normalizedType)) {
-        return sum;
-      }
-      return sum + (Number(expense.amount) || 0);
-    }, 0);
-  }
-
-  private getMonthDateRange(year: number, month: number): { startDate: string; endDate: string } {
-    const monthString = String(month).padStart(2, '0');
-    const lastDay = new Date(year, month, 0).getDate();
-    const endDayString = String(lastDay).padStart(2, '0');
-
-    return {
-      startDate: `${year}-${monthString}-01`,
-      endDate: `${year}-${monthString}-${endDayString}`
-    };
   }
 
   trackByCostInputKey(index: number, item: OperationalCostInput): string { return item.key; }

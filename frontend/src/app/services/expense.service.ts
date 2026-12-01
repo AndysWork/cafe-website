@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { EMPTY, Observable, expand, map, reduce } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
 import { handleServiceError } from '../utils/error-handler';
@@ -137,6 +137,23 @@ export class ExpenseService {
   getExpensesByDateRange(startDate: string, endDate: string): Observable<Expense[]> {
     return this.http.get<Expense[]>(`${this.apiUrl}/range?startDate=${startDate}&endDate=${endDate}`).pipe(
       catchError(handleServiceError('ExpenseService.getExpensesByDateRange'))
+    );
+  }
+
+  getAllExpensesByDateRange(startDate: string, endDate: string): Observable<Expense[]> {
+    const pageSize = 500;
+    const readPage = (page: number) => this.http.get<Expense[]>(`${this.apiUrl}/range`, {
+      params: new HttpParams().set('startDate', startDate).set('endDate', endDate)
+        .set('page', page).set('pageSize', pageSize)
+    });
+    return readPage(1).pipe(
+      expand((batch, index) => batch.length === pageSize ? readPage(index + 2) : EMPTY),
+      reduce((expenses, batch) => {
+        for (const expense of batch) expenses.set(expense.id, expense);
+        return expenses;
+      }, new Map<string, Expense>()),
+      map(expenses => [...expenses.values()]),
+      catchError(handleServiceError('ExpenseService.getAllExpensesByDateRange'))
     );
   }
 

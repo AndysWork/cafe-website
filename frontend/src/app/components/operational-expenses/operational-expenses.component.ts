@@ -2,15 +2,12 @@ import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { UIStore } from '../../store/ui.store';
-import { Expense, ExpenseService } from '../../services/expense.service';
 import {
   OperationalExpenseService,
   OperationalExpense,
   CreateOperationalExpenseRequest,
   UpdateOperationalExpenseRequest,
-  OperationalCostInput,
-  AUTO_CALCULATED_COST_INPUT_EXPENSE_TYPES,
-  normalizeExpenseType
+  OperationalCostInput
 } from '../../services/operational-expense.service';
 import { OutletService } from '../../services/outlet.service';
 import { Subscription } from 'rxjs';
@@ -34,7 +31,6 @@ export class OperationalExpensesComponent implements OnInit, OnDestroy {
   showModal = false;
   isEditMode = false;
   editingId: string | null = null;
-  autoCalculatingExpenseValues = false;
 
   // Grouping by year
   groupedExpenses: { [year: number]: OperationalExpense[] } = {};
@@ -64,10 +60,7 @@ export class OperationalExpensesComponent implements OnInit, OnDestroy {
     { value: 12, name: 'December' }
   ];
 
-  constructor(
-    private operationalExpenseService: OperationalExpenseService,
-    private expenseService: ExpenseService
-  ) {}
+  constructor(private operationalExpenseService: OperationalExpenseService) {}
 
   ngOnInit() {
     // Subscribe to outlet changes
@@ -145,7 +138,6 @@ export class OperationalExpensesComponent implements OnInit, OnDestroy {
     this.editingId = null;
     this.resetForm();
     this.showModal = true;
-    this.autoFillInputsFromExpenses();
   }
 
   openEditModal(expense: OperationalExpense) {
@@ -164,7 +156,6 @@ export class OperationalExpensesComponent implements OnInit, OnDestroy {
       notes: expense.notes || ''
     };
     this.showModal = true;
-    this.autoFillInputsFromExpenses();
   }
 
   closeModal() {
@@ -182,34 +173,6 @@ export class OperationalExpensesComponent implements OnInit, OnDestroy {
       transactionType: 'Cash',
       notes: ''
     };
-  }
-
-  autoFillInputsFromExpenses() {
-    if (!this.formData.month || !this.formData.year) {
-      this.uiStore.warning('Please select month and year first');
-      return;
-    }
-
-    const { startDate, endDate } = this.getMonthDateRange(this.formData.year, this.formData.month);
-    this.autoCalculatingExpenseValues = true;
-
-    this.expenseService.getExpensesByDateRange(startDate, endDate).subscribe({
-      next: (expenses) => {
-        for (let i = 0; i < this.formData.costInputs.length; i++) {
-          const input = this.formData.costInputs[i];
-          const autoCalculatedValue = this.getAutoCalculatedValueForInput(input.key, expenses);
-          if (autoCalculatedValue !== null) {
-            this.formData.costInputs[i].actualValue = autoCalculatedValue;
-          }
-        }
-        this.autoCalculatingExpenseValues = false;
-      },
-      error: (error) => {
-        console.error('Error auto-calculating operational values from expenses:', error);
-        this.uiStore.error('Failed to auto-calculate values from expenses');
-        this.autoCalculatingExpenseValues = false;
-      }
-    });
   }
 
   saveExpense() {
@@ -305,33 +268,6 @@ export class OperationalExpensesComponent implements OnInit, OnDestroy {
       expectedValue: Number(item.expectedValue) || 0,
       actualValue: Number(item.actualValue) || 0
     }));
-  }
-
-  private getAutoCalculatedValueForInput(costInputKey: string, expenses: Expense[]): number | null {
-    const aliases = AUTO_CALCULATED_COST_INPUT_EXPENSE_TYPES[costInputKey];
-    if (!aliases || aliases.length === 0) {
-      return null;
-    }
-
-    const aliasSet = new Set(aliases.map(alias => normalizeExpenseType(alias)));
-    return expenses.reduce((sum, expense) => {
-      const normalizedType = normalizeExpenseType(expense.expenseType || '');
-      if (!aliasSet.has(normalizedType)) {
-        return sum;
-      }
-      return sum + (Number(expense.amount) || 0);
-    }, 0);
-  }
-
-  private getMonthDateRange(year: number, month: number): { startDate: string; endDate: string } {
-    const monthString = String(month).padStart(2, '0');
-    const lastDay = new Date(year, month, 0).getDate();
-    const endDayString = String(lastDay).padStart(2, '0');
-
-    return {
-      startDate: `${year}-${monthString}-01`,
-      endDate: `${year}-${monthString}-${endDayString}`
-    };
   }
 
   trackByCostInputKey(index: number, item: OperationalCostInput): string { return item.key; }

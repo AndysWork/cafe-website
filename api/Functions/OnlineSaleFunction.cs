@@ -105,7 +105,7 @@ public class OnlineSaleFunction
 
             var allOrders = await _orderRepo.GetAllOrdersAsync(outletId, null, null);
             var webOrdersAll = allOrders
-                .Where(IsWebOrderChannel)
+                .Where(OrderChannelHelper.IsWebOrder)
                 .OrderByDescending(OrderDateHelper.ToIstCreatedAt)
                 .ToList();
 
@@ -231,12 +231,15 @@ public class OnlineSaleFunction
     [OpenApiParameter(name: "platform", In = ParameterLocation.Query, Required = false, Type = typeof(string), Description = "Platform filter")]
     [OpenApiParameter(name: "startDate", In = ParameterLocation.Query, Required = true, Type = typeof(string), Description = "Start date (ISO format)")]
     [OpenApiParameter(name: "endDate", In = ParameterLocation.Query, Required = true, Type = typeof(string), Description = "End date (ISO format)")]
+    [OpenApiParameter(name: "businessAnalytics", In = ParameterLocation.Query, Required = false, Type = typeof(bool), Description = "Include deduplicated Zomato reports and only web-channel orders for business analytics")]
+    [OpenApiParameter(name: "includeAllOrderTypes", In = ParameterLocation.Query, Required = false, Type = typeof(bool), Description = "For business analytics, include all app order types in Web Sales rather than only web-channel orders")]
     [OpenApiParameter(name: "X-Outlet-Id", In = ParameterLocation.Header, Required = false, Type = typeof(string), Description = "Outlet ID")]
     [OpenApiResponseWithBody(statusCode: HttpStatusCode.OK, contentType: "application/json", bodyType: typeof(List<OnlineSale>), Description = "Successfully retrieved online sales")]
     [OpenApiResponseWithoutBody(statusCode: HttpStatusCode.BadRequest, Description = "Invalid date format")]
     [OpenApiResponseWithoutBody(statusCode: HttpStatusCode.Unauthorized, Description = "User not authenticated")]
     public async Task<HttpResponseData> GetOnlineSalesByDateRange(
-        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "online-sales/date-range")] HttpRequestData req)
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "online-sales/date-range")] HttpRequestData req,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -246,6 +249,8 @@ public class OnlineSaleFunction
             var query = System.Web.HttpUtility.ParseQueryString(req.Url.Query);
             var platform = query["platform"];
             var includeWebSales = bool.TryParse(query["includeWebSales"], out var includeWeb) && includeWeb;
+            var businessAnalytics = bool.TryParse(query["businessAnalytics"], out var analytics) && analytics;
+            var includeAllOrderTypes = bool.TryParse(query["includeAllOrderTypes"], out var allOrderTypes) && allOrderTypes;
             var startDateStr = query["startDate"];
             var endDateStr = query["endDate"];
 
@@ -272,10 +277,27 @@ public class OnlineSaleFunction
             endDate = IstDateHelper.ToIstDayEnd(endDate);
 
             var outletId = OutletHelper.GetOutletIdForAdmin(req, _auth);
-            var sales = await _mongo.GetOnlineSalesByDateRangeAsync(platform, startDate, endDate, outletId, includeWebSales);
+            var sales = businessAnalytics
+                ? await _mongo.GetAnalyticsOnlineSalesByDateRangeAsync(platform, startDate, endDate, outletId, includeWebSales, includeAllOrderTypes)
+                : await _mongo.GetOnlineSalesByDateRangeAsync(platform, startDate, endDate, outletId, includeWebSales);
+            var adjustments = new List<DashboardZomatoAdjustmentResponse>();
+            if (businessAnalytics && (string.IsNullOrWhiteSpace(platform)
+                || string.Equals(platform, "Zomato", StringComparison.OrdinalIgnoreCase)))
+            {
+                var reports = await _mongo.GetZomatoSourceRecordsForAnalyticsAsync(
+                    outletId, startDate, endDate, cancellationToken);
+                sales = ZomatoSalesPayoutInsightService.MergeAnalyticsOnlineSales(
+                    sales, reports, startDate.Date, endDate.Date.AddDays(1));
+                adjustments = reports.GroupBy(report => report.OutletId, StringComparer.OrdinalIgnoreCase)
+                    .SelectMany(group => ZomatoSalesPayoutInsightService.ToDashboardAdjustments(group.ToList()))
+                    .ToList();
+            }
 
             var response = req.CreateResponse(HttpStatusCode.OK);
-            await response.WriteAsJsonAsync(new { success = true, data = sales });
+            if (businessAnalytics)
+                await response.WriteAsJsonAsync(new { success = true, data = sales, zomatoAdjustments = adjustments });
+            else
+                await response.WriteAsJsonAsync(new { success = true, data = sales });
             return response;
         }
         catch (Exception ex)
@@ -1193,16 +1215,6 @@ public class OnlineSaleFunction
         }
     }
 
-    private static bool IsWebOrderChannel(Order order)
-    {
-        var channel = order.Channel?.Trim();
-        if (!string.IsNullOrWhiteSpace(channel))
-        {
-            return string.Equals(channel, "web", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return order.OrderType != "dine-in";
-    }
 }
 
 // Helper class for KPT statistics

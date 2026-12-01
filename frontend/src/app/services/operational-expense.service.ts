@@ -12,39 +12,21 @@ export interface OperationalCostInput {
 }
 
 export const DEFAULT_OPERATIONAL_COST_TEMPLATE: ReadonlyArray<Omit<OperationalCostInput, 'actualValue'>> = [
-  { key: 'staffSalaries', label: 'Staff Salaries', expectedValue: 70000 },
+  { key: 'staffSalaries', label: 'Staff Salary', expectedValue: 80000 },
   { key: 'rent', label: 'Rent', expectedValue: 32000 },
-  { key: 'electricity', label: 'Electricity', expectedValue: 9000 },
-  { key: 'lpgCookingGas', label: 'Gas', expectedValue: 9000 },
-  { key: 'water', label: 'Water', expectedValue: 1000 },
+  { key: 'electricity', label: 'Electricity', expectedValue: 10000 },
   { key: 'internetCctv', label: 'Internet + CCTV', expectedValue: 2000 },
-  { key: 'cleaningSupplies', label: 'Cleaning supplies', expectedValue: 3000 },
-  { key: 'pestControl', label: 'Pest control', expectedValue: 1000 },
-  { key: 'repairsReserve', label: 'Maintenance Reserve', expectedValue: 3000 },
-  { key: 'localMarketing', label: 'Promotions', expectedValue: 2000 },
-  { key: 'staffFoodTeaMisc', label: 'Staff food', expectedValue: 2000 },
-  { key: 'tissueGlovesDisposables', label: 'Tissue, gloves, disposables', expectedValue: 1000 },
-  { key: 'emi', label: 'EMI', expectedValue: 22000 },
-  { key: 'contingencyBucket', label: 'Contingency bucket', expectedValue: 2000 },
-  { key: 'petrolDeliveryBoy', label: 'Petrol', expectedValue: 1000 }
+  { key: 'cleaningSupplies', label: 'Cleaning', expectedValue: 10000 },
+  { key: 'localMarketing', label: 'Promotions', expectedValue: 4000 },
+  { key: 'emi', label: 'EMI', expectedValue: 22000 }
 ];
-
-export const AUTO_CALCULATED_COST_INPUT_EXPENSE_TYPES: Readonly<Record<string, readonly string[]>> = {
-  lpgCookingGas: ['gas', 'lpg', 'lpg cooking gas', 'lpg/cookinggas'],
-  water: ['water'],
-  staffFoodTeaMisc: ['staff food', 'stafffood', 'staff food tea miscellaneous', 'staff food tea misc'],
-  petrolDeliveryBoy: ['petrol', 'petrol for delivery boy', 'delivery petrol']
-};
-
-export function normalizeExpenseType(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
-}
 
 export interface OperationalExpense {
   id: string;
   month: number;
   year: number;
   costInputs: OperationalCostInput[];
+  costSchemaVersion?: number;
   rent?: number;
   cookSalary?: number;
   helperSalary?: number;
@@ -99,10 +81,6 @@ export class OperationalExpenseService {
       .pipe(map(expense => this.normalizeOperationalExpense(expense)));
   }
 
-  calculateRentForMonth(year: number, month: number): Observable<{ rent: number }> {
-    return this.http.get<{ rent: number }>(`${this.apiUrl}/operational-expenses/calculate-rent/${year}/${month}`);
-  }
-
   createOperationalExpense(request: CreateOperationalExpenseRequest): Observable<OperationalExpense> {
     return this.http.post<OperationalExpense>(`${this.apiUrl}/operational-expenses`, request);
   }
@@ -145,9 +123,7 @@ export class OperationalExpenseService {
     const legacyValuesByKey: Record<string, number> = {
       staffSalaries: (Number(expense.cookSalary) || 0) + (Number(expense.helperSalary) || 0),
       rent: Number(expense.rent) || 0,
-      electricity: Number(expense.electricity) || 0,
-      repairsReserve: Number(expense.machineMaintenance) || 0,
-      staffFoodTeaMisc: Number(expense.misc) || 0
+      electricity: Number(expense.electricity) || 0
     };
 
     return DEFAULT_OPERATIONAL_COST_TEMPLATE.map(template => {
@@ -156,10 +132,12 @@ export class OperationalExpenseService {
 
       return {
         key: template.key,
-        label: existing?.label || template.label,
-        expectedValue: Number(existing?.expectedValue ?? template.expectedValue) || 0,
+        label: template.label,
+        expectedValue: expense.costSchemaVersion === 1
+          ? Number(existing?.expectedValue ?? template.expectedValue) || 0
+          : template.expectedValue,
         actualValue: Number(existing?.actualValue ?? fallbackActual) || 0,
-        expectedIsDefault: existing?.expectedValue == null
+        expectedIsDefault: expense.costSchemaVersion !== 1 || existing?.expectedValue == null
       };
     });
   }

@@ -75,6 +75,8 @@ public class SalesFunction
     [OpenApiSecurity("Bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
     [OpenApiParameter(name: "startDate", In = ParameterLocation.Query, Required = true, Type = typeof(string), Description = "Start date (ISO format)")]
     [OpenApiParameter(name: "endDate", In = ParameterLocation.Query, Required = true, Type = typeof(string), Description = "End date (ISO format)")]
+    [OpenApiParameter(name: "page", In = ParameterLocation.Query, Required = false, Type = typeof(int), Description = "Page number")]
+    [OpenApiParameter(name: "pageSize", In = ParameterLocation.Query, Required = false, Type = typeof(int), Description = "Page size (max 500)")]
     [OpenApiParameter(name: "X-Outlet-Id", In = ParameterLocation.Header, Required = false, Type = typeof(string), Description = "Outlet ID")]
     [OpenApiResponseWithBody(statusCode: HttpStatusCode.OK, contentType: "application/json", bodyType: typeof(List<object>), Description = "Successfully retrieved sales")]
     [OpenApiResponseWithoutBody(statusCode: HttpStatusCode.BadRequest, Description = "Invalid date format")]
@@ -106,7 +108,8 @@ public class SalesFunction
             // Extract outlet ID from request (optional for admin)
             var outletId = OutletHelper.GetOutletIdForAdmin(req, _auth);
 
-            var sales = await _mongo.GetSalesByDateRangeAsync(startDate, endDate, outletId);
+            var (page, pageSize) = PaginationHelper.ParsePagination(req);
+            var sales = await _mongo.GetSalesByDateRangeAsync(startDate, endDate, outletId, page, pageSize);
 
             var response = req.CreateResponse(HttpStatusCode.OK);
             await response.WriteAsJsonAsync(sales);

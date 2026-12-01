@@ -7,6 +7,8 @@ import {
   getIstEndOfDay,
   getIstDaysDifference,
 } from '../utils/date-utils';
+import { OperationalExpense } from './operational-expense.service';
+import { calculateRevenueBreakdown, DashboardZomatoAdjustment } from '../components/admin-dashboard/dashboard-overview';
 
 export interface DateRange {
   startDate: string;
@@ -15,6 +17,46 @@ export interface DateRange {
 
 @Injectable({ providedIn: 'root' })
 export class AdminAnalyticsCalculationService {
+
+  getOnlineSalePayout(sale: any): number {
+    return sale.payout != null
+      ? Number(sale.payout)
+      : (sale.billSubTotal || 0) + (sale.packagingCharges || 0)
+        - (sale.discountAmount || 0) - (sale.platformDeduction || 0);
+  }
+
+  getZomatoReportAdjustment(adjustments: DashboardZomatoAdjustment[], range: DateRange) {
+    return calculateRevenueBreakdown([], [], adjustments, range.startDate, range.endDate).zomato;
+  }
+
+  getOperationalCostBreakdown(expenses: OperationalExpense[], dateRange: DateRange): { label: string; total: number }[] {
+    const start = this.parseCalendarDate(dateRange.startDate);
+    const end = this.parseCalendarDate(dateRange.endDate);
+    const totals = new Map<string, number>();
+    for (const expense of expenses) {
+      for (const cost of expense.costInputs) {
+        const amount = this.calculateProportionalMonthlyExpense(expense.month, expense.year, cost.actualValue, start, end);
+        if (amount !== 0) totals.set(cost.label, (totals.get(cost.label) || 0) + amount);
+      }
+    }
+    return Array.from(totals, ([label, total]) => ({ label, total })).sort((a, b) => b.total - a.total);
+  }
+
+  parseCalendarDate(value: string): Date {
+    const [year, month, day] = value.split('-').map(Number);
+    return new Date(year, month - 1, day);
+  }
+
+  getPreviousMonthRange(range: DateRange): DateRange {
+    const start = this.parseCalendarDate(range.startDate);
+    const previousStart = new Date(start.getFullYear(), start.getMonth() - 1, 1);
+    const lastDay = new Date(previousStart.getFullYear(), previousStart.getMonth() + 1, 0).getDate();
+    previousStart.setDate(Math.min(start.getDate(), lastDay));
+    const previousEnd = new Date(previousStart);
+    previousEnd.setDate(previousEnd.getDate() + getIstDaysDifference(range.startDate, range.endDate));
+    const format = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    return { startDate: format(previousStart), endDate: format(previousEnd) };
+  }
 
   filterByDateRange(sales: any[], dateRange: DateRange): any[] {
     const start = getIstStartOfDay(dateRange.startDate);
@@ -123,42 +165,28 @@ export class AdminAnalyticsCalculationService {
     return 'Others';
   }
 
-  calculatePlatformMetrics(sales: any[], platform: string, platformCharges: any[], dateRange: DateRange): any {
-    if (sales.length === 0) {
-      return {
-        totalIncome: 0, itemSubtotal: 0, totalOrders: 0, avgIncomePerOrder: 0,
-        dailyAverage: 0, avgOrdersPerDay: 0, avgRating: 0, totalDeduction: 0,
-        avgDeductionPercent: 0, totalDiscount: 0, avgDiscountPerOrder: 0,
-        ordersWithDiscount: 0, discountUsagePercent: 0, totalPackaging: 0,
-        avgPackagingPerOrder: 0, ordersWithPackaging: 0, packagingUsagePercent: 0,
-        totalFreebies: 0, avgFreebiesPerOrder: 0, ordersWithFreebies: 0,
-        freebiesUsagePercent: 0, totalMonthlyCharges: 0, avgDistance: 0,
-        minDistance: 0, maxDistance: 0, commonDistanceRange: 'N/A',
-        topItems: [], dailyTrend: [], maxDailyIncome: 1, peakDays: [],
-        ratingDistribution: [], monthlyData: [],
-      };
-    }
-
+  calculatePlatformMetrics(sales: any[], platform: string, platformCharges: any[], dateRange: DateRange,
+    adjustments: DashboardZomatoAdjustment[] = []): any {
     const totalOrders = sales.length;
     const totalDeduction = sales.reduce((sum, s) => sum + (s.platformDeduction || 0), 0);
     const itemSubtotal = sales.reduce((sum, s) => sum + (s.billSubTotal || 0), 0);
     const totalPackaging = sales.reduce((sum, s) => sum + (s.packagingCharges || 0), 0);
-    const avgPackagingPerOrder = totalPackaging / totalOrders;
+    const avgPackagingPerOrder = totalOrders ? totalPackaging / totalOrders : 0;
     const ordersWithPackaging = sales.filter((s) => (s.packagingCharges || 0) > 0).length;
     const packagingUsagePercent = totalOrders > 0 ? (ordersWithPackaging / totalOrders) * 100 : 0;
 
     const totalDiscount = sales.reduce((sum, s) => sum + (s.discountAmount || 0), 0);
     const ordersWithDiscount = sales.filter((s) => (s.discountAmount || 0) > 0).length;
-    const avgDiscountPerOrder = totalDiscount / totalOrders;
+    const avgDiscountPerOrder = totalOrders ? totalDiscount / totalOrders : 0;
     const discountUsagePercent = totalOrders > 0 ? (ordersWithDiscount / totalOrders) * 100 : 0;
 
     const totalFreebies = sales.reduce((sum, s) => sum + (s.freebies || 0), 0);
     const ordersWithFreebies = sales.filter((s) => (s.freebies || 0) > 0).length;
-    const avgFreebiesPerOrder = totalFreebies / totalOrders;
+    const avgFreebiesPerOrder = totalOrders ? totalFreebies / totalOrders : 0;
     const freebiesUsagePercent = totalOrders > 0 ? (ordersWithFreebies / totalOrders) * 100 : 0;
 
-    const startDate = new Date(dateRange.startDate);
-    const endDate = new Date(dateRange.endDate);
+    const startDate = this.parseCalendarDate(dateRange.startDate);
+    const endDate = this.parseCalendarDate(dateRange.endDate);
     const startMonth = startDate.getMonth() + 1;
     const startYear = startDate.getFullYear();
     const endMonth = endDate.getMonth() + 1;
@@ -166,11 +194,10 @@ export class AdminAnalyticsCalculationService {
 
     const totalMonthlyCharges = platformCharges
       .filter((pc: any) => {
+        const chargePlatform = (pc.platform || '').toLowerCase();
         if (platform === 'All') {
-          if (pc.platform !== 'Zomato' && pc.platform !== 'Swiggy') return false;
-        } else {
-          if (pc.platform !== platform) return false;
-        }
+          if (chargePlatform !== 'zomato' && chargePlatform !== 'swiggy') return false;
+        } else if (chargePlatform !== platform.toLowerCase()) return false;
         if (pc.year < startYear || pc.year > endYear) return false;
         if (pc.year === startYear && pc.year === endYear) {
           return pc.month >= startMonth && pc.month <= endMonth;
@@ -179,14 +206,18 @@ export class AdminAnalyticsCalculationService {
         if (pc.year === endYear) return pc.month <= endMonth;
         return true;
       })
-      .reduce((sum: number, pc: any) => sum + (pc.charges || 0), 0);
+      .reduce((sum: number, pc: any) => sum + this.calculateProportionalMonthlyExpense(
+        pc.month, pc.year, pc.charges || 0, startDate, endDate), 0);
 
-    const totalIncome = itemSubtotal + totalPackaging - totalDiscount - totalDeduction - totalMonthlyCharges;
-    const dates = [...new Set(sales.map((s) => new Date(s.orderAt).toDateString()))];
+    const applicableAdjustments = platform === 'All' || platform === 'Zomato' ? adjustments : [];
+    const reportAdjustment = this.getZomatoReportAdjustment(applicableAdjustments, dateRange);
+    const totalIncome = sales.reduce((sum, sale) => sum + this.getOnlineSalePayout(sale), 0) - totalMonthlyCharges
+      + reportAdjustment.netPayout;
+    const dates = [...new Set(sales.map((s) => getIstInputDate(s.orderAt)))];
     const daysInRange = dates.length;
     const dailyAverage = totalIncome / Math.max(daysInRange, 1);
     const avgOrdersPerDay = totalOrders / Math.max(daysInRange, 1);
-    const avgIncomePerOrder = totalIncome / totalOrders;
+    const avgIncomePerOrder = totalOrders ? totalIncome / totalOrders : 0;
     const avgDeductionPercent = totalDeduction > 0 && totalIncome + totalMonthlyCharges > 0
       ? (totalDeduction / (totalIncome + totalMonthlyCharges + totalDeduction)) * 100 : 0;
 
@@ -238,10 +269,9 @@ export class AdminAnalyticsCalculationService {
 
     const dailyMap = new Map<string, { income: number; orders: number }>();
     sales.forEach((sale) => {
-      const istOrderDate = convertToIst(new Date(sale.orderAt));
-      const dateKey = getIstInputDate(istOrderDate);
+      const dateKey = getIstInputDate(sale.orderAt);
       const existing = dailyMap.get(dateKey) || { income: 0, orders: 0 };
-      const netPayout = (sale.billSubTotal || 0) + (sale.packagingCharges || 0) - (sale.discountAmount || 0) - (sale.platformDeduction || 0);
+      const netPayout = this.getOnlineSalePayout(sale);
       dailyMap.set(dateKey, { income: existing.income + netPayout, orders: existing.orders + 1 });
     });
     const dailyTrend = Array.from(dailyMap.entries())
@@ -251,7 +281,7 @@ export class AdminAnalyticsCalculationService {
 
     const dayMap = new Map<number, { income: number; orders: number }>();
     sales.forEach((sale) => {
-      const dayOfWeek = new Date(sale.orderAt).getDay();
+      const dayOfWeek = new Date(`${getIstInputDate(sale.orderAt)}T00:00:00Z`).getUTCDay();
       const existing = dayMap.get(dayOfWeek) || { income: 0, orders: 0 };
       const grossRevenue = (sale.billSubTotal || 0) + (sale.packagingCharges || 0);
       dayMap.set(dayOfWeek, { income: existing.income + grossRevenue, orders: existing.orders + 1 });
@@ -269,16 +299,32 @@ export class AdminAnalyticsCalculationService {
 
     const monthlyMap = new Map<string, { income: number; orders: number; ratings: number[] }>();
     sales.forEach((sale) => {
-      const date = new Date(sale.orderAt);
-      const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+      const monthKey = getIstInputDate(sale.orderAt).slice(0, 7);
       const existing = monthlyMap.get(monthKey) || { income: 0, orders: 0, ratings: [] };
-      const netPayout = (sale.billSubTotal || 0) + (sale.packagingCharges || 0) - (sale.discountAmount || 0) - (sale.platformDeduction || 0);
+      const netPayout = this.getOnlineSalePayout(sale);
       monthlyMap.set(monthKey, {
         income: existing.income + netPayout,
         orders: existing.orders + 1,
         ratings: sale.rating > 0 ? [...existing.ratings, sale.rating] : existing.ratings,
       });
     });
+    platformCharges.forEach((charge: any) => {
+      const chargePlatform = (charge.platform || '').toLowerCase();
+      const matchesPlatform = platform === 'All'
+        ? ['zomato', 'swiggy'].includes(chargePlatform)
+        : chargePlatform === platform.toLowerCase();
+      if (!matchesPlatform || !this.calculateProportionalMonthlyExpense(
+        charge.month, charge.year, charge.charges || 0, startDate, endDate)) return;
+      const monthKey = `${charge.year}-${String(charge.month).padStart(2, '0')}`;
+      if (!monthlyMap.has(monthKey)) monthlyMap.set(monthKey, { income: 0, orders: 0, ratings: [] });
+    });
+    for (const adjustment of applicableAdjustments) {
+      if (adjustment.periodStart < dateRange.startDate || adjustment.periodEnd > dateRange.endDate) continue;
+      const monthKey = adjustment.periodEnd.slice(0, 7);
+      const existing = monthlyMap.get(monthKey) || { income: 0, orders: 0, ratings: [] };
+      existing.income += Number(adjustment.additionalAdditions) - Number(adjustment.additionalDeductions);
+      monthlyMap.set(monthKey, existing);
+    }
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const monthlyData = Array.from(monthlyMap.entries())
       .map(([key, data]) => {
@@ -287,12 +333,14 @@ export class AdminAnalyticsCalculationService {
           ? data.ratings.reduce((sum, r) => sum + r, 0) / data.ratings.length : 0;
         const monthCharges = platformCharges
           .filter((pc: any) => {
-            if (platform === 'All') {
-              return (pc.platform === 'Zomato' || pc.platform === 'Swiggy') && pc.year === parseInt(year) && pc.month === parseInt(month);
-            }
-            return pc.platform === platform && pc.year === parseInt(year) && pc.month === parseInt(month);
+            const chargePlatform = (pc.platform || '').toLowerCase();
+            const matchesPlatform = platform === 'All'
+              ? ['zomato', 'swiggy'].includes(chargePlatform)
+              : chargePlatform === platform.toLowerCase();
+            return matchesPlatform && pc.year === parseInt(year) && pc.month === parseInt(month);
           })
-          .reduce((sum: number, pc: any) => sum + (pc.charges || 0), 0);
+          .reduce((sum: number, pc: any) => sum + this.calculateProportionalMonthlyExpense(
+            pc.month, pc.year, pc.charges || 0, startDate, endDate), 0);
         return {
           month: `${monthNames[parseInt(month) - 1]} ${year}`,
           income: data.income - monthCharges,
@@ -309,7 +357,8 @@ export class AdminAnalyticsCalculationService {
       ordersWithDiscount, discountUsagePercent, totalPackaging,
       avgPackagingPerOrder, ordersWithPackaging, packagingUsagePercent,
       totalFreebies, avgFreebiesPerOrder, ordersWithFreebies,
-      freebiesUsagePercent, totalMonthlyCharges, avgDistance,
+      freebiesUsagePercent, totalMonthlyCharges, reportAdjustment: reportAdjustment.netPayout,
+      partialReports: reportAdjustment.partialReports, avgDistance,
       minDistance, maxDistance, commonDistanceRange, topItems,
       dailyTrend, maxDailyIncome, peakDays,
       ratingDistribution: ratingCounts, monthlyData,
@@ -322,7 +371,8 @@ export class AdminAnalyticsCalculationService {
     const overlapStart = new Date(Math.max(monthStart.getTime(), rangeStart.getTime()));
     const overlapEnd = new Date(Math.min(monthEnd.getTime(), rangeEnd.getTime()));
     if (overlapStart > overlapEnd) return 0;
-    const daysInOverlap = Math.ceil((overlapEnd.getTime() - overlapStart.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+    const daysInOverlap = Math.round((Date.UTC(overlapEnd.getFullYear(), overlapEnd.getMonth(), overlapEnd.getDate())
+      - Date.UTC(overlapStart.getFullYear(), overlapStart.getMonth(), overlapStart.getDate())) / (1000 * 60 * 60 * 24)) + 1;
     const daysInMonth = monthEnd.getDate();
     return (monthlyAmount / daysInMonth) * daysInOverlap;
   }

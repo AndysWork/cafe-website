@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { OutletService } from '../../services/outlet.service';
-import { Subscription } from 'rxjs';
+import { Subscription, forkJoin, of } from 'rxjs';
 import { filter } from 'rxjs/operators';
 import { SalesService, Sales } from '../../services/sales.service';
 import { Order, OrderService } from '../../services/order.service';
@@ -11,9 +11,10 @@ import {
   ExpenseService,
   ExpenseAnalytics,
 } from '../../services/expense.service';
-import { OperationalExpenseService } from '../../services/operational-expense.service';
-import { PlatformChargeService } from '../../services/platform-charge.service';
+import { OperationalExpense, OperationalExpenseService } from '../../services/operational-expense.service';
+import { PlatformCharge, PlatformChargeService } from '../../services/platform-charge.service';
 import { AdminAnalyticsCalculationService } from '../../services/admin-analytics-calculation.service';
+import { DashboardZomatoAdjustment } from '../admin-dashboard/dashboard-overview';
 import {
   getIstNow,
   getIstDateString,
@@ -86,6 +87,10 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
   // Expense Analytics
   expenseAnalytics: ExpenseAnalytics | null = null;
   expenseLoading = false;
+  expenseError = false;
+  operationalCostBreakdown: { label: string; total: number }[] = [];
+  operationalCostTotal = 0;
+  private expenseRequestId = 0;
   selectedAnalyticsTab:
     | 'sales'
     | 'expenses'
@@ -104,10 +109,14 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
   // Earnings Analytics
   earningsData: any = null;
   earningsLoading = false;
+  earningsError = false;
+  private earningsRequestId = 0;
 
   // Online Sales Analytics
   onlineAnalytics: any = null;
   onlineLoading = false;
+  onlineError = false;
+  private onlineRequestId = 0;
   selectedPlatform: 'All' | 'Zomato' | 'Swiggy' | 'Web Sales' = 'All';
 
   // Customer Analytics
@@ -170,6 +179,9 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.expenseRequestId++;
+    this.earningsRequestId++;
+    this.onlineRequestId++;
     this.outletSubscription?.unsubscribe();
     if (this.refreshDebounceTimer) {
       clearTimeout(this.refreshDebounceTimer);
@@ -191,6 +203,9 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
   }
 
   private resetAnalyticsCache() {
+    this.expenseRequestId++;
+    this.earningsRequestId++;
+    this.onlineRequestId++;
     this.expenseAnalytics = null;
     this.earningsData = null;
     this.onlineAnalytics = null;
@@ -256,64 +271,35 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
   }
 
   loadExpenseAnalytics() {
+    const requestId = ++this.expenseRequestId;
+    const dateRange = { ...this.dateRange };
+    const source = this.expenseSource;
     this.expenseLoading = true;
-    this.expenseService
-      .getExpenseAnalytics(
-        this.dateRange.startDate,
-        this.dateRange.endDate,
-        this.expenseSource
-      )
-      .subscribe({
-        next: (data) => {
-          this.expenseAnalytics = data;
-
-          // Add operational expenses to the total
-          if (this.expenseSource === 'All') {
-            this.operationalExpenseService
-              .getAllOperationalExpenses()
-              .subscribe({
-                next: (opExpenses) => {
-                  const startDate = new Date(this.dateRange.startDate);
-                  const endDate = new Date(this.dateRange.endDate);
-
-                  let operationalTotal = 0;
-                  opExpenses.forEach((opExp) => {
-                    const expDate = new Date(opExp.year, opExp.month - 1, 1);
-                    if (expDate >= startDate && expDate <= endDate) {
-                      operationalTotal += opExp.totalOperationalCost;
-                    }
-                  });
-
-                  // Update the expense analytics with operational expenses included
-                  if (this.expenseAnalytics) {
-                    this.expenseAnalytics.summary.totalExpenses +=
-                      operationalTotal;
-
-                    // Add operational expenses as a category in the breakdown
-                    const summary = this.expenseAnalytics.summary as any;
-                    if (!summary.expensesByType) {
-                      summary.expensesByType = {};
-                    }
-                    summary.expensesByType['Operational Costs'] =
-                      operationalTotal;
-                  }
-
-                  this.expenseLoading = false;
-                },
-                error: (err) => {
-                  console.error('Error loading operational expenses:', err);
-                  this.expenseLoading = false;
-                },
-              });
-          } else {
-            this.expenseLoading = false;
-          }
-        },
-        error: (err) => {
-          console.error('Error loading expense analytics:', err);
-          this.expenseLoading = false;
-        },
-      });
+    this.expenseError = false;
+    this.expenseAnalytics = null;
+    this.operationalCostBreakdown = [];
+    this.operationalCostTotal = 0;
+    forkJoin({
+      data: this.expenseService.getExpenseAnalytics(dateRange.startDate, dateRange.endDate, source),
+      operational: source === 'All' ? this.operationalExpenseService.getAllOperationalExpenses() : of([] as OperationalExpense[]),
+    }).subscribe({
+      next: ({ data, operational }) => {
+        if (requestId !== this.expenseRequestId) return;
+        this.operationalCostBreakdown = this.calcService.getOperationalCostBreakdown(operational, dateRange);
+        this.operationalCostTotal = this.operationalCostBreakdown.reduce((sum, item) => sum + item.total, 0);
+        data.summary.totalExpenses += this.operationalCostTotal;
+        const days = getIstDaysDifference(dateRange.startDate, dateRange.endDate) + 1;
+        data.summary.dailyAverage = data.summary.totalExpenses / Math.max(days, 1);
+        this.expenseAnalytics = data;
+        this.expenseLoading = false;
+      },
+      error: (err) => {
+        if (requestId !== this.expenseRequestId) return;
+        console.error('Error loading expense analytics:', err);
+        this.expenseError = true;
+        this.expenseLoading = false;
+      },
+    });
   }
 
   loadSalesInsights() {
@@ -347,6 +333,13 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       .finally(() => {
         this.loading = false;
       });
+  }
+
+  private requireBusinessOnlineSales(response: { data?: any[]; zomatoAdjustments?: DashboardZomatoAdjustment[] } | null | undefined) {
+    if (!Array.isArray(response?.data) || !Array.isArray(response?.zomatoAdjustments)) {
+      throw new Error('Business online sales response is incomplete. The API may need updating.');
+    }
+    return { data: response.data, zomatoAdjustments: response.zomatoAdjustments };
   }
 
   filterByDateRange(sales: Sales[]): Sales[] {
@@ -595,24 +588,30 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
 
   // Online Sales Analytics Methods
   loadOnlineSalesAnalytics() {
+    const requestId = ++this.onlineRequestId;
     this.onlineLoading = true;
+    this.onlineError = false;
+    this.onlineAnalytics = null;
 
     // Fetch both online sales and platform charges
     Promise.all([
       this.http
         .get<any>(
-          `${environment.apiUrl}/online-sales/date-range?startDate=${this.dateRange.startDate}&endDate=${this.dateRange.endDate}&includeWebSales=true`
+          `${environment.apiUrl}/online-sales/date-range?startDate=${this.dateRange.startDate}&endDate=${this.dateRange.endDate}&includeWebSales=true&businessAnalytics=true&includeAllOrderTypes=true`
         )
         .toPromise(),
       this.platformChargeService.getAllPlatformCharges().toPromise(),
     ])
       .then(([salesResponse, platformCharges]) => {
-        const sales = salesResponse?.data || [];
-        this.calculateOnlineSalesAnalytics(sales, platformCharges || []);
+        if (requestId !== this.onlineRequestId) return;
+        const response = this.requireBusinessOnlineSales(salesResponse);
+        this.calculateOnlineSalesAnalytics(response.data, platformCharges || [], response.zomatoAdjustments);
         this.onlineLoading = false;
       })
       .catch((err) => {
+        if (requestId !== this.onlineRequestId) return;
         console.error('Error loading online sales analytics:', err);
+        this.onlineError = true;
         this.onlineLoading = false;
       });
   }
@@ -621,8 +620,13 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     this.selectedPlatform = platform;
   }
 
-  calculateOnlineSalesAnalytics(sales: any[], platformCharges: any[]) {
-    if (!sales || sales.length === 0) {
+  calculateOnlineSalesAnalytics(sales: any[], platformCharges: PlatformCharge[], adjustments: DashboardZomatoAdjustment[] = []) {
+    if (sales.length === 0 && !platformCharges.some(charge =>
+      ['zomato', 'swiggy'].includes((charge.platform || '').toLowerCase()) &&
+      this.calculateProportionalMonthlyExpense(
+        charge.month, charge.year, charge.charges,
+        this.calcService.parseCalendarDate(this.dateRange.startDate),
+        this.calcService.parseCalendarDate(this.dateRange.endDate)) !== 0) && adjustments.length === 0) {
       this.onlineAnalytics = null;
       return;
     }
@@ -638,8 +642,8 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     );
 
     this.onlineAnalytics = {
-      all: this.calcService.calculatePlatformMetrics(sales, 'All', platformCharges, this.dateRange),
-      zomato: this.calcService.calculatePlatformMetrics(zomatoSales, 'Zomato', platformCharges, this.dateRange),
+      all: this.calcService.calculatePlatformMetrics(sales, 'All', platformCharges, this.dateRange, adjustments),
+      zomato: this.calcService.calculatePlatformMetrics(zomatoSales, 'Zomato', platformCharges, this.dateRange, adjustments),
       swiggy: this.calcService.calculatePlatformMetrics(swiggySales, 'Swiggy', platformCharges, this.dateRange),
       webSales: this.calcService.calculatePlatformMetrics(webSales, 'Web Sales', platformCharges, this.dateRange),
     };
@@ -747,32 +751,20 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
   }
 
   loadEarningsAnalytics() {
+    const requestId = ++this.earningsRequestId;
     this.earningsLoading = true;
+    this.earningsError = false;
+    this.earningsData = null;
 
-    // Calculate previous month's date range
-    const startDate = getIstStartOfDay(this.dateRange.startDate);
-    const endDate = getIstEndOfDay(this.dateRange.endDate);
-    const daysDiff = Math.floor(
-      (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24)
-    );
-
-    const prevStartDate = new Date(startDate);
-    prevStartDate.setMonth(prevStartDate.getMonth() - 1);
-    const prevEndDate = new Date(prevStartDate);
-    prevEndDate.setDate(prevEndDate.getDate() + daysDiff);
-
-    const prevStartStr = getIstInputDate(prevStartDate);
-    const prevEndStr = getIstInputDate(prevEndDate);
+    const previousRange = this.calcService.getPreviousMonthRange(this.dateRange);
+    const prevStartStr = previousRange.startDate;
+    const prevEndStr = previousRange.endDate;
 
     // Fetch current and previous period data
     Promise.all([
       // Current period
-      this.salesService.getAllSales().toPromise(),
-      this.http
-        .get(
-          `${environment.apiUrl}/expenses/range?startDate=${this.dateRange.startDate}&endDate=${this.dateRange.endDate}`
-        )
-        .toPromise(),
+      this.salesService.getAllSalesByDateRange(this.dateRange.startDate, this.dateRange.endDate).toPromise(),
+      this.expenseService.getAllExpensesByDateRange(this.dateRange.startDate, this.dateRange.endDate).toPromise(),
       this.http
         .get(
           `${environment.apiUrl}/cash-reconciliation?startDate=${this.dateRange.startDate}&endDate=${this.dateRange.endDate}`
@@ -780,25 +772,19 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
         .toPromise(),
       this.http
         .get(
-          `${environment.apiUrl}/online-sales/date-range?startDate=${this.dateRange.startDate}&endDate=${this.dateRange.endDate}&includeWebSales=true`
+          `${environment.apiUrl}/online-sales/date-range?startDate=${this.dateRange.startDate}&endDate=${this.dateRange.endDate}&includeWebSales=true&businessAnalytics=true&includeAllOrderTypes=true`
         )
         .toPromise(),
       // Previous period for comparison
+      this.salesService.getAllSalesByDateRange(prevStartStr, prevEndStr).toPromise(),
+      this.expenseService.getAllExpensesByDateRange(prevStartStr, prevEndStr).toPromise(),
       this.http
         .get(
-          `${environment.apiUrl}/expenses/range?startDate=${prevStartStr}&endDate=${prevEndStr}`
+          `${environment.apiUrl}/online-sales/date-range?startDate=${prevStartStr}&endDate=${prevEndStr}&includeWebSales=true&businessAnalytics=true&includeAllOrderTypes=true`
         )
         .toPromise(),
-      this.http
-        .get(
-          `${environment.apiUrl}/cash-reconciliation?startDate=${prevStartStr}&endDate=${prevEndStr}`
-        )
-        .toPromise(),
-      this.http
-        .get(
-          `${environment.apiUrl}/online-sales/date-range?startDate=${prevStartStr}&endDate=${prevEndStr}&includeWebSales=true`
-        )
-        .toPromise(),
+      this.operationalExpenseService.getAllOperationalExpenses().toPromise(),
+      this.platformChargeService.getAllPlatformCharges().toPromise(),
     ])
       .then(
         ([
@@ -806,39 +792,40 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
           expenses,
           reconciliationResponse,
           onlineSalesResponse,
+          prevSales,
           prevExpenses,
-          prevReconciliationResponse,
           prevOnlineSalesResponse,
-        ]: [any, any, any, any, any, any, any]) => {
-          const filteredSales = this.filterByDateRange(sales);
+          operationalExpenses,
+          platformCharges,
+        ]: [any, any, any, any, any, any, any, any, any]) => {
+          if (requestId !== this.earningsRequestId) return;
           const reconciliations = reconciliationResponse?.data || [];
-          const onlineSales = onlineSalesResponse?.data || [];
-          const expensesData = expenses?.data || expenses || [];
-
-          // Previous period data
-          const prevSales = sales.filter((sale: any) => {
-            const saleDate = new Date(sale.date);
-            return saleDate >= prevStartDate && saleDate <= prevEndDate;
-          });
-          const prevExpensesData = prevExpenses?.data || prevExpenses || [];
-          const prevReconciliations = prevReconciliationResponse?.data || [];
-          const prevOnlineSales = prevOnlineSalesResponse?.data || [];
+          const currentOnline = this.requireBusinessOnlineSales(onlineSalesResponse);
+          const previousOnline = this.requireBusinessOnlineSales(prevOnlineSalesResponse);
+          const onlineSales = currentOnline.data;
+          const prevOnlineSales = previousOnline.data;
 
           this.calculateEarningsInsights(
-            filteredSales,
-            expensesData,
+            sales,
+            expenses,
             reconciliations,
             onlineSales,
             prevSales,
-            prevExpensesData,
-            prevReconciliations,
-            prevOnlineSales
+            prevExpenses,
+            prevOnlineSales,
+            operationalExpenses,
+            platformCharges,
+            previousRange,
+            currentOnline.zomatoAdjustments,
+            previousOnline.zomatoAdjustments
           );
           this.earningsLoading = false;
         }
       )
       .catch((err) => {
+        if (requestId !== this.earningsRequestId) return;
         console.error('Error loading earnings analytics:', err);
+        this.earningsError = true;
         this.earningsLoading = false;
       });
   }
@@ -850,8 +837,12 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     onlineSales: any[],
     prevSales: any[],
     prevExpensesData: any[],
-    prevReconciliations: any[],
-    prevOnlineSales: any[]
+    prevOnlineSales: any[],
+    operationalExpenses: OperationalExpense[],
+    platformCharges: PlatformCharge[],
+    previousRange: { startDate: string; endDate: string },
+    adjustments: DashboardZomatoAdjustment[] = [],
+    previousAdjustments: DashboardZomatoAdjustment[] = []
   ) {
 
     // Calculate total offline sales
@@ -877,29 +868,25 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       .filter((s) => s.paymentMethod?.toLowerCase() === 'cash')
       .reduce((sum, s) => sum + s.totalAmount, 0);
 
-    // Calculate Zomato/Swiggy online sales (Net Payout = Subtotal + Packaging - Discount - Deduction)
-    const zomatoSwiggyIncome = onlineSales.reduce((sum, s) => {
-      const netPayout =
-        (s.billSubTotal || 0) +
-        (s.packagingCharges || 0) -
-        (s.discountAmount || 0) -
-        (s.platformDeduction || 0);
-      return sum + netPayout;
-    }, 0);
-    const zomatoSwiggyOrders = onlineSales.length;
-    const zomatoSwiggyDeductions = onlineSales.reduce(
+    const platformSales = onlineSales.filter((s) =>
+      ['zomato', 'swiggy'].includes((s.platform || '').toLowerCase()));
+    const reportAdjustment = this.calcService.getZomatoReportAdjustment(adjustments, this.dateRange);
+    const zomatoSwiggyIncome = platformSales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0)
+      + reportAdjustment.netPayout;
+    const zomatoSwiggyOrders = platformSales.length;
+    const zomatoSwiggyDeductions = platformSales.reduce(
       (sum, s) => sum + (s.platformDeduction || 0),
       0
     );
-    const zomatoSwiggyDiscount = onlineSales.reduce(
+    const zomatoSwiggyDiscount = platformSales.reduce(
       (sum, s) => sum + (s.discountAmount || 0),
       0
     );
-    const zomatoSwiggyPackaging = onlineSales.reduce(
+    const zomatoSwiggyPackaging = platformSales.reduce(
       (sum, s) => sum + (s.packagingCharges || 0),
       0
     );
-    const zomatoSwiggyFreebies = onlineSales.reduce(
+    const zomatoSwiggyFreebies = platformSales.reduce(
       (sum, s) => sum + (s.freebies || 0),
       0
     );
@@ -917,134 +904,27 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     );
 
 
-    const zomatoIncome = zomatoSales.reduce((sum, s) => {
-      const netPayout =
-        (s.billSubTotal || 0) +
-        (s.packagingCharges || 0) -
-        (s.discountAmount || 0) -
-        (s.platformDeduction || 0);
-      return sum + netPayout;
-    }, 0);
-    const swiggyIncome = swiggySales.reduce((sum, s) => {
-      const netPayout =
-        (s.billSubTotal || 0) +
-        (s.packagingCharges || 0) -
-        (s.discountAmount || 0) -
-        (s.platformDeduction || 0);
-      return sum + netPayout;
-    }, 0);
-    const webSalesIncome = webSales.reduce((sum, s) => {
-      const netPayout =
-        (s.billSubTotal || 0) +
-        (s.packagingCharges || 0) -
-        (s.discountAmount || 0) -
-        (s.platformDeduction || 0);
-      return sum + netPayout;
-    }, 0);
+    const zomatoIncome = zomatoSales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0)
+      + reportAdjustment.netPayout;
+    const swiggyIncome = swiggySales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0);
+    const webSalesIncome = webSales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0);
     const webSalesOrders = webSales.length;
 
 
-    // Calculate total expenses
-    const totalExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
-
-    // Get operational expenses for the date range with proportional calculation
-    let operationalExpensesTotal = 0;
-    let platformChargesTotal = 0;
-    let zomatoMonthlyCharges = 0;
-    let swiggyMonthlyCharges = 0;
-    const startDate = new Date(this.dateRange.startDate);
-    const endDate = new Date(this.dateRange.endDate);
-
-    // Fetch operational expenses and platform charges, then calculate proportionally
-    Promise.all([
-      this.operationalExpenseService.getAllOperationalExpenses().toPromise(),
-      this.platformChargeService.getAllPlatformCharges().toPromise(),
-    ])
-      .then(([opExpenses, platformCharges]) => {
-        // Calculate proportional operational expenses
-        opExpenses = opExpenses || [];
-        opExpenses.forEach((opExp) => {
-          const proportionalAmount = this.calculateProportionalMonthlyExpense(
-            opExp.month,
-            opExp.year,
-            opExp.totalOperationalCost,
-            startDate,
-            endDate
-          );
-          operationalExpensesTotal += proportionalAmount;
-        });
-
-        // Calculate proportional platform charges (separate by platform)
-        platformCharges = platformCharges || [];
-        platformCharges.forEach((charge) => {
-          const proportionalAmount = this.calculateProportionalMonthlyExpense(
-            charge.month,
-            charge.year,
-            charge.charges,
-            startDate,
-            endDate
-          );
-          platformChargesTotal += proportionalAmount;
-
-          // Track platform-specific charges
-          if (charge.platform?.toLowerCase() === 'zomato') {
-            zomatoMonthlyCharges += proportionalAmount;
-          } else if (charge.platform?.toLowerCase() === 'swiggy') {
-            swiggyMonthlyCharges += proportionalAmount;
-          }
-        });
-
-        // Deduct monthly charges from platform income
-        const zomatoIncomeAfterCharges = zomatoIncome - zomatoMonthlyCharges;
-        const swiggyIncomeAfterCharges = swiggyIncome - swiggyMonthlyCharges;
-        const zomatoSwiggyIncomeAfterCharges =
-          zomatoIncomeAfterCharges + swiggyIncomeAfterCharges;
-        const totalPlatformIncomeAfterCharges =
-          zomatoSwiggyIncomeAfterCharges + webSalesIncome;
-
-
-        // Recalculate revenue after deducting monthly charges from platform income
-        const totalRevenueAfterCharges =
-          totalCashCollection +
-          totalOnlineCollection +
-          totalPlatformIncomeAfterCharges;
-
-        // Recalculate totals with proportional monthly expenses
-        const totalExpensesWithMonthly =
-          totalExpenses + operationalExpensesTotal + platformChargesTotal;
-        const netProfitLoss =
-          totalRevenueAfterCharges - totalExpensesWithMonthly;
-        const profitMargin =
-          totalRevenueAfterCharges > 0
-            ? (netProfitLoss / totalRevenueAfterCharges) * 100
-            : 0;
-
-        this.earningsData = {
-          ...this.earningsData,
-          // Update with charges-deducted values
-          zomatoIncome: zomatoIncomeAfterCharges,
-          swiggyIncome: swiggyIncomeAfterCharges,
-          zomatoSwiggyIncome: zomatoSwiggyIncomeAfterCharges,
-          webSalesIncome,
-          webSalesOrders,
-          onlinePlatformCollection: totalPlatformIncomeAfterCharges,
-          totalCollection:
-            totalCashCollection +
-            totalOnlineCollection +
-            totalPlatformIncomeAfterCharges,
-          totalRevenue: totalRevenueAfterCharges,
-          totalExpenses: totalExpensesWithMonthly,
-          regularExpenses: totalExpenses,
-          operationalExpenses: operationalExpensesTotal,
-          platformCharges: platformChargesTotal,
-          netProfitLoss,
-          profitMargin,
-        };
-
-      })
-      .catch((err) => {
-        console.error('Error loading monthly expenses for analytics:', err);
-      });
+    const regularExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
+    const monthlyTotals = (range: { startDate: string; endDate: string }) => {
+      const start = this.calcService.parseCalendarDate(range.startDate);
+      const end = this.calcService.parseCalendarDate(range.endDate);
+      const operational = this.calcService.getOperationalCostBreakdown(operationalExpenses, range)
+        .reduce((sum, cost) => sum + cost.total, 0);
+      const charges = platformCharges
+        .filter(charge => ['zomato', 'swiggy'].includes((charge.platform || '').toLowerCase()))
+        .reduce((sum, charge) => sum + this.calculateProportionalMonthlyExpense(
+          charge.month, charge.year, charge.charges, start, end), 0);
+      return { operational, charges };
+    };
+    const monthly = monthlyTotals(this.dateRange);
+    const totalExpenses = regularExpenses + monthly.operational + monthly.charges;
 
     // Calculate offline expenses (cash payment method)
     const offlineExpenses = expenses
@@ -1110,12 +990,9 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       0
     );
 
-    // Online platform collection = Zomato/Swiggy + Web Sales income
-    const onlinePlatformCollection = zomatoSwiggyIncome + webSalesIncome;
+    const onlineAndAppRevenue = zomatoSwiggyIncome + webSalesIncome;
 
-    // Calculate total revenue based on actual collections
-    const totalRevenue =
-      totalCashCollection + totalOnlineCollection + onlinePlatformCollection;
+    const totalRevenue = totalOfflineSales + onlineAndAppRevenue;
 
     // Calculate net profit/loss
     const netProfitLoss = totalRevenue - totalExpenses;
@@ -1127,58 +1004,21 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     if (
       prevSales &&
       prevExpensesData &&
-      prevReconciliations &&
       prevOnlineSales
     ) {
       // Calculate previous period collections
+      const previousMonthly = monthlyTotals(previousRange);
       const prevTotalExpenses = prevExpensesData.reduce(
         (sum, e) => sum + e.amount,
         0
-      );
+      ) + previousMonthly.operational + previousMonthly.charges;
 
-      const prevSortedRecs = prevReconciliations.sort(
-        (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()
-      );
+      const prevPlatformIncome = prevOnlineSales.filter((s) =>
+        ['zomato', 'swiggy', 'web sales'].includes((s.platform || '').toLowerCase()))
+        .reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0)
+        + this.calcService.getZomatoReportAdjustment(previousAdjustments, previousRange).netPayout;
 
-      let prevTotalCashCollection = 0;
-      prevSortedRecs.forEach((rec, index) => {
-        const recDate = new Date(rec.date);
-        const offlineExpensesForDay = prevExpensesData
-          .filter((e) => {
-            const expDate = new Date(e.date);
-            return (
-              expDate.toDateString() === recDate.toDateString() &&
-              e.paymentMethod?.toLowerCase() === 'cash'
-            );
-          })
-          .reduce((sum, e) => sum + e.amount, 0);
-
-        const cashDifference =
-          (rec.countedCash || 0) - (rec.openingCashBalance || 0);
-        const coinDifference =
-          (rec.countedCoins || 0) - (rec.openingCoinBalance || 0);
-        prevTotalCashCollection +=
-          cashDifference + coinDifference + offlineExpensesForDay;
-      });
-
-      const prevTotalOnlineCollection = prevReconciliations.reduce(
-        (sum, rec) => sum + (rec.actualOnline || 0),
-        0
-      );
-
-      const prevPlatformIncome = prevOnlineSales.reduce((sum, s) => {
-        const netPayout =
-          (s.billSubTotal || 0) +
-          (s.packagingCharges || 0) -
-          (s.discountAmount || 0) -
-          (s.platformDeduction || 0);
-        return sum + netPayout;
-      }, 0);
-
-      const prevTotalRevenue =
-        prevTotalCashCollection +
-        prevTotalOnlineCollection +
-        prevPlatformIncome;
+      const prevTotalRevenue = prevSales.reduce((sum, sale) => sum + sale.totalAmount, 0) + prevPlatformIncome;
       const prevNetProfitLoss = prevTotalRevenue - prevTotalExpenses;
       const prevProfitMargin =
         prevTotalRevenue > 0 ? (prevNetProfitLoss / prevTotalRevenue) * 100 : 0;
@@ -1209,25 +1049,23 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       swiggyIncome,
       webSalesIncome,
       webSalesOrders,
+      zomatoReportAdjustment: reportAdjustment.netPayout,
+      partialZomatoReports: reportAdjustment.partialReports,
 
-      // Expenses (will be updated with operational expenses and platform charges)
       totalExpenses,
-      regularExpenses: totalExpenses,
-      operationalExpenses: 0,
-      platformCharges: 0,
+      regularExpenses,
+      operationalExpenses: monthly.operational,
+      platformCharges: monthly.charges,
       offlineExpenses,
       onlineExpenses,
 
       // Collections (actual collections from reconciliations)
       totalCashCollection,
       totalOnlineCollection,
-      onlinePlatformCollection,
-      totalCollection:
-        totalCashCollection + totalOnlineCollection + onlinePlatformCollection,
-      // Collection variance (difference between recorded sales and actual collections)
-      offlineCollectionVariance: (totalCashCollection + totalOnlineCollection) - totalOfflineSales,
+      onlineAndAppRevenue,
+      totalCollection: totalCashCollection + totalOnlineCollection,
 
-      // PnL (based on actual collections, will be updated with operational expenses)
+      // PnL based on recorded sales, app order totals and platform payouts
       totalRevenue,
       netProfitLoss,
       profitMargin,

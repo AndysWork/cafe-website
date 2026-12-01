@@ -4865,21 +4865,20 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
     }
 
     // Get sales by date range
-    public async Task<List<Sales>> GetSalesByDateRangeAsync(DateTime startDate, DateTime endDate, string? outletId = null)
+    public async Task<List<Sales>> GetSalesByDateRangeAsync(DateTime startDate, DateTime endDate, string? outletId = null, int? page = null, int? pageSize = null)
     {
-        // Enforce maximum date range of 1 year
-        if ((endDate - startDate).TotalDays > 366)
+        // Preserve the legacy unpaged range limit.
+        if (!page.HasValue && (endDate - startDate).TotalDays > 366)
         {
             endDate = startDate.AddDays(366);
         }
         
         var filterBuilder = Builders<Sales>.Filter;
-        var filters = new List<FilterDefinition<Sales>>
-        {
-            filterBuilder.Gte(s => s.Date, startDate),
-            filterBuilder.Lte(s => s.Date, endDate),
-            filterBuilder.Ne(s => s.IsDeleted, true)
-        };
+        var dateFilter = page.HasValue && pageSize.HasValue
+            ? filterBuilder.Gte(s => s.Date, Helpers.IstDateHelper.IstWallTimeToUtc(startDate.Date))
+                & filterBuilder.Lt(s => s.Date, Helpers.IstDateHelper.IstWallTimeToUtc(endDate.Date.AddDays(1)))
+            : filterBuilder.Gte(s => s.Date, startDate) & filterBuilder.Lte(s => s.Date, endDate);
+        var filters = new List<FilterDefinition<Sales>> { dateFilter, filterBuilder.Ne(s => s.IsDeleted, true) };
 
         if (outletId != null)
         {
@@ -4887,10 +4886,10 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
         }
 
         var combinedFilter = filterBuilder.And(filters);
-        return await _sales.Find(combinedFilter)
-            .SortByDescending(s => s.Date)
-            .Limit(Helpers.PaginationHelper.SafetyLimit)
-            .ToListAsync();
+        var fluent = _sales.Find(combinedFilter).SortByDescending(s => s.Date).ThenByDescending(s => s.Id);
+        if (page.HasValue && pageSize.HasValue)
+            return await fluent.Skip((page.Value - 1) * pageSize.Value).Limit(pageSize.Value).ToListAsync();
+        return await fluent.Limit(Helpers.PaginationHelper.SafetyLimit).ToListAsync();
     }
 
     // Get sales by ID
@@ -5037,7 +5036,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
             filter = builder.And(filter, builder.Eq(e => e.OutletId, outletId));
         }
         
-        var fluent = _expenses.Find(filter).SortByDescending(e => e.Date);
+        var fluent = _expenses.Find(filter).SortByDescending(e => e.Date).ThenByDescending(e => e.Id);
 
         if (page.HasValue && pageSize.HasValue)
             return await fluent.Skip((page.Value - 1) * pageSize.Value).Limit(pageSize.Value).ToListAsync();
@@ -5395,36 +5394,12 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
     public async Task<OperationalExpense?> GetOperationalExpenseByIdAsync(string id) =>
         await _operationalExpenses.Find(x => x.Id == id).FirstOrDefaultAsync();
 
-    // Calculate rent from offline expenses for a specific month
-    public async Task<decimal> CalculateRentForMonthAsync(int month, int year, string? outletId = null)
-    {
-        var startDate = new DateTime(year, month, 1);
-        var endDate = startDate.AddMonths(1);
-        
-        var filterBuilder = Builders<Expense>.Filter;
-        var filter = filterBuilder.And(
-            filterBuilder.Gte(e => e.Date, startDate),
-            filterBuilder.Lt(e => e.Date, endDate),
-            filterBuilder.Eq(e => e.ExpenseSource, "Offline"),
-            filterBuilder.Regex(e => e.ExpenseType, new MongoDB.Bson.BsonRegularExpression("^rent$", "i")),
-            filterBuilder.Ne(e => e.IsDeleted, true)
-        );
-        
-        if (outletId != null)
-        {
-            filter = filterBuilder.And(filter, filterBuilder.Eq(e => e.OutletId, outletId));
-        }
-        
-        var rentExpenses = await _expenses.Find(filter).ToListAsync();
-        
-        return rentExpenses.Sum(e => e.Amount);
-    }
-
     // Create new operational expense
     public async Task<OperationalExpense> CreateOperationalExpenseAsync(OperationalExpense expense)
     {
         expense.CreatedAt = GetIstNow();
         expense.UpdatedAt = GetIstNow();
+        expense.CostSchemaVersion = OperationalCostTypes.CurrentSchemaVersion;
 
         expense.TotalOperationalCost = CalculateOperationalExpenseTotal(expense);
         
@@ -5436,6 +5411,9 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
     public async Task<bool> UpdateOperationalExpenseAsync(string id, OperationalExpense expense)
     {
         expense.UpdatedAt = GetIstNow();
+        expense.CostSchemaVersion = OperationalCostTypes.CurrentSchemaVersion;
+        expense.Rent = expense.CookSalary = expense.HelperSalary = expense.Electricity =
+            expense.MachineMaintenance = expense.Misc = 0;
 
         expense.TotalOperationalCost = CalculateOperationalExpenseTotal(expense);
         
@@ -6235,7 +6213,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
         };
     }
 
-    private async Task<List<OnlineSale>> GetWebSalesFromOrdersAsync(DateTime? startOfDay = null, DateTime? endOfDay = null, string? outletId = null, int? limit = Helpers.PaginationHelper.SafetyLimit)
+    private async Task<List<OnlineSale>> GetWebSalesFromOrdersAsync(DateTime? startOfDay = null, DateTime? endOfDay = null, string? outletId = null, int? limit = Helpers.PaginationHelper.SafetyLimit, bool webChannelOnly = false)
     {
         var orderFilters = new List<FilterDefinition<Order>>
         {
@@ -6265,7 +6243,24 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
             : combined.OrderByDescending(Helpers.OrderDateHelper.ToIstCreatedAt)
                 .ThenByDescending(order => order.Id, StringComparer.Ordinal).ToList();
 
-        return orders.Select(MapOrderToWebSale).ToList();
+        return orders.Where(order => !webChannelOnly || Helpers.OrderChannelHelper.IsWebOrder(order))
+            .Select(MapOrderToWebSale).ToList();
+    }
+
+    public async Task<List<OnlineSale>> GetAnalyticsOnlineSalesByDateRangeAsync(
+        string? platform, DateTime startDate, DateTime endDate, string? outletId, bool includeWebSales,
+        bool includeAllOrderTypes = false)
+    {
+        var webOnly = includeWebSales && IsWebSalesPlatform(platform);
+        var sales = webOnly
+            ? new List<OnlineSale>()
+            : await GetOnlineSalesByDateRangeAsync(platform, startDate, endDate, outletId);
+        if (includeWebSales && (string.IsNullOrWhiteSpace(platform) || webOnly))
+        {
+            var web = await GetWebSalesFromOrdersAsync(startDate.Date, endDate.Date, outletId, limit: null, webChannelOnly: !includeAllOrderTypes);
+            sales.AddRange(web);
+        }
+        return sales;
     }
 
     public async Task<List<OnlineSale>> GetDashboardOnlineSalesAsync(string outletId, DateTime startDate, DateTime endExclusive)

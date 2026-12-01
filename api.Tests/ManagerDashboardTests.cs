@@ -315,6 +315,56 @@ public sealed class ManagerDashboardTests
         Array.Empty<DashboardOfflineSaleResponse>(), Array.Empty<DashboardExpenseResponse>(),
         Array.Empty<DashboardAttendanceResponse>(), Array.Empty<DashboardStockAlertResponse>(), Array.Empty<string>());
 
+    [Fact]
+    public void AnalyticsMergeDeduplicatesWithinEachOutletAndPreservesOtherPlatforms()
+    {
+        var date = new DateTime(2026, 11, 10);
+        ZomatoSalesPayoutInsightRecord Report(string outlet, string id, params string[] orderIds) => new()
+        {
+            OutletId = outlet, Id = id, UpdatedAt = date.AddDays(id == "new" ? 1 : 0),
+            SourceData = BsonDocument.Parse(JsonSerializer.Serialize(new ZomatoReportSourceData
+            {
+                Orders = orderIds.Select(orderId => new OrderHistoryRow
+                    { OrderId = orderId, PlacedAt = date, Status = "Delivered" }).ToList()
+            }))
+        };
+        var recorded = new List<OnlineSale>
+        {
+            new() { OutletId = OutletId, Platform = "Zomato", OrderId = "duplicate", OrderAt = date },
+            new() { OutletId = OutletId, Platform = "Swiggy", OrderId = "swiggy", OrderAt = date },
+            new() { OutletId = OutletId, Platform = "Web Sales", OrderId = "web", OrderAt = date }
+        };
+        var reports = new[]
+        {
+            Report(OutletId, "old", "new-order"),
+            Report(OutletId, "new", "duplicate", "new-order"),
+            Report(OtherId, "new", "duplicate")
+        };
+
+        var result = ZomatoSalesPayoutInsightService.MergeAnalyticsOnlineSales(recorded, reports, date, date.AddDays(1));
+
+        Assert.Equal(5, result.Count);
+        Assert.Single(result, sale => sale.OrderId == "duplicate" && sale.OutletId == OutletId);
+        Assert.Single(result, sale => sale.OrderId == "duplicate" && sale.OutletId == OtherId);
+        Assert.Single(result, sale => sale.OrderId == "new-order");
+        Assert.Contains(result, sale => sale.Platform == "Swiggy");
+        Assert.Contains(result, sale => sale.Platform == "Web Sales");
+        Assert.Equal(3, ZomatoSalesPayoutInsightService.MergeAnalyticsOnlineSales(
+            recorded, reports, date.AddDays(1), date.AddDays(2)).Count);
+    }
+
+    [Theory]
+    [InlineData("web", "delivery", null, true)]
+    [InlineData("shop", "pickup", null, false)]
+    [InlineData(null, "dine-in", null, false)]
+    [InlineData(null, "delivery", "phone", false)]
+    [InlineData(null, "delivery", null, true)]
+    public void BusinessAnalyticsRecognizesWebOrders(string? channel, string orderType, string? source, bool expected)
+    {
+        Assert.Equal(expected, OrderChannelHelper.IsWebOrder(new Order
+            { Channel = channel ?? string.Empty, OrderType = orderType, OrderSource = source }));
+    }
+
     private HttpRequestData Request(string? role, string? outletId = null, string? secondary = null, string query = "")
     {
         var services = new ServiceCollection();

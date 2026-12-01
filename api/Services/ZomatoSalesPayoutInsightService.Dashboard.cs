@@ -7,6 +7,24 @@ namespace Cafe.Api.Services;
 
 public partial class ZomatoSalesPayoutInsightService
 {
+    public static List<OnlineSale> MergeAnalyticsOnlineSales(
+        List<OnlineSale> recordedSales, IReadOnlyList<ZomatoSalesPayoutInsightRecord> records,
+        DateTime startDate, DateTime endExclusive)
+    {
+        var sales = new List<OnlineSale>(recordedSales);
+        foreach (var group in records.GroupBy(record => record.OutletId, StringComparer.OrdinalIgnoreCase))
+        {
+            var existingIds = recordedSales
+                .Where(sale => string.Equals(sale.OutletId, group.Key, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(sale.Platform, "Zomato", StringComparison.OrdinalIgnoreCase))
+                .Select(sale => sale.OrderId);
+            var reportSales = ToDashboardOnlineSales(group.ToList(), startDate, endExclusive, existingIds);
+            foreach (var sale in reportSales) sale.OutletId = group.Key;
+            sales.AddRange(reportSales);
+        }
+        return sales.OrderByDescending(sale => sale.OrderAt).ToList();
+    }
+
     /// <summary>
     /// Converts retained parser uploads into per-order online sales for the dashboard.
     /// Orders are IST wall-clock dated, counted once (latest upload wins), and skipped when

@@ -19,6 +19,7 @@
 
     .expense-source-tabs {
       display: flex;
+      flex-wrap: wrap;
       gap: 0.5rem;
       background: #f3f4f6;
       padding: 0.5rem;
@@ -85,6 +86,74 @@
       flex-wrap: wrap;
       align-items: center;
     }
+  }
+
+  .expense-period-view {
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    padding: 1.5rem;
+    color: #1f2937;
+
+    h2 { margin: 0 0 0.5rem; }
+    h3 { margin: 1.75rem 0 0.75rem; }
+    > p { color: #4b5563; }
+
+    .period-filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      align-items: end;
+      margin: 1.25rem 0;
+
+      label { display: flex; flex-direction: column; gap: 0.4rem; font-weight: 600; }
+      input, select {
+        min-height: 42px;
+        padding: 0.5rem 0.75rem;
+        border: 1px solid #9ca3af;
+        border-radius: 6px;
+        background: #fff;
+        color: #1f2937;
+        font: inherit;
+      }
+    }
+
+    .period-error { color: #b91c1c; font-weight: 600; }
+    .period-empty { padding: 1rem 0; }
+    .period-metrics, .period-source-totals {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 0.75rem;
+      > div {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        padding: 1rem;
+        background: #f3f4f6;
+        border-radius: 8px;
+      }
+      span { color: #4b5563; }
+      strong { font-size: 1.15rem; overflow-wrap: anywhere; }
+    }
+
+    .period-table-wrapper { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      th, td { padding: 0.75rem; border-bottom: 1px solid #e5e7eb; }
+      th { background: #f3f4f6; }
+    }
+
+    .period-records { display: grid; gap: 0.75rem; }
+    .period-record {
+      padding: 1rem;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      p { margin: 0.5rem 0 0; color: #4b5563; }
+      .period-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+    }
+    .period-record-header { display: flex; justify-content: space-between; gap: 1rem; }
   }
 
   // Summary Section

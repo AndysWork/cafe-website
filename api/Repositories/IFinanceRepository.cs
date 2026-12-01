@@ -9,7 +9,7 @@ public interface IFinanceRepository
     Task<List<Sales>> GetAllSalesAsync(string? outletId = null, int? page = null, int? pageSize = null);
     Task<List<Sales>> GetDashboardSalesAsync(string outletId, DateTime startUtc, DateTime endUtc);
     Task<long> GetAllSalesCountAsync(string? outletId = null);
-    Task<List<Sales>> GetSalesByDateRangeAsync(DateTime startDate, DateTime endDate, string? outletId = null);
+    Task<List<Sales>> GetSalesByDateRangeAsync(DateTime startDate, DateTime endDate, string? outletId = null, int? page = null, int? pageSize = null);
     Task<Sales?> GetSalesByIdAsync(string id);
     Task<Sales> CreateSalesAsync(Sales sales);
     Task<bool> UpdateSalesAsync(string id, Sales sales);
@@ -35,7 +35,6 @@ public interface IFinanceRepository
     Task<List<OperationalExpense>> GetAllOperationalExpensesAsync(string? outletId = null);
     Task<OperationalExpense?> GetOperationalExpenseByMonthYearAsync(int month, int year, string? outletId = null);
     Task<OperationalExpense?> GetOperationalExpenseByIdAsync(string id);
-    Task<decimal> CalculateRentForMonthAsync(int month, int year, string? outletId = null);
     Task<OperationalExpense> CreateOperationalExpenseAsync(OperationalExpense expense);
     Task<bool> UpdateOperationalExpenseAsync(string id, OperationalExpense expense);
     Task<bool> DeleteOperationalExpenseAsync(string id);

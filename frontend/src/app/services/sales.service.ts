@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
+import { EMPTY, Observable, expand, map, reduce } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
 import { handleServiceError } from '../utils/error-handler';
@@ -64,6 +64,23 @@ export class SalesService {
   getSalesByDateRange(startDate: string, endDate: string): Observable<Sales[]> {
     return this.http.get<Sales[]>(`${this.apiUrl}/range?startDate=${startDate}&endDate=${endDate}`).pipe(
       catchError(handleServiceError('SalesService.getSalesByDateRange'))
+    );
+  }
+
+  getAllSalesByDateRange(startDate: string, endDate: string): Observable<Sales[]> {
+    const pageSize = 500;
+    const readPage = (page: number) => this.http.get<Sales[]>(`${this.apiUrl}/range`, {
+      params: new HttpParams().set('startDate', startDate).set('endDate', endDate)
+        .set('page', page).set('pageSize', pageSize)
+    });
+    return readPage(1).pipe(
+      expand((batch, index) => batch.length === pageSize ? readPage(index + 2) : EMPTY),
+      reduce((sales, batch) => {
+        for (const sale of batch) sales.set(sale.id, sale);
+        return sales;
+      }, new Map<string, Sales>()),
+      map(sales => [...sales.values()]),
+      catchError(handleServiceError('SalesService.getAllSalesByDateRange'))
     );
   }
 
