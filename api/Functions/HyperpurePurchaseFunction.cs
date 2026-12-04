@@ -143,6 +143,31 @@ public sealed class HyperpurePurchaseFunction(
                 : await Json(req, HttpStatusCode.OK, result, ct);
         }, ct);
 
+    [Function("GetHyperpureTransferHistory")]
+    [OpenApiOperation("GetHyperpureTransferHistory", tags: new[] { "Inventory" }, Summary = "List completed outlet transfers.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(HyperpureTransferHistoryResponse))]
+    public Task<HttpResponseData> TransferHistory(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "inventory/hyperpure/transfers")] HttpRequestData req,
+        CancellationToken ct) =>
+        Execute(req, async (outlet, _) =>
+        {
+            var query = System.Web.HttpUtility.ParseQueryString(req.Url.Query);
+            if (!int.TryParse(query["page"] ?? "1", out var page) || !int.TryParse(query["pageSize"] ?? "20", out var pageSize))
+                throw new ArgumentException("Page and pageSize must be integers.");
+            return await Json(req, HttpStatusCode.OK, await purchases.TransferHistoryAsync(outlet, page, pageSize, ct), ct);
+        }, ct);
+
+    [Function("GetHyperpurePriceInsights")]
+    [OpenApiOperation("GetHyperpurePriceInsights", tags: new[] { "Inventory" }, Summary = "Compare actual latest and previous purchase unit costs.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(HyperpurePriceInsightsResponse))]
+    public Task<HttpResponseData> PriceInsights(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "inventory/hyperpure/price-insights")] HttpRequestData req,
+        CancellationToken ct) =>
+        Execute(req, async (outlet, _) => await Json(req, HttpStatusCode.OK,
+            await purchases.PriceInsightsAsync(outlet, ct), ct), ct);
+
     private async Task<HttpResponseData> Execute(HttpRequestData req,
         Func<string, string, Task<HttpResponseData>> action, CancellationToken ct)
     {

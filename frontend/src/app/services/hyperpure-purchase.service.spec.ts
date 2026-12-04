@@ -47,4 +47,15 @@ describe('HyperpurePurchaseService', () => {
     expect(request.request.headers.get('X-Outlet-Id')).toBe('outlet-1');
     request.flush(null, { status: 204, statusText: 'No Content' });
   });
+
+  it('loads outlet-scoped transfer history and price insights', () => {
+    service.transferHistory('outlet-1', 2).subscribe();
+    const history = http.expectOne(`${environment.apiUrl}/inventory/hyperpure/transfers?page=2&pageSize=20`);
+    expect(history.request.headers.get('X-Outlet-Id')).toBe('outlet-1');
+    history.flush({ items: [], total: 0, page: 2, pageSize: 20 });
+    service.priceInsights('outlet-1').subscribe();
+    const insights = http.expectOne(`${environment.apiUrl}/inventory/hyperpure/price-insights`);
+    expect(insights.request.headers.get('X-Outlet-Id')).toBe('outlet-1');
+    insights.flush({ items: [] });
+  });
 });

@@ -1,195 +1,165 @@
 <main class="page">
-  <header>
-    <h1>Hyperpure Purchase Parser</h1>
-    <p class="subtitle">Review purchases and manage separate Hyperpure stock.</p>
+  <header class="page-header">
+    <svg class="header-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h13v11H1zM14 9h4l4 4v3h-8zM1 9h-1M1 12h-1"/><circle cx="5" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+    <div><h1>Hyperpure Purchase &amp; Inventory</h1><p class="subtitle">Manage purchases, separate stock, transfers and purchase costs.</p></div>
   </header>
 
   <nav class="tabs" aria-label="Hyperpure sections">
-    <button type="button" class="tab" [class.active]="activeTab === 'purchases'" [attr.aria-current]="activeTab === 'purchases' ? 'page' : null" (click)="activeTab = 'purchases'">Purchases</button>
-    <button type="button" class="tab" [class.active]="activeTab === 'stock'" [attr.aria-current]="activeTab === 'stock' ? 'page' : null" (click)="activeTab = 'stock'">Hyperpure Inventory</button>
+    <button class="tab" type="button" [class.active]="activeTab === 'purchases'" [attr.aria-current]="activeTab === 'purchases' ? 'page' : null" (click)="setTab('purchases')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H5v17h14V4h-3M9 3h6v3H9zM8 10h8M8 14h8M8 18h5"/></svg> Purchases</button>
+    <button class="tab" type="button" [class.active]="activeTab === 'stock'" [attr.aria-current]="activeTab === 'stock' ? 'page' : null" (click)="setTab('stock')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 9-5 9 5-9 5-9-5ZM3 12l9 5 9-5M3 17l9 5 9-5"/></svg> Hyperpure Inventory</button>
+    <button class="tab" type="button" [class.active]="activeTab === 'transfers'" [attr.aria-current]="activeTab === 'transfers' ? 'page' : null" (click)="setTab('transfers')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h17m-4-4 4 4-4 4M21 16H4m4-4-4 4 4 4"/></svg> Transfers</button>
+    <button class="tab" type="button" [class.active]="activeTab === 'insights'" [attr.aria-current]="activeTab === 'insights' ? 'page' : null" (click)="setTab('insights')"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 21h4v-7H3zM10 21h4V9h-4zM17 21h4V3h-4z"/></svg> Price Insights</button>
   </nav>
-
-  <div *ngIf="activeTab === 'purchases'">
-  <section class="panel" aria-labelledby="upload-heading">
-    <h2 id="upload-heading">Upload delivery document</h2>
-    <p class="hint">Text-based Hyperpure delivery challans only. Uploading assumes all listed quantities were received; a challan is not a tax invoice.</p>
-    <div class="upload-row">
-      <label>
-        PDF file
-        <input #fileInput type="file" accept=".pdf,application/pdf" (change)="onFileSelected($event)" [disabled]="!!busy || !!pendingReview || purchaseRecoveryBlocked">
-      </label>
-      <button type="button" (click)="previewPurchase()" [disabled]="!file || !outletId || !!busy || !!pendingReview || purchaseRecoveryBlocked">
-        {{ busy === 'preview' ? 'Reading PDF...' : 'Review purchase' }}
-      </button>
-    </div>
-    <p class="hint" *ngIf="file">Selected: {{ file.name }}</p>
-    <p class="hint" *ngIf="!outletId">Select an outlet before uploading a document.</p>
-  </section>
-
+  <p class="notice" *ngIf="!outletId">Select an outlet to manage Hyperpure purchases.</p>
   <div class="notice error" role="alert" *ngIf="error">{{ error }}</div>
   <div class="notice success" role="status" *ngIf="success">{{ success }}</div>
 
-  <section class="panel" *ngIf="purchase as current" aria-labelledby="review-heading">
-    <h2 id="review-heading">{{ current.status === 'confirmed' ? 'Recorded purchase' : 'Review purchase' }}</h2>
-    <div class="summary">
-      <div><small>Hyperpure order</small><strong>{{ current.document.orderNumber }}</strong></div>
-      <div><small>Document date</small><strong>{{ current.document.invoiceDate }}</strong></div>
-      <div><small>Taxable amount</small><strong>{{ current.document.taxableAmount | currency:'INR' }}</strong></div>
-      <div><small>Tax</small><strong>{{ current.document.totalTaxAmount | currency:'INR' }}</strong></div>
-      <div><small>Document total</small><strong>{{ current.document.payableAmount | currency:'INR' }}</strong></div>
+  <div *ngIf="activeTab === 'purchases'">
+    <div class="metrics">
+      <div class="metric blue"><span class="metric-icon">▤</span><div><strong>{{ history?.total ?? '—' }}</strong><small>Confirmed purchases</small></div></div>
+      <div class="metric green"><span class="metric-icon">✓</span><div><strong>{{ stock ? (stockValue | currency:'INR') : '—' }}</strong><small>Available stock value</small></div></div>
+      <div class="metric cyan"><span class="metric-icon">▧</span><div><strong>{{ stock ? inStockCount : '—' }}</strong><small>Items in stock</small></div></div>
+      <div class="metric amber"><span class="metric-icon">₹</span><div><strong>{{ history?.items?.length ? (history!.items[0].confirmation.receivedTotal | currency:'INR') : '—' }}</strong><small>First purchase on this page</small></div></div>
     </div>
-    <p class="notice" *ngIf="!current.document.canConfirm">This document has blocking extraction or reconciliation errors and cannot be recorded.</p>
-    <p class="notice" *ngIf="current.status !== 'confirmed'">All listed quantities will be recorded as received in Hyperpure Inventory. Approval applies to the whole document.</p>
-    <p class="notice" *ngIf="current.status !== 'confirmed' && !current.approval">Automatic purchase analysis is unavailable. Restart or update the API.</p>
-    <p class="notice" *ngIf="current.status === 'confirmed' && current.stockDestination === 'main'">This earlier purchase was recorded in main inventory, not Hyperpure Inventory.</p>
-    <fieldset [disabled]="!!busy || !!pendingReview || current.status === 'confirmed'">
-      <div class="notice" *ngFor="let warning of current.document.warnings">
-        {{ warning.message }}
-      </div>
-      <div class="notice" *ngFor="let reason of current.approval?.reviewReasons">{{ reason }}</div>
-      <div class="table-wrap" *ngIf="current.status !== 'confirmed'">
-        <table>
-          <thead>
-            <tr>
-              <th>Supplier item</th><th>Challan quantity</th><th>Line total incl. tax</th>
-              <th>Hyperpure stock</th><th>Cost incl. tax</th><th>Review</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr *ngFor="let row of rows">
-              <td><strong>{{ row.source.lineNumber }}. {{ row.source.description }}</strong><small>HSN: {{ row.source.hsn }}</small></td>
-              <td>{{ row.source.invoiceQuantity }} {{ row.source.invoiceUnit }}</td>
-              <td>{{ row.source.totalAmount | currency:'INR' }}</td>
-              <td>{{ suggestedItemName(row) }}<small *ngIf="!row.suggestion.requiresReview">{{ row.suggestion.inventoryQuantity | number:'1.0-4' }} {{ row.suggestion.inventoryUnit }}</small></td>
-              <td><span *ngIf="!row.suggestion.requiresReview">{{ row.suggestion.costPerInventoryUnit | currency:'INR':'symbol':'1.2-4' }} / {{ row.suggestion.inventoryUnit }}</span></td>
-              <td *ngIf="!row.suggestion.requiresReview">Automatic</td>
-              <td *ngIf="row.suggestion.requiresReview">
-                <strong>Needs review</strong><small>{{ row.suggestion.reason }}</small>
-                <label [attr.for]="'inventory-' + row.source.lineNumber">Hyperpure item</label>
-                <select [id]="'inventory-' + row.source.lineNumber" [(ngModel)]="row.inventoryId">
-                  <option value="">Use a new item for this supplier line</option>
-                  <option *ngFor="let option of current.inventoryOptions" [value]="option.id">{{ option.name }} ({{ option.unit }})</option>
-                </select>
-                <ng-container *ngIf="!row.inventoryId">
-                  <label [attr.for]="'unit-' + row.source.lineNumber">Stock unit</label>
-                  <select [id]="'unit-' + row.source.lineNumber" [(ngModel)]="row.inventoryUnit">
-                    <option value="">Select unit</option><option value="kg">kg</option><option value="litre">litre</option><option value="pc">pc</option>
-                  </select>
-                </ng-container>
-                <label [attr.for]="'factor-' + row.source.lineNumber">Stock units per {{ row.source.invoiceUnit }}</label>
-                <input [id]="'factor-' + row.source.lineNumber" type="number" min="0" step="any" [(ngModel)]="row.conversion">
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </fieldset>
-    <div class="actions" *ngIf="current.status !== 'confirmed'">
-      <button type="button" (click)="confirm()" [disabled]="!!busy || purchaseRecoveryBlocked || !current.document.canConfirm || !current.approval || (!!pendingReview && !retryAllowed)">
-        {{ busy === 'confirm' ? 'Recording...' : pendingReview ? 'Retry identical receipt' : 'Confirm and record stock' }}
-      </button>
-      <button type="button" *ngIf="pendingReview" (click)="checkStatus()" [disabled]="!!busy">
-        {{ busy === 'status' ? 'Checking...' : 'Check import status' }}
-      </button>
-    </div>
-    <p class="hint" *ngIf="current.status !== 'confirmed'">Recording confirms the complete challan and acknowledges the warnings above.</p>
-    <p class="hint" *ngIf="pendingReview">The receipt is locked because its outcome may be uncertain. Check status before retrying.</p>
-    <p class="hint" *ngIf="current.confirmation">Received total: {{ current.confirmation.receivedTotal | currency:'INR' }}. See purchase history below for item costs.</p>
-  </section>
+    <div class="workspace">
+      <div>
+        <section class="panel upload-panel" aria-labelledby="upload-heading">
+          <div class="section-title"><div><h2 id="upload-heading">Import purchase PDF</h2><p class="hint">Text-based challans only · up to 5 MB · full quantities are treated as received</p></div><button type="button" class="import-button" (click)="uploadOpen = !uploadOpen" [attr.aria-expanded]="uploadOpen">{{ uploadOpen ? 'Close upload' : '＋ Import purchase PDF' }}</button></div>
+          <div class="upload-row" [hidden]="!uploadOpen">
+            <label>PDF file <input #fileInput type="file" accept=".pdf,application/pdf" (change)="onFileSelected($event)" [disabled]="!!busy || !!pendingReview || purchaseRecoveryBlocked"></label>
+            <button type="button" class="primary" (click)="previewPurchase()" [disabled]="!file || !outletId || !!busy || !!pendingReview || purchaseRecoveryBlocked">{{ busy === 'preview' ? 'Reading PDF...' : 'Import & review' }}</button>
+          </div>
+          <p class="hint" *ngIf="file">Selected: {{ file.name }}</p>
+        </section>
 
-  <section class="panel" aria-labelledby="history-heading">
-    <h2 id="history-heading">Purchase history</h2>
-    <p class="hint">Confirmed receipts for the selected outlet, with tax-inclusive item costs.</p>
-    <p class="hint" *ngIf="historyLoading">Loading history...</p>
-    <div class="notice error" role="alert" *ngIf="historyError">{{ historyError }}
-      <button type="button" (click)="loadHistory(history?.page || 1)">Retry</button>
-    </div>
-    <p class="hint" *ngIf="history && !history.items.length && !historyLoading">No confirmed Hyperpure purchases yet.</p>
-    <div *ngFor="let item of history?.items" class="history-item">
-      <button type="button" class="history-toggle" (click)="expandedHistoryId = expandedHistoryId === item.id ? null : item.id"
-              [attr.aria-expanded]="expandedHistoryId === item.id">
-        {{ item.document.orderNumber }} · {{ item.document.invoiceDate }} · {{ item.confirmation.receivedTotal | currency:'INR' }}
-        <span *ngIf="item.stockDestination === 'main'"> · Recorded in main inventory</span>
-      </button>
-      <button *ngIf="item.stockDestination === 'hyperpure'" type="button" (click)="deletePurchase(item)" [disabled]="!!deletingId">
-        {{ deletingId === item.id ? 'Deleting...' : 'Delete challan' }}
-      </button>
-      <div class="table-wrap" *ngIf="expandedHistoryId === item.id">
-        <table>
-          <thead><tr><th>Supplier item</th><th>Received</th><th>Inventory quantity</th><th>Cost incl. tax</th><th>Cost per inventory unit</th></tr></thead>
-          <tbody>
-            <tr *ngFor="let line of item.confirmation.lines">
-              <td>{{ historyDescription(item, line.lineNumber) }}</td>
-              <td>{{ line.receivedInvoiceQuantity }}</td>
-              <td>{{ line.inventoryQuantity }} {{ line.inventoryUnit }}</td>
-              <td>{{ line.receivedCost | currency:'INR' }}</td>
-              <td>{{ line.costPerInventoryUnit | currency:'INR':'symbol':'1.2-4' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <section class="panel" *ngIf="purchase as current" aria-labelledby="review-heading">
+          <div class="section-title"><div><span class="eyebrow">PURCHASE IMPORT</span><h2 id="review-heading">{{ current.status === 'confirmed' ? 'Recorded purchase' : 'Review parsed items' }}</h2></div><span class="badge" [class.ok]="current.status === 'confirmed'">{{ current.status === 'confirmed' ? 'Posted' : 'Review' }}</span></div>
+          <p class="notice" *ngIf="!current.document.canConfirm">This document has blocking extraction or reconciliation errors and cannot be recorded.</p>
+          <p class="notice" *ngIf="current.status !== 'confirmed'">All listed quantities will be recorded as received in Hyperpure Inventory. Approval applies to the whole document.</p>
+          <p class="notice" *ngIf="current.status !== 'confirmed' && !current.approval">Automatic purchase analysis is unavailable. Restart or update the API.</p>
+          <p class="notice" *ngIf="current.status === 'confirmed' && current.stockDestination === 'main'">This earlier purchase was recorded in main inventory, not Hyperpure Inventory.</p>
+          <fieldset [disabled]="!!busy || !!pendingReview || current.status === 'confirmed'">
+            <div class="notice" *ngFor="let warning of current.document.warnings">{{ warning.message }}</div>
+            <div class="notice" *ngFor="let reason of current.approval?.reviewReasons">{{ reason }}</div>
+            <div class="table-wrap" *ngIf="current.status !== 'confirmed'">
+              <table><thead><tr><th>Supplier item</th><th>Quantity</th><th>Total incl. tax</th><th>Hyperpure stock</th><th>Cost incl. tax</th><th>Review</th></tr></thead>
+                <tbody><tr *ngFor="let row of rows">
+                  <td><strong>{{ row.source.lineNumber }}. {{ row.source.description }}</strong><small>HSN: {{ row.source.hsn }}</small></td>
+                  <td>{{ row.source.invoiceQuantity }} {{ row.source.invoiceUnit }}</td><td>{{ row.source.totalAmount | currency:'INR' }}</td>
+                  <td>{{ suggestedItemName(row) }}<small *ngIf="!row.suggestion.requiresReview">{{ row.suggestion.inventoryQuantity | number:'1.0-4' }} {{ row.suggestion.inventoryUnit }}</small></td>
+                  <td><span *ngIf="!row.suggestion.requiresReview">{{ row.suggestion.costPerInventoryUnit | currency:'INR':'symbol':'1.2-4' }} / {{ row.suggestion.inventoryUnit }}</span></td>
+                  <td *ngIf="!row.suggestion.requiresReview"><span class="badge ok">Automatic</span></td>
+                  <td *ngIf="row.suggestion.requiresReview"><strong>Needs review</strong><small>{{ row.suggestion.reason }}</small>
+                    <label [attr.for]="'inventory-' + row.source.lineNumber">Hyperpure item</label>
+                    <select [id]="'inventory-' + row.source.lineNumber" [(ngModel)]="row.inventoryId"><option value="">Use a new item for this supplier line</option><option *ngFor="let option of current.inventoryOptions" [value]="option.id">{{ option.name }} ({{ option.unit }})</option></select>
+                    <ng-container *ngIf="!row.inventoryId"><label [attr.for]="'unit-' + row.source.lineNumber">Stock unit</label><select [id]="'unit-' + row.source.lineNumber" [(ngModel)]="row.inventoryUnit"><option value="">Select unit</option><option value="kg">kg</option><option value="litre">litre</option><option value="pc">pc</option></select></ng-container>
+                    <label [attr.for]="'factor-' + row.source.lineNumber">Stock units per {{ row.source.invoiceUnit }}</label><input [id]="'factor-' + row.source.lineNumber" type="number" min="0" step="any" [(ngModel)]="row.conversion">
+                  </td>
+                </tr></tbody>
+              </table>
+            </div>
+          </fieldset>
+          <div class="actions" *ngIf="current.status !== 'confirmed'">
+            <button type="button" class="primary" (click)="confirm()" [disabled]="!!busy || purchaseRecoveryBlocked || !current.document.canConfirm || !current.approval || (!!pendingReview && !retryAllowed)">{{ busy === 'confirm' ? 'Recording...' : pendingReview ? 'Retry identical receipt' : 'Approve receipt' }}</button>
+            <button type="button" class="outline" *ngIf="pendingReview" (click)="checkStatus()" [disabled]="!!busy">{{ busy === 'status' ? 'Checking...' : 'Check import status' }}</button>
+          </div>
+          <p class="hint" *ngIf="current.status !== 'confirmed'">Approval acknowledges the warnings above. A delivery challan is not a tax invoice.</p>
+          <p class="hint" *ngIf="pendingReview">The receipt is locked until its outcome is checked.</p>
+        </section>
+
+        <section class="panel" aria-labelledby="history-heading">
+          <div class="section-title"><div><span class="eyebrow">PURCHASES</span><h2 id="history-heading">Purchase history</h2></div><label class="search"><span class="sr-only">Search purchases on this page</span><input type="search" placeholder="Search orders or items on this page" [(ngModel)]="purchaseSearch"></label></div>
+          <div class="actions"><strong>{{ selectedPurchaseIds.size }} selected on this page</strong><button class="danger compact" type="button" (click)="startBulkDelete()" [disabled]="!selectedPurchaseIds.size || bulkDeleteBusy || bulkDeletionUncertain || !!deletingId || historyLoading">Delete selected</button><button class="outline compact" type="button" (click)="exportSelected('purchases')" [disabled]="!selectedPurchaseIds.size || historyLoading">Export selected CSV</button></div>
+          <div class="notice" *ngIf="bulkDeleteResults.length" role="status"><strong>Bulk deletion {{ bulkDeleteBusy ? 'in progress' : 'results' }}</strong><ul><li *ngFor="let result of bulkDeleteResults">{{ result.name }}: {{ result.status }}<span *ngIf="result.message"> — {{ result.message }}</span></li></ul></div>
+          <p class="hint" *ngIf="historyLoading">Loading history...</p>
+          <div class="notice error" role="alert" *ngIf="historyError">{{ historyError }} <button type="button" class="outline" (click)="loadHistory(history?.page || 1)">Retry</button></div>
+          <p class="empty" *ngIf="history && !filteredPurchases.length && !historyLoading">No purchases found on this page.</p>
+          <div class="table-wrap" *ngIf="filteredPurchases.length">
+            <table><thead><tr><th><input type="checkbox" aria-label="Select visible purchases" [checked]="allSelected(selectedPurchaseIds, visiblePurchaseIds)" (change)="selectAll(selectedPurchaseIds, visiblePurchaseIds, $event)" [disabled]="bulkDeleteBusy || !!deletingId"></th><th>Order no.</th><th>Document date</th><th>Items</th><th>Total</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody *ngFor="let item of filteredPurchases">
+                <tr [class.selected]="selectedHistoryId === item.id"><td><input type="checkbox" [attr.aria-label]="'Select purchase ' + item.document.orderNumber" [checked]="selectedPurchaseIds.has(item.id)" (change)="selectOne(selectedPurchaseIds, item.id, $event)" [disabled]="bulkDeleteBusy || !!deletingId"></td><td><strong>{{ item.document.orderNumber }}</strong><small>{{ item.fileName }}</small></td><td>{{ item.document.invoiceDate }}</td><td>{{ item.document.lines.length }}</td><td><strong>{{ item.confirmation.receivedTotal | currency:'INR' }}</strong></td><td><span class="badge ok">Posted</span><small *ngIf="item.stockDestination === 'main'">Main inventory</small></td><td class="row-actions"><button type="button" class="outline compact" (click)="selectHistory(item)" [attr.aria-expanded]="expandedHistoryId === item.id">Details</button><button *ngIf="item.stockDestination === 'hyperpure'" type="button" class="danger compact" (click)="deletePurchase(item)" [disabled]="!!deletingId || bulkDeleteBusy || bulkDeletionUncertain">{{ deletingId === item.id ? 'Deleting...' : 'Delete' }}</button></td></tr>
+                <tr *ngIf="expandedHistoryId === item.id"><td colspan="7"><div class="detail-block"><strong>Received items</strong><table><thead><tr><th>Supplier item</th><th>Received</th><th>Stock quantity</th><th>Cost incl. tax</th><th>Unit cost</th></tr></thead><tbody><tr *ngFor="let line of item.confirmation.lines"><td>{{ historyDescription(item, line.lineNumber) }}</td><td>{{ line.receivedInvoiceQuantity }}</td><td>{{ line.inventoryQuantity }} {{ line.inventoryUnit }}</td><td>{{ line.receivedCost | currency:'INR' }}</td><td>{{ line.costPerInventoryUnit | currency:'INR':'symbol':'1.2-4' }}</td></tr></tbody></table></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pagination" *ngIf="history && history.total > history.pageSize"><span>Page {{ history.page }} · {{ history.total }} purchases</span><div><button class="outline compact" type="button" (click)="loadHistory(history.page - 1)" [disabled]="historyLoading || bulkDeleteBusy || history.page <= 1">Previous</button> <button class="outline compact" type="button" (click)="loadHistory(history.page + 1)" [disabled]="historyLoading || bulkDeleteBusy || history.page * history.pageSize >= history.total">Next</button></div></div>
+        </section>
       </div>
+      <aside class="panel side-panel">
+        <div class="section-title"><h2>Challan details</h2><span class="badge ok" *ngIf="selectedHistory || purchase?.status === 'confirmed'">✓ Posted</span></div>
+        <ng-container *ngIf="selectedHistory as selected; else previewDetails">
+          <div class="file-card"><span>PDF</span><div><strong>{{ selected.fileName }}</strong><small>{{ selected.document.pageCount }} {{ selected.document.pageCount === 1 ? 'page' : 'pages' }} · {{ selected.document.lines.length }} items</small></div></div>
+          <dl><div><dt>Order no.</dt><dd>{{ selected.document.orderNumber }}</dd></div><div><dt>Document date</dt><dd>{{ selected.document.invoiceDate }}</dd></div><div><dt>Supplier GSTIN</dt><dd>{{ selected.document.supplierGstin }}</dd></div><div><dt>Taxable amount</dt><dd>{{ selected.document.taxableAmount | currency:'INR' }}</dd></div><div><dt>Tax</dt><dd>{{ selected.document.totalTaxAmount | currency:'INR' }}</dd></div></dl>
+          <div class="total-band"><span>Challan total</span><strong>{{ selected.document.payableAmount | currency:'INR' }}</strong></div>
+          <h3>Items ({{ selected.document.lines.length }})</h3>
+          <div class="side-item" *ngFor="let line of selected.document.lines.slice(0, 4)"><span class="item-symbol" aria-hidden="true">▧</span><strong>{{ line.description }}<small>{{ line.invoiceQuantity }} {{ line.invoiceUnit }}</small></strong><span>{{ line.totalAmount | currency:'INR' }}</span></div>
+          <button type="button" class="outline wide" (click)="selectHistory(selected)">{{ expandedHistoryId === selected.id ? 'Hide item details' : 'View all items' }}</button>
+          <p class="hint">A delivery challan is not a tax invoice.</p>
+        </ng-container>
+        <ng-template #previewDetails><ng-container *ngIf="purchase as current; else noChallan">
+          <div class="file-card"><span>PDF</span><div><strong>{{ current.fileName }}</strong><small>{{ current.document.pageCount }} {{ current.document.pageCount === 1 ? 'page' : 'pages' }} · {{ current.document.lines.length }} items</small></div></div>
+          <dl><div><dt>Order no.</dt><dd>{{ current.document.orderNumber }}</dd></div><div><dt>Document date</dt><dd>{{ current.document.invoiceDate }}</dd></div><div><dt>Supplier GSTIN</dt><dd>{{ current.document.supplierGstin }}</dd></div><div><dt>Taxable amount</dt><dd>{{ current.document.taxableAmount | currency:'INR' }}</dd></div><div><dt>Tax</dt><dd>{{ current.document.totalTaxAmount | currency:'INR' }}</dd></div></dl>
+          <div class="total-band"><span>Challan total</span><strong>{{ current.document.payableAmount | currency:'INR' }}</strong></div>
+          <p class="hint">A delivery challan is not a tax invoice.</p>
+        </ng-container></ng-template>
+        <ng-template #noChallan><p class="empty">Import a delivery challan to see its details and review items.</p></ng-template>
+      </aside>
     </div>
-    <div class="actions" *ngIf="history && history.total > history.pageSize">
-      <button type="button" (click)="loadHistory(history.page - 1)" [disabled]="historyLoading || history.page <= 1">Previous</button>
-      <span>Page {{ history.page }}</span>
-      <button type="button" (click)="loadHistory(history.page + 1)" [disabled]="historyLoading || history.page * history.pageSize >= history.total">Next</button>
-    </div>
-  </section>
   </div>
 
-  <section class="panel" *ngIf="activeTab === 'stock'" aria-labelledby="stock-heading">
-    <h2 id="stock-heading">Hyperpure Inventory</h2>
-    <p class="hint">Separate supplier stock for this outlet. Transfer items to main inventory before using them there.</p>
-    <p class="hint" *ngIf="!outletId">Select an outlet to view stock.</p>
-    <p class="hint" *ngIf="stockLoading">Loading inventory...</p>
-    <div class="notice error" role="alert" *ngIf="stockError">{{ stockError }}
-      <button type="button" (click)="loadStock()">Retry</button>
-    </div>
-    <div class="notice error" role="alert" *ngIf="transferError">{{ transferError }}</div>
-    <div class="notice success" role="status" *ngIf="transferSuccess">{{ transferSuccess }}</div>
-    <div class="notice" *ngIf="pendingTransfer">
-      A transfer needs recovery: {{ pendingTransfer.quantity }} units from {{ pendingTransfer.sourceInventoryId }}.
-      <div class="actions">
-        <button type="button" (click)="checkTransferStatus()" [disabled]="transferBusy">Check transfer status</button>
-        <button type="button" (click)="transfer()" [disabled]="transferBusy || !transferRetryAllowed || recoveryBlocked">Retry identical transfer</button>
-      </div>
-    </div>
-    <p class="hint" *ngIf="stock && !stock.items.length && !stockLoading">No Hyperpure stock yet. Import a purchase first.</p>
-    <div class="table-wrap" *ngIf="stock && stock.items.length">
-      <table>
-        <thead><tr><th>Item</th><th>Available</th><th>Average cost incl. tax</th><th>Stock value</th><th></th></tr></thead>
-        <tbody>
-          <tr *ngFor="let item of stock.items">
-            <td><strong>{{ item.name }}</strong></td>
-            <td>{{ item.currentStock | number:'1.0-4' }} {{ item.unit }}</td>
-            <td>{{ item.costPerUnit | currency:'INR':'symbol':'1.2-4' }} / {{ item.unit }}</td>
-            <td>{{ item.totalValue | currency:'INR' }}</td>
-            <td><button type="button" (click)="chooseTransfer(item)" [disabled]="item.currentStock <= 0 || !!pendingTransfer || recoveryBlocked || transferBusy">Transfer</button></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <section class="panel" *ngIf="transferSource as source" aria-labelledby="transfer-heading">
-      <h2 id="transfer-heading">Transfer {{ source.name }} to main inventory</h2>
-      <p class="hint">Available: {{ source.currentStock | number:'1.0-4' }} {{ source.unit }}. Only items with the same unit can be selected.</p>
-      <fieldset [disabled]="!!pendingTransfer || recoveryBlocked || transferBusy">
-        <div class="transfer-fields">
-          <label>Main inventory item
-            <select [(ngModel)]="transferTarget">
-              <option value="">Select item</option>
-              <option *ngFor="let option of compatibleTargets(source)" [value]="option.id">{{ option.name }} ({{ option.unit }})</option>
-            </select>
-          </label>
-          <label>Quantity ({{ source.unit }})
-            <input type="number" min="0" [max]="source.currentStock" step="any" [(ngModel)]="transferQuantity">
-          </label>
-          <label>Notes (optional)
-            <input type="text" maxlength="2000" [(ngModel)]="transferNotes">
-          </label>
-        </div>
-        <p class="hint" *ngIf="!compatibleTargets(source).length">Create a main inventory item with the same unit before transferring.</p>
-        <div class="actions"><button type="button" (click)="transfer()">Transfer to main inventory</button></div>
-      </fieldset>
+  <div *ngIf="activeTab === 'stock'">
+    <div class="metrics"><div class="metric blue"><span class="metric-icon">▧</span><div><strong>{{ stock ? (stockValue | currency:'INR') : '—' }}</strong><small>Available stock value</small></div></div><div class="metric green"><span class="metric-icon">▣</span><div><strong>{{ stock ? inStockCount : '—' }}</strong><small>Items in stock</small></div></div><div class="metric cyan"><span class="metric-icon">▤</span><div><strong>{{ stock?.items?.length ?? '—' }}</strong><small>Inventory items</small></div></div></div>
+    <section class="panel"><div class="section-title"><div><span class="eyebrow">SUPPLIER STOCK</span><h2>Hyperpure Inventory</h2><p class="hint">Separate outlet stock. Transfer to main inventory before using it there.</p></div><div class="toolbar"><label class="search"><span class="sr-only">Search inventory</span><input type="search" placeholder="Search items..." [(ngModel)]="stockSearch"></label><label><span class="sr-only">Stock status</span><select [(ngModel)]="stockFilter"><option value="all">All stock</option><option value="available">In stock</option><option value="empty">Out of stock</option></select></label></div></div>
+      <div class="actions"><strong>{{ selectedStockIds.size }} selected</strong><button class="primary compact" type="button" (click)="prepareBulkTransfers()" [disabled]="!selectedStockIds.size || bulkTransferBusy || transferBusy || !!pendingTransfer || recoveryBlocked">Transfer selected</button><button class="outline compact" type="button" (click)="exportSelected('stock')" [disabled]="!selectedStockIds.size">Export selected CSV</button></div>
+      <p class="hint" *ngIf="stockLoading">Loading inventory...</p>
+      <div class="notice error" role="alert" *ngIf="stockError">{{ stockError }} <button type="button" class="outline" (click)="loadStock()">Retry</button></div>
+      <p class="empty" *ngIf="stock && !filteredStock.length && !stockLoading">No matching Hyperpure inventory items.</p>
+      <div class="table-wrap" *ngIf="filteredStock.length"><table><thead><tr><th><input type="checkbox" aria-label="Select visible stock" [checked]="allSelected(selectedStockIds, visibleStockIds)" (change)="selectAll(selectedStockIds, visibleStockIds, $event)" [disabled]="bulkTransferBusy"></th><th>Item / pack</th><th>Available</th><th>Avg cost incl. tax</th><th>Stock value</th><th>Status</th><th>Actions</th></tr></thead><tbody><tr *ngFor="let item of filteredStock"><td><input type="checkbox" [attr.aria-label]="'Select stock ' + item.name" [checked]="selectedStockIds.has(item.id)" (change)="selectOne(selectedStockIds, item.id, $event)" [disabled]="bulkTransferBusy"></td><td><div class="stock-name"><span class="item-symbol" aria-hidden="true">▧</span><strong>{{ item.name }}</strong></div></td><td>{{ item.currentStock | number:'1.0-4' }} {{ item.unit }}</td><td>{{ item.costPerUnit | currency:'INR':'symbol':'1.2-4' }} / {{ item.unit }}</td><td>{{ item.totalValue | currency:'INR' }}</td><td><span class="badge" [class.ok]="item.currentStock > 0">{{ item.currentStock > 0 ? 'In stock' : 'Out of stock' }}</span></td><td><button class="outline compact" type="button" (click)="chooseTransfer(item)" [disabled]="item.currentStock <= 0 || !!pendingTransfer || recoveryBlocked || transferBusy || bulkTransferBusy">Transfer →</button></td></tr></tbody></table></div>
     </section>
-  </section>
+  </div>
+
+  <div *ngIf="activeTab === 'transfers'">
+    <div class="metrics"><div class="metric blue"><span class="metric-icon">⇄</span><div><strong>{{ transferHistory?.total ?? '—' }}</strong><small>Completed transfers</small></div></div><div class="metric cyan"><span class="metric-icon">▧</span><div><strong>{{ stock ? (stockValue | currency:'INR') : '—' }}</strong><small>Hyperpure stock value</small></div></div><div class="metric green"><span class="metric-icon">✓</span><div><strong>Direct</strong><small>Confirmed transfers</small></div></div></div>
+    <div class="workspace">
+      <section class="panel"><div class="section-title"><div><span class="eyebrow">STOCK MOVEMENT</span><h2>Transfers</h2><p class="hint">Transfers are processed individually to existing main inventory items with matching units.</p></div><button class="outline" type="button" (click)="setTab('stock')">Browse inventory</button></div>
+        <div class="notice error" role="alert" *ngIf="transferError">{{ transferError }}</div><div class="notice success" role="status" *ngIf="transferSuccess">{{ transferSuccess }}</div>
+        <div class="notice" *ngIf="pendingTransfer && !bulkTransferBusy">A transfer needs recovery: {{ pendingTransfer.quantity }} units from {{ pendingTransfer.sourceInventoryId }}.<div class="actions"><button type="button" class="outline" (click)="checkTransferStatus()" [disabled]="transferBusy">Check transfer status</button><button type="button" class="primary" (click)="transfer()" [disabled]="transferBusy || !transferRetryAllowed || recoveryBlocked">Retry identical transfer</button></div></div>
+        <div class="detail-block bulk-review" *ngIf="bulkTransferRows.length">
+          <h3>Bulk transfer review</h3><p class="hint">Choose a target and quantity for each item. Completed items will not be sent again. If interrupted, check transfer history and recover the pending transfer before selecting remaining items again.</p>
+          <div class="table-wrap"><table><thead><tr><th>Item / available</th><th>Main inventory item</th><th>Quantity</th><th>Result</th></tr></thead><tbody><tr *ngFor="let row of bulkTransferRows"><td><strong>{{ row.name }}</strong><small>{{ row.source.currentStock | number:'1.0-4' }} {{ row.source.unit }} at selection</small></td><td><select [attr.aria-label]="'Target for ' + row.name" [(ngModel)]="row.targetId" [disabled]="bulkTransferBusy || row.status === 'completed' || row.status === 'unknown'"><option value="">Select item</option><option *ngFor="let option of compatibleTargets(row.source)" [value]="option.id">{{ option.name }} ({{ option.unit }})</option></select></td><td><input type="number" [attr.aria-label]="'Quantity for ' + row.name" min="0" [max]="row.source.currentStock" step="any" [(ngModel)]="row.quantity" [disabled]="bulkTransferBusy || row.status === 'completed' || row.status === 'unknown'"></td><td>{{ row.status }}<small *ngIf="row.message">{{ row.message }}</small></td></tr></tbody></table></div>
+          <div class="actions"><button class="primary" type="button" (click)="startBulkTransfer()" [disabled]="bulkTransferBusy || transferBusy || !!pendingTransfer || recoveryBlocked">{{ bulkTransferBusy ? 'Processing...' : 'Transfer valid items' }}</button><button class="outline" type="button" (click)="bulkTransferRows = []" [disabled]="bulkTransferBusy || !!pendingTransfer">Close review</button></div>
+        </div>
+        <h3>Available stock</h3>
+        <p class="hint" *ngIf="stockLoading">Loading inventory...</p>
+        <div class="notice error" role="alert" *ngIf="stockError">{{ stockError }} <button class="outline" type="button" (click)="loadStock()">Retry</button></div>
+        <p class="empty" *ngIf="stock && !inStockCount && !stockLoading">No stock is available to transfer.</p>
+        <div class="table-wrap" *ngIf="inStockCount"><table><thead><tr><th>Item</th><th>Available</th><th>Average cost</th><th>Action</th></tr></thead><tbody><ng-container *ngFor="let item of stock?.items"><tr *ngIf="item.currentStock > 0" [class.selected]="transferSource?.id === item.id"><td><strong>{{ item.name }}</strong></td><td>{{ item.currentStock | number:'1.0-4' }} {{ item.unit }}</td><td>{{ item.costPerUnit | currency:'INR':'symbol':'1.2-4' }} / {{ item.unit }}</td><td><button class="outline compact" type="button" (click)="chooseTransfer(item)" [disabled]="!!pendingTransfer || recoveryBlocked || transferBusy || bulkTransferBusy">Select</button></td></tr></ng-container></tbody></table></div>
+        <h3>Transfer history</h3><p class="hint" *ngIf="transferHistoryLoading">Loading transfers...</p>
+        <div class="notice error" role="alert" *ngIf="transferHistoryError">{{ transferHistoryError }} <button class="outline" type="button" (click)="loadTransferHistory()">Retry</button></div>
+        <p class="empty" *ngIf="transferHistory && !transferHistory.items.length">No completed transfers yet.</p>
+        <div class="actions" *ngIf="transferHistory?.items?.length"><strong>{{ selectedTransferIds.size }} selected on this page</strong><button class="outline compact" type="button" (click)="exportSelected('transfers')" [disabled]="!selectedTransferIds.size">Export selected CSV</button></div>
+        <div class="table-wrap" *ngIf="transferHistory?.items?.length"><table><thead><tr><th><input type="checkbox" aria-label="Select visible transfers" [checked]="allSelected(selectedTransferIds, visibleTransferIds)" (change)="selectAll(selectedTransferIds, visibleTransferIds, $event)"></th><th>Item</th><th>Destination</th><th>Quantity</th><th>Cost</th><th>Date</th><th>Status</th></tr></thead><tbody><tr *ngFor="let item of transferHistory?.items"><td><input type="checkbox" [attr.aria-label]="'Select transfer ' + item.id" [checked]="selectedTransferIds.has(item.id)" (change)="selectOne(selectedTransferIds, item.id, $event)"></td><td>{{ stockName(item.sourceInventoryId) }}</td><td>{{ targetName(item.targetInventoryId) }}</td><td>{{ item.quantity | number:'1.0-4' }} {{ item.unit }}</td><td>{{ item.totalCost | currency:'INR' }}</td><td>{{ item.createdAt | date:'medium' }}</td><td><span class="badge ok">Completed</span></td></tr></tbody></table></div>
+        <div class="pagination" *ngIf="transferHistory && transferHistory.total > transferHistory.pageSize"><span>Page {{ transferHistory.page }}</span><div><button class="outline compact" type="button" (click)="loadTransferHistory(transferHistory.page - 1)" [disabled]="transferHistoryLoading || transferHistory.page <= 1">Previous</button> <button class="outline compact" type="button" (click)="loadTransferHistory(transferHistory.page + 1)" [disabled]="transferHistoryLoading || transferHistory.page * transferHistory.pageSize >= transferHistory.total">Next</button></div></div>
+      </section>
+      <aside class="panel side-panel"><h2>Transfer to main inventory</h2>
+        <ng-container *ngIf="transferSource as source; else noSource"><div class="file-card"><span>▧</span><div><strong>{{ source.name }}</strong><small>Available: {{ source.currentStock | number:'1.0-4' }} {{ source.unit }}</small></div></div>
+          <fieldset [disabled]="!!pendingTransfer || recoveryBlocked || transferBusy || bulkTransferBusy"><label>Main inventory item<select [(ngModel)]="transferTarget"><option value="">Select item</option><option *ngFor="let option of compatibleTargets(source)" [value]="option.id">{{ option.name }} ({{ option.unit }})</option></select></label><label>Quantity ({{ source.unit }})<input type="number" min="0" [max]="source.currentStock" step="any" [(ngModel)]="transferQuantity"></label><label>Notes (optional)<input type="text" maxlength="2000" [(ngModel)]="transferNotes"></label><p class="hint" *ngIf="!compatibleTargets(source).length">Create a main inventory item with the same unit before transferring.</p><button class="primary wide" type="button" (click)="transfer()">Transfer to main inventory</button></fieldset>
+        </ng-container><ng-template #noSource><p class="empty">Choose an available stock item to start a transfer.</p></ng-template>
+      </aside>
+    </div>
+  </div>
+
+  <div *ngIf="activeTab === 'insights'">
+    <div class="metrics"><div class="metric blue"><span class="metric-icon">▥</span><div><strong>{{ insights?.length ?? '—' }}</strong><small>Purchased items</small></div></div><div class="metric rose"><span class="metric-icon">↗</span><div><strong>{{ insights ? increasedPrices : '—' }}</strong><small>Prices increased</small></div></div><div class="metric green"><span class="metric-icon">↘</span><div><strong>{{ insights ? decreasedPrices : '—' }}</strong><small>Prices decreased</small></div></div></div>
+    <section class="panel" *ngIf="insights && insights.length"><div class="section-title"><div><span class="eyebrow">RECENT COMPARISONS</span><h2>Purchase price comparison</h2><p class="hint">Each pair is scaled to its higher price; amounts are per stock unit, including tax.</p></div></div>
+      <p class="empty" *ngIf="!comparableInsights.length">No comparable previous purchases for the selected items yet.</p>
+      <div class="price-charts"><div class="price-chart" *ngFor="let item of comparableInsights"><strong>{{ item.name }}</strong><small>per {{ item.unit }}</small><div class="bar-label">Previous <span>{{ item.previousCost | currency:'INR':'symbol':'1.2-4' }}</span></div><div class="bar-track"><div class="bar previous" [style.width.%]="barWidth(item.previousCost!, item)"></div></div><div class="bar-label">Latest <span>{{ item.latestCost | currency:'INR':'symbol':'1.2-4' }}</span></div><div class="bar-track"><div class="bar latest" [style.width.%]="barWidth(item.latestCost, item)"></div></div></div></div>
+    </section>
+    <section class="panel"><div class="section-title"><div><span class="eyebrow">PURCHASE COSTS</span><h2>Product price movement</h2><p class="hint">Latest versus previous recorded purchase, by inventory item and unit. Costs include tax.</p></div><label class="search"><span class="sr-only">Search price insights</span><input type="search" placeholder="Search items..." [(ngModel)]="insightSearch"></label></div>
+      <div class="actions"><strong>{{ selectedInsightKeys.size }} selected</strong><button class="outline compact" type="button" (click)="exportSelected('insights')" [disabled]="!selectedInsightKeys.size">Export selected CSV</button></div>
+      <p class="hint" *ngIf="insightsLoading">Loading purchase costs...</p><div class="notice error" role="alert" *ngIf="insightsError">{{ insightsError }} <button class="outline" type="button" (click)="loadInsights()">Retry</button></div>
+      <p class="empty" *ngIf="insights && !filteredInsights.length">No matching purchase cost history.</p>
+      <div class="table-wrap" *ngIf="filteredInsights.length"><table><thead><tr><th><input type="checkbox" aria-label="Select visible price insights" [checked]="allSelected(selectedInsightKeys, visibleInsightKeys)" (change)="selectAll(selectedInsightKeys, visibleInsightKeys, $event)"></th><th>Product</th><th>Previous unit cost</th><th>Latest unit cost</th><th>Change</th><th>Latest document date</th><th>Latest order</th></tr></thead><tbody><tr *ngFor="let item of filteredInsights"><td><input type="checkbox" [attr.aria-label]="'Select price insight ' + item.name" [checked]="selectedInsightKeys.has(insightKey(item))" (change)="selectOne(selectedInsightKeys, insightKey(item), $event)"></td><td><strong>{{ item.name }}</strong><small *ngIf="item.stockDestination === 'main'">Earlier main inventory purchase</small></td><td>{{ item.previousCost == null ? 'No earlier purchase' : (item.previousCost | currency:'INR':'symbol':'1.2-4') }}<small *ngIf="item.previousCost != null">per {{ item.unit }} · {{ item.previousDate }}</small></td><td><strong>{{ item.latestCost | currency:'INR':'symbol':'1.2-4' }}</strong><small>per {{ item.unit }}</small></td><td><span *ngIf="priceChange(item) !== null; else noChange" class="badge" [class.up]="priceChange(item)! > 0" [class.ok]="priceChange(item)! < 0">{{ priceChange(item)! > 0 ? '+' : '' }}{{ priceChange(item) | number:'1.1-1' }}%</span><ng-template #noChange>—</ng-template></td><td>{{ item.latestDate }}</td><td>{{ item.latestOrderNumber }}</td></tr></tbody></table></div>
+    </section>
+  </div>
 </main>

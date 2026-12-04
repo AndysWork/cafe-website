@@ -4,9 +4,11 @@ import { Component, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@an
 import { FormsModule } from '@angular/forms';
 import { Subject, Subscription, distinctUntilChanged, map, takeUntil } from 'rxjs';
 import { OutletService } from '../../services/outlet.service';
+import { downloadFile, toCsv } from '../../utils/file-download';
 import {
   HyperpureApprovalLine, HyperpureDocumentLine, HyperpureHistory, HyperpurePurchase, HyperpurePurchaseService, HyperpureReview,
-  HyperpureHistoryItem, HyperpureReceiptLine, HyperpureStock, HyperpureStockItem, HyperpureTransferRequest
+  HyperpureHistoryItem, HyperpurePriceInsight, HyperpureReceiptLine, HyperpureStock, HyperpureStockItem,
+  HyperpureTransferHistory, HyperpureTransferRequest
 } from '../../services/hyperpure-purchase.service';
 
 interface ReceiptRow {
@@ -15,6 +17,19 @@ interface ReceiptRow {
   inventoryId: string;
   inventoryUnit: string;
   conversion: number | null;
+}
+
+interface BulkResult {
+  id: string;
+  name: string;
+  status: 'not attempted' | 'completed' | 'failed' | 'unknown';
+  message: string;
+}
+
+interface BulkTransferRow extends BulkResult {
+  source: HyperpureStockItem;
+  targetId: string;
+  quantity: number | null;
 }
 
 @Component({
@@ -31,11 +46,13 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   private readonly outletChange$ = new Subject<void>();
   private historyRequest?: Subscription;
   private stockRequest?: Subscription;
+  private insightsRequest?: Subscription;
+  private transfersRequest?: Subscription;
   private generation = 0;
   @ViewChild('fileInput') private fileInput?: ElementRef<HTMLInputElement>;
 
   outletId: string | null = null;
-  activeTab: 'purchases' | 'stock' = 'purchases';
+  activeTab: 'purchases' | 'stock' | 'transfers' | 'insights' = 'purchases';
   file: File | null = null;
   busy: 'preview' | 'confirm' | 'status' | 'recover' | null = null;
   error = '';
@@ -50,6 +67,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   historyError = '';
   deletingId: string | null = null;
   expandedHistoryId: string | null = null;
+  selectedHistoryId: string | null = null;
   stock: HyperpureStock | null = null;
   stockLoading = false;
   stockError = '';
@@ -63,6 +81,26 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   pendingTransfer: HyperpureTransferRequest | null = null;
   transferRetryAllowed = false;
   recoveryBlocked = false;
+  purchaseSearch = '';
+  stockSearch = '';
+  stockFilter: 'all' | 'available' | 'empty' = 'all';
+  uploadOpen = false;
+  insightSearch = '';
+  transferHistory: HyperpureTransferHistory | null = null;
+  transferHistoryLoading = false;
+  transferHistoryError = '';
+  insights: HyperpurePriceInsight[] | null = null;
+  insightsLoading = false;
+  insightsError = '';
+  selectedPurchaseIds = new Set<string>();
+  selectedStockIds = new Set<string>();
+  selectedTransferIds = new Set<string>();
+  selectedInsightKeys = new Set<string>();
+  bulkDeleteBusy = false;
+  bulkDeletionUncertain = false;
+  bulkDeleteResults: BulkResult[] = [];
+  bulkTransferBusy = false;
+  bulkTransferRows: BulkTransferRow[] = [];
 
   ngOnInit(): void {
     this.outlets.selectedOutlet$.pipe(
@@ -71,6 +109,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       takeUntil(this.destroy$)
     ).subscribe(id => {
       const confirming = this.busy === 'confirm';
+      const batchInterrupted = this.bulkDeleteBusy || this.bulkTransferBusy;
       this.generation++;
       this.outletChange$.next();
       this.outletId = id;
@@ -79,6 +118,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.busy = null;
       this.error = confirming
         ? 'The outlet changed during confirmation. Check purchase history for the original outlet before retrying.'
+        : batchInterrupted ? 'The outlet changed during a bulk operation. Check the original outlet for results and recover any pending transfer before retrying.'
         : '';
       this.success = '';
       this.purchase = null;
@@ -91,6 +131,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.historyLoading = false;
       this.deletingId = null;
       this.expandedHistoryId = null;
+      this.selectedHistoryId = null;
       this.stock = null;
       this.stockLoading = false;
       this.stockError = '';
@@ -104,13 +145,116 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.pendingTransfer = null;
       this.transferRetryAllowed = false;
       this.recoveryBlocked = false;
+      this.purchaseSearch = '';
+      this.stockSearch = '';
+      this.stockFilter = 'all';
+      this.uploadOpen = false;
+      this.insightSearch = '';
+      this.transferHistory = null;
+      this.transferHistoryLoading = false;
+      this.transferHistoryError = '';
+      this.insights = null;
+      this.insightsLoading = false;
+      this.insightsError = '';
+      this.selectedPurchaseIds.clear();
+      this.selectedStockIds.clear();
+      this.selectedTransferIds.clear();
+      this.selectedInsightKeys.clear();
+      this.bulkDeleteBusy = false;
+      this.bulkDeletionUncertain = false;
+      this.bulkDeleteResults = [];
+      this.bulkTransferBusy = false;
+      this.bulkTransferRows = [];
       if (id) {
         this.restorePendingTransfer(id);
         this.restorePendingPurchase(id);
         this.loadHistory();
         this.loadStock();
+        if (this.activeTab === 'transfers') this.loadTransferHistory();
+        if (this.activeTab === 'insights') this.loadInsights();
       }
     });
+  }
+
+  setTab(tab: 'purchases' | 'stock' | 'transfers' | 'insights'): void {
+    this.activeTab = tab;
+    if (tab === 'transfers' && !this.transferHistory && !this.transferHistoryLoading) this.loadTransferHistory();
+    if (tab === 'insights' && !this.insights && !this.insightsLoading) this.loadInsights();
+  }
+
+  get filteredPurchases(): HyperpureHistoryItem[] {
+    const term = this.purchaseSearch.trim().toLowerCase();
+    return (this.history?.items ?? []).filter(item =>
+      !term || item.document.orderNumber.toLowerCase().includes(term) ||
+      item.document.lines.some(line => line.description.toLowerCase().includes(term)));
+  }
+
+  get filteredStock(): HyperpureStockItem[] {
+    const term = this.stockSearch.trim().toLowerCase();
+    return (this.stock?.items ?? []).filter(item => item.name.toLowerCase().includes(term) &&
+      (this.stockFilter === 'all' || (this.stockFilter === 'available' ? item.currentStock > 0 : item.currentStock <= 0)));
+  }
+
+  get filteredInsights(): HyperpurePriceInsight[] {
+    const term = this.insightSearch.trim().toLowerCase();
+    return (this.insights ?? []).filter(item => item.name.toLowerCase().includes(term));
+  }
+
+  get stockValue(): number { return (this.stock?.items ?? []).reduce((sum, item) => sum + item.totalValue, 0); }
+  get selectedHistory(): HyperpureHistoryItem | undefined {
+    return this.history?.items.find(item => item.id === this.selectedHistoryId);
+  }
+  get comparableInsights(): HyperpurePriceInsight[] {
+    return this.filteredInsights.filter(item => item.previousCost != null).slice(0, 5);
+  }
+  barWidth(value: number, item: HyperpurePriceInsight): number {
+    const max = Math.max(item.latestCost, item.previousCost ?? 0);
+    return max > 0 ? value / max * 100 : 0;
+  }
+  get inStockCount(): number { return (this.stock?.items ?? []).filter(item => item.currentStock > 0).length; }
+  get increasedPrices(): number { return (this.insights ?? []).filter(i => i.previousCost != null && i.latestCost > i.previousCost).length; }
+  get decreasedPrices(): number { return (this.insights ?? []).filter(i => i.previousCost != null && i.latestCost < i.previousCost).length; }
+
+  priceChange(item: HyperpurePriceInsight): number | null {
+    return item.previousCost == null || item.previousCost === 0 ? null : (item.latestCost - item.previousCost) / item.previousCost * 100;
+  }
+
+  loadInsights(): void {
+    if (!this.outletId) return;
+    this.insightsRequest?.unsubscribe();
+    this.insightsLoading = true;
+    this.insightsError = '';
+    this.insightsRequest = this.api.priceInsights(this.outletId).pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+      next: result => {
+        this.insights = result.items;
+        this.retainSelection(this.selectedInsightKeys, result.items.map(item => this.insightKey(item)));
+        this.insightsLoading = false;
+      },
+      error: error => { this.insightsLoading = false; this.insightsError = this.errorMessage(error, 'Unable to load price insights.'); }
+    });
+  }
+
+  loadTransferHistory(page = 1): void {
+    if (!this.outletId) return;
+    this.transfersRequest?.unsubscribe();
+    this.transferHistoryLoading = true;
+    this.transferHistoryError = '';
+    this.transfersRequest = this.api.transferHistory(this.outletId, page).pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+      next: result => {
+        this.transferHistory = result;
+        this.retainSelection(this.selectedTransferIds, result.items.map(item => item.id));
+        this.transferHistoryLoading = false;
+      },
+      error: error => { this.transferHistoryLoading = false; this.transferHistoryError = this.errorMessage(error, 'Unable to load transfer history.'); }
+    });
+  }
+
+  stockName(id: string): string {
+    return this.stock?.items.find(i => i.id === id)?.name ?? id;
+  }
+
+  targetName(id: string): string {
+    return this.stock?.mainInventoryOptions.find(i => i.id === id)?.name ?? id;
   }
 
   ngOnDestroy(): void {
@@ -213,6 +357,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
         this.success = 'Purchase recorded. Stock and tax-inclusive costs have been updated.';
         this.loadHistory();
         this.loadStock();
+        if (this.insights !== null) this.loadInsights();
       },
       error: error => {
         this.busy = null;
@@ -238,6 +383,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
           this.success = 'This purchase is confirmed. No additional stock was added by checking.';
           this.loadHistory();
           this.loadStock();
+          if (this.insights !== null) this.loadInsights();
         } else {
           this.retryAllowed = true;
           this.error = 'The import is not yet confirmed. You can retry the exact same receipt; do not change it until its outcome is known.';
@@ -256,7 +402,14 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
     this.historyLoading = true;
     this.historyError = '';
     this.historyRequest = this.api.history(this.outletId, page).pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
-      next: history => { this.history = history; this.historyLoading = false; },
+      next: history => {
+        this.history = history;
+        this.bulkDeletionUncertain = false;
+        this.retainSelection(this.selectedPurchaseIds, history.items.map(item => item.id));
+        if (!history.items.some(item => item.id === this.selectedHistoryId))
+          this.selectedHistoryId = this.purchase ? null : history.items[0]?.id ?? null;
+        this.historyLoading = false;
+      },
       error: error => { this.historyLoading = false; this.historyError = this.errorMessage(error, 'Unable to load purchase history.'); }
     });
   }
@@ -270,8 +423,13 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
     return item.document.lines.find(line => line.lineNumber === lineNumber)?.description ?? `Line ${lineNumber}`;
   }
 
+  selectHistory(item: HyperpureHistoryItem): void {
+    this.selectedHistoryId = item.id;
+    this.expandedHistoryId = this.expandedHistoryId === item.id ? null : item.id;
+  }
+
   deletePurchase(item: HyperpureHistoryItem): void {
-    if (!this.outletId || this.deletingId || item.stockDestination !== 'hyperpure') return;
+    if (!this.outletId || this.deletingId || this.bulkDeleteBusy || this.bulkDeletionUncertain || item.stockDestination !== 'hyperpure') return;
     if (!window.confirm(`Delete challan ${item.document.orderNumber}? Its untouched Hyperpure stock will be reversed. You can upload it again afterwards.`)) return;
     this.deletingId = item.id;
     this.historyError = '';
@@ -283,6 +441,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
           this.success = 'Challan deleted and its stock reversed.';
           this.loadHistory(this.history?.page ?? 1);
           this.loadStock();
+          if (this.insights !== null) this.loadInsights();
         },
         error: error => {
           this.deletingId = null;
@@ -298,7 +457,11 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
     this.stockLoading = true;
     this.stockError = '';
     this.stockRequest = this.api.stock(this.outletId).pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
-      next: stock => { this.stock = stock; this.stockLoading = false; },
+      next: stock => {
+        this.stock = stock;
+        this.retainSelection(this.selectedStockIds, stock.items.map(item => item.id));
+        this.stockLoading = false;
+      },
       error: error => { this.stockLoading = false; this.stockError = this.errorMessage(error, 'Unable to load Hyperpure inventory.'); }
     });
   }
@@ -308,17 +471,19 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   }
 
   chooseTransfer(item: HyperpureStockItem): void {
-    if (this.pendingTransfer || this.recoveryBlocked || this.transferBusy) return;
+    if (this.pendingTransfer || this.recoveryBlocked || this.transferBusy || this.bulkTransferBusy) return;
     this.transferSource = item;
     this.transferTarget = '';
     this.transferQuantity = null;
     this.transferNotes = '';
     this.transferError = '';
     this.transferSuccess = '';
+    this.activeTab = 'transfers';
+    if (!this.transferHistory && !this.transferHistoryLoading) this.loadTransferHistory();
   }
 
   transfer(): void {
-    if (!this.outletId || this.transferBusy || this.recoveryBlocked) return;
+    if (!this.outletId || this.transferBusy || this.bulkTransferBusy || this.recoveryBlocked) return;
     if (this.pendingTransfer && !this.transferRetryAllowed) return;
     if (!this.pendingTransfer) {
       const source = this.transferSource;
@@ -329,6 +494,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
         this.transferError = 'Choose a compatible main inventory item and a quantity within available stock.';
         return;
       }
+      if (!window.confirm(`Transfer ${quantity} ${source.unit} of ${source.name} to ${target.name} in main inventory?`)) return;
       const request: HyperpureTransferRequest = {
         idempotencyKey: crypto.randomUUID(), sourceInventoryId: source.id,
         targetInventoryId: target.id, quantity, ...(this.transferNotes.trim() ? { notes: this.transferNotes.trim() } : {})
@@ -349,7 +515,12 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       error: error => {
         this.transferBusy = false;
         if (error instanceof HttpErrorResponse && error.status === 400) {
-          if (this.clearPendingTransfer()) this.transferError = this.errorMessage(error, 'Transfer details are invalid.');
+          const pending = this.pendingTransfer;
+          if (this.clearPendingTransfer()) {
+            this.transferError = this.errorMessage(error, 'Transfer details are invalid.');
+            const row = this.bulkTransferRows.find(item => item.source.id === pending?.sourceInventoryId && item.status === 'unknown');
+            if (row) { row.status = 'failed'; row.message = this.transferError; }
+          }
         } else {
           this.transferError = `${this.errorMessage(error, 'Transfer outcome is unknown.')} Check transfer status before retrying.`;
         }
@@ -358,7 +529,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   }
 
   checkTransferStatus(): void {
-    if (!this.outletId || !this.pendingTransfer || this.transferBusy) return;
+    if (!this.outletId || !this.pendingTransfer || this.transferBusy || this.bulkTransferBusy) return;
     this.transferBusy = true;
     this.transferError = '';
     this.api.transferStatus(this.outletId, this.pendingTransfer.idempotencyKey)
@@ -378,13 +549,17 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
 
   private finishTransfer(message: string): void {
     this.transferBusy = false;
+    const pending = this.pendingTransfer;
     if (!this.clearPendingTransfer()) return;
+    const row = this.bulkTransferRows.find(item => item.source.id === pending?.sourceInventoryId && item.status === 'unknown');
+    if (row) { row.status = 'completed'; row.message = message; this.selectedStockIds.delete(row.id); }
     this.transferSource = null;
     this.transferQuantity = null;
     this.transferTarget = '';
     this.transferNotes = '';
     this.transferSuccess = message;
     this.loadStock();
+    if (this.transferHistory !== null) this.loadTransferHistory();
   }
 
   private clearPendingTransfer(): boolean {
@@ -430,8 +605,217 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
     return `hyperpure.pendingTransfer.${outletId}`;
   }
 
+  toggleSelection(selection: Set<string>, id: string, checked: boolean): void {
+    if (checked) selection.add(id); else selection.delete(id);
+  }
+
+  selectOne(selection: Set<string>, id: string, event: Event): void {
+    if (event.target instanceof HTMLInputElement) this.toggleSelection(selection, id, event.target.checked);
+  }
+
+  selectAll(selection: Set<string>, ids: string[], event: Event): void {
+    if (event.target instanceof HTMLInputElement) this.toggleAll(selection, ids, event.target.checked);
+  }
+
+  get visiblePurchaseIds(): string[] { return this.filteredPurchases.map(item => item.id); }
+  get visibleStockIds(): string[] { return this.filteredStock.map(item => item.id); }
+  get visibleTransferIds(): string[] { return (this.transferHistory?.items ?? []).map(item => item.id); }
+  get visibleInsightKeys(): string[] { return this.filteredInsights.map(item => this.insightKey(item)); }
+
+  toggleAll(selection: Set<string>, ids: string[], checked: boolean): void {
+    ids.forEach(id => this.toggleSelection(selection, id, checked));
+  }
+
+  allSelected(selection: Set<string>, ids: string[]): boolean {
+    return ids.length > 0 && ids.every(id => selection.has(id));
+  }
+
+  private retainSelection(selection: Set<string>, ids: string[]): void {
+    for (const id of selection) if (!ids.includes(id)) selection.delete(id);
+  }
+
+  insightKey(item: HyperpurePriceInsight): string {
+    return JSON.stringify([item.inventoryId, item.stockDestination, item.unit]);
+  }
+
+  startBulkDelete(): void {
+    if (!this.outletId || this.deletingId || this.bulkDeleteBusy || this.bulkDeletionUncertain || this.historyLoading) return;
+    const items = (this.history?.items ?? []).filter(item => this.selectedPurchaseIds.has(item.id));
+    if (!items.length) return;
+    if (!window.confirm(`Delete ${items.length} selected challan(s)? Untouched Hyperpure stock will be reversed. Ineligible challans will be reported individually.`)) return;
+    this.bulkDeleteResults = items.map(item => ({ id: item.id, name: item.document.orderNumber, status: 'not attempted', message: '' }));
+    this.bulkDeleteBusy = true;
+    this.historyError = '';
+    this.runBulkDelete(items, 0, this.outletId, this.generation);
+  }
+
+  private runBulkDelete(items: HyperpureHistoryItem[], index: number, outlet: string, generation: number): void {
+    if (generation !== this.generation) return;
+    if (index >= items.length) {
+      this.bulkDeleteBusy = false;
+      this.bulkDeletionUncertain = true;
+      this.loadHistory(this.history?.page ?? 1);
+      this.loadStock();
+      if (this.insights !== null) this.loadInsights();
+      return;
+    }
+    const item = items[index];
+    const result = this.bulkDeleteResults[index];
+    if (item.stockDestination !== 'hyperpure') {
+      result.status = 'failed';
+      result.message = 'Earlier main inventory imports cannot be deleted here.';
+      this.runBulkDelete(items, index + 1, outlet, generation);
+      return;
+    }
+    this.api.delete(outlet, item.id, item.confirmation.confirmedAt)
+      .pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+        next: () => {
+          result.status = 'completed';
+          result.message = 'Deleted; stock reversed.';
+          this.selectedPurchaseIds.delete(item.id);
+          if (this.purchase?.id === item.id) this.purchase = null;
+          this.runBulkDelete(items, index + 1, outlet, generation);
+        },
+        error: error => {
+          const definitive = error instanceof HttpErrorResponse && [400, 401, 403, 404, 409].includes(error.status);
+          result.status = definitive ? 'failed' : 'unknown';
+          result.message = this.errorMessage(error, definitive ? 'Deletion was rejected.' : 'Outcome unknown. Check purchase history before retrying.');
+          if (definitive) {
+            this.runBulkDelete(items, index + 1, outlet, generation);
+          } else {
+            this.bulkDeleteBusy = false;
+            this.historyError = 'Bulk deletion stopped because an outcome is unknown. Remaining challans were not attempted. Refresh and verify before retrying.';
+            this.loadStock();
+            if (this.insights !== null) this.loadInsights();
+          }
+        }
+      });
+  }
+
+  prepareBulkTransfers(): void {
+    if (this.bulkTransferBusy || this.transferBusy || this.pendingTransfer || this.recoveryBlocked) return;
+    this.bulkTransferRows = (this.stock?.items ?? []).filter(item => this.selectedStockIds.has(item.id)).map(item => ({
+      id: item.id, name: item.name, source: item, targetId: '', quantity: null, status: 'not attempted', message: ''
+    }));
+    if (!this.bulkTransferRows.length) return;
+    this.activeTab = 'transfers';
+    this.transferError = '';
+    this.transferSuccess = '';
+    if (!this.transferHistory && !this.transferHistoryLoading) this.loadTransferHistory();
+  }
+
+  startBulkTransfer(): void {
+    if (!this.outletId || this.transferBusy || this.bulkTransferBusy || this.pendingTransfer || this.recoveryBlocked || !this.bulkTransferRows.length) return;
+    const remaining = this.bulkTransferRows.filter(row => row.status !== 'completed' && row.status !== 'unknown');
+    if (!remaining.length) return;
+    if (!window.confirm(`Transfer valid rows from ${remaining.length} selected item(s) to main inventory? Invalid rows will be skipped and reported. Each transfer is committed separately.`)) return;
+    this.bulkTransferBusy = true;
+    this.transferError = '';
+    this.transferSuccess = '';
+    remaining.forEach(row => { row.status = 'not attempted'; row.message = ''; });
+    this.runBulkTransfer(0, this.outletId, this.generation);
+  }
+
+  private runBulkTransfer(index: number, outlet: string, generation: number): void {
+    if (generation !== this.generation) return;
+    if (index >= this.bulkTransferRows.length) {
+      this.bulkTransferBusy = false;
+      this.loadStock();
+      if (this.transferHistory !== null) this.loadTransferHistory();
+      return;
+    }
+    const row = this.bulkTransferRows[index];
+    if (row.status !== 'not attempted') {
+      this.runBulkTransfer(index + 1, outlet, generation);
+      return;
+    }
+    const current = this.stock?.items.find(item => item.id === row.id);
+    const target = this.compatibleTargets(row.source).find(item => item.id === row.targetId);
+    if (!current || !target || current.unit !== row.source.unit || row.quantity === null || !Number.isFinite(row.quantity) || row.quantity <= 0 ||
+        row.quantity > current.currentStock || row.quantity > 1_000_000_000) {
+      row.status = 'failed';
+      row.message = 'Choose a compatible target and a positive quantity within available stock.';
+      this.runBulkTransfer(index + 1, outlet, generation);
+      return;
+    }
+    const request: HyperpureTransferRequest = {
+      idempotencyKey: crypto.randomUUID(), sourceInventoryId: row.id, targetInventoryId: row.targetId, quantity: row.quantity
+    };
+    try {
+      sessionStorage.setItem(this.transferStorageKey(outlet), JSON.stringify(request));
+    } catch {
+      this.bulkTransferBusy = false;
+      row.status = 'failed';
+      row.message = 'Cannot save recovery information. This and remaining transfers were not sent.';
+      return;
+    }
+    this.pendingTransfer = request;
+    this.api.transfer(outlet, request).pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+      next: () => {
+        if (!this.clearPendingTransfer()) { row.status = 'unknown'; row.message = this.transferError; this.bulkTransferBusy = false; return; }
+        row.status = 'completed';
+        row.message = 'Transferred.';
+        this.selectedStockIds.delete(row.id);
+        this.runBulkTransfer(index + 1, outlet, generation);
+      },
+      error: error => {
+        const message = this.errorMessage(error, 'Transfer failed.');
+        const definitive = error instanceof HttpErrorResponse &&
+          ([400, 401, 403, 404].includes(error.status) ||
+            (error.status === 409 && !/transfer key/i.test(message)));
+        if (definitive && this.clearPendingTransfer()) {
+          row.status = 'failed';
+          row.message = message;
+          this.runBulkTransfer(index + 1, outlet, generation);
+        } else {
+          row.status = 'unknown';
+          row.message = `${message} Check transfer status before retrying.`;
+          this.transferError = 'Bulk transfer stopped. Remaining items were not attempted. Check the pending transfer status before continuing.';
+          this.bulkTransferBusy = false;
+          this.loadStock();
+          if (this.transferHistory !== null) this.loadTransferHistory();
+        }
+      }
+    });
+  }
+
+  exportSelected(kind: 'purchases' | 'stock' | 'transfers' | 'insights'): void {
+    let headers: string[];
+    let rows: (string | number)[][];
+    if (kind === 'purchases') {
+      headers = ['Order', 'Document date', 'File', 'Items', 'Received total', 'Stock destination'];
+      rows = (this.history?.items ?? []).filter(item => this.selectedPurchaseIds.has(item.id)).map(item =>
+        [item.document.orderNumber, item.document.invoiceDate, item.fileName, item.document.lines.length, item.confirmation.receivedTotal, item.stockDestination]);
+    } else if (kind === 'stock') {
+      headers = ['Item', 'Unit', 'Available', 'Average cost including tax', 'Stock value'];
+      rows = (this.stock?.items ?? []).filter(item => this.selectedStockIds.has(item.id)).map(item =>
+        [item.name, item.unit, item.currentStock, item.costPerUnit, item.totalValue]);
+    } else if (kind === 'transfers') {
+      headers = ['Source', 'Destination', 'Quantity', 'Unit', 'Total cost', 'Date', 'Performed by'];
+      rows = (this.transferHistory?.items ?? []).filter(item => this.selectedTransferIds.has(item.id)).map(item =>
+        [this.stockName(item.sourceInventoryId), this.targetName(item.targetInventoryId), item.quantity, item.unit, item.totalCost, item.createdAt, item.performedBy]);
+    } else {
+      headers = ['Item', 'Stock destination', 'Unit', 'Previous cost', 'Previous date', 'Latest cost', 'Latest date', 'Latest order'];
+      rows = (this.insights ?? []).filter(item => this.selectedInsightKeys.has(this.insightKey(item))).map(item =>
+        [item.name, item.stockDestination, item.unit, item.previousCost ?? '', item.previousDate ?? '', item.latestCost, item.latestDate, item.latestOrderNumber]);
+    }
+    if (!rows.length) return;
+    const safeRows = rows.map(row => row.map(value => {
+      if (typeof value !== 'string') return value;
+      const safe = /^[\s\u0000-\u001f]*[=+\-@]/.test(value) || /^[\t\r\n]/.test(value) ? `'${value}` : value;
+      return safe.replace(/"/g, '""');
+    }));
+    try {
+      downloadFile('\ufeff' + toCsv(headers, safeRows), `hyperpure-${kind}.csv`, 'text/csv;charset=utf-8;');
+    } catch {
+      this.error = 'Could not export the selected records. Check browser download permissions and try again.';
+    }
+  }
+
   private installPurchase(purchase: HyperpurePurchase): void {
     this.purchase = purchase;
+    this.expandedHistoryId = null;
+    this.selectedHistoryId = null;
     this.rows = purchase.document.lines.flatMap(source => {
       const suggestion = purchase.approval?.lines.find(line => line.lineNumber === source.lineNumber);
       return suggestion ? [{

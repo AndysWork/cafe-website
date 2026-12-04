@@ -268,6 +268,30 @@ public sealed class HyperpurePurchasePersistenceTests : IAsyncLifetime
     }
 
     [LocalHyperpureMongoFact]
+    public async Task PriceInsightsAndTransferHistoryAreOutletScoped()
+    {
+        var first = await Preview();
+        await _service.ConfirmAsync(first.Id, Outlet, "actor", new(), default);
+        var secondText = CleanText.Replace("TEST-ORDER-001", "TEST-ORDER-002")
+            .Replace("01 Dec 2026", "02 Dec 2026");
+        var second = await _service.PreviewAsync(Pdf(secondText), Outlet, "actor", default);
+        await _service.ConfirmAsync(second.Id, Outlet, "actor", new(), default);
+        var insights = await _service.PriceInsightsAsync(Outlet, default);
+        var flour = Assert.Single(insights.Items, i => i.Unit == "kg");
+        Assert.Equal(100.8m, flour.LatestCost);
+        Assert.Equal(100.8m, flour.PreviousCost);
+        Assert.Equal("TEST-ORDER-002", flour.LatestOrderNumber);
+        Assert.Empty((await _service.PriceInsightsAsync(OtherOutlet, default)).Items);
+        var source = (await _service.StockAsync(Outlet, default)).Items.Single(i => i.Unit == "kg");
+        await _service.TransferAsync(new(Guid.NewGuid().ToString(), source.Id, MainId, 0.5m), Outlet, "actor", default);
+        var transfers = await _service.TransferHistoryAsync(Outlet, 1, 20, default);
+        Assert.Equal(1, transfers.Total);
+        Assert.Equal(0.5m, Assert.Single(transfers.Items).Quantity);
+        Assert.Empty((await _service.TransferHistoryAsync(OtherOutlet, 1, 20, default)).Items);
+        await Assert.ThrowsAsync<ArgumentException>(() => _service.TransferHistoryAsync(Outlet, 0, 20, default));
+    }
+
+    [LocalHyperpureMongoFact]
     public async Task ApprovalFailureRollsBackStockClaimsMappingsAndAudit()
     {
         var preview = await Preview();

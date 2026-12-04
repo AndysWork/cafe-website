@@ -55,6 +55,28 @@ public class HyperpurePurchaseTests
     }
 
     [Fact]
+    public void PriceInsights_CompareDistinctPurchasesByDocumentDateAndKeepUnitsSeparate()
+    {
+        var doc = HyperpurePdfParser.ParseText(Text, 2);
+        HyperpurePurchaseHistoryItem Purchase(string id, string date, decimal cost, string unit = "kg", string destination = "hyperpure") =>
+            new(id, Outlet, "confirmed", "test.pdf", id, doc with { InvoiceDate = date, OrderNumber = id },
+                new("actor", DateTimeOffset.Parse("2026-12-01T00:00:00Z"), cost,
+                    [new(1, InventoryId, unit, 4, .5m, 2, cost, cost / 2, null, null)]), destination);
+        var result = HyperpurePurchaseService.BuildPriceInsights([
+            Purchase("new", "2026-12-01", 220), Purchase("old", "2026-11-01", 200),
+            Purchase("different-unit", "2026-12-02", 300, "pc"),
+            Purchase("legacy", "2026-12-03", 400, "kg", "main")
+        ]);
+        var comparison = Assert.Single(result.Items, i => i.Unit == "kg" && i.StockDestination == "hyperpure");
+        Assert.Equal(110m, comparison.LatestCost);
+        Assert.Equal(100m, comparison.PreviousCost);
+        Assert.Equal("new", comparison.LatestOrderNumber);
+        Assert.Equal("old", comparison.PreviousOrderNumber);
+        Assert.Null(Assert.Single(result.Items, i => i.Unit == "pc").PreviousCost);
+        Assert.Null(Assert.Single(result.Items, i => i.StockDestination == "main").PreviousCost);
+    }
+
+    [Fact]
     public void Parser_ReconcilesWrappedDecimalDigitInTotals()
     {
         var text = Text.Replace("Total 409.04 21.04 388 19.4 407.4",

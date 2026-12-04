@@ -85,6 +85,16 @@ GET {{baseUrl}}/inventory/hyperpure/stock
 Authorization: Bearer {{token}}
 X-Outlet-Id: {{outletId}}
 
+### Latest and previous recorded purchase costs per inventory item and unit, including tax.
+GET {{baseUrl}}/inventory/hyperpure/price-insights
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+
+### Completed transfers for the selected outlet, newest first.
+GET {{baseUrl}}/inventory/hyperpure/transfers?page=1&pageSize=20
+Authorization: Bearer {{token}}
+X-Outlet-Id: {{outletId}}
+
 ### Persist a NEW client UUID and the complete request BEFORE submitting.
 ### Source and target MUST have exactly matching units. No transfer conversion is inferred.
 ### FIFO source batches, inclusive cost, expiry, destination batches and both audits commit atomically.

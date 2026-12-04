@@ -128,6 +128,24 @@ export interface HyperpureTransfer {
   createdAt: string;
   lines: { sourceBatchId: string; targetBatchId: string; quantity: number; costPerUnit: number; totalCost: number }[];
 }
+export interface HyperpureTransferHistory {
+  items: HyperpureTransfer[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+export interface HyperpurePriceInsight {
+  inventoryId: string;
+  stockDestination: string;
+  name: string;
+  unit: string;
+  latestDate: string;
+  latestOrderNumber: string;
+  latestCost: number;
+  previousDate?: string | null;
+  previousOrderNumber?: string | null;
+  previousCost?: number | null;
+}
 export interface HyperpureHistoryItem {
   id: string;
   fileName: string;
@@ -181,6 +199,14 @@ export class HyperpurePurchaseService {
 
   transferStatus(outletId: string, idempotencyKey: string): Observable<HyperpureTransfer> {
     return this.http.get<HyperpureTransfer>(`${this.url}/transfers/${encodeURIComponent(idempotencyKey)}`, this.options(outletId));
+  }
+
+  transferHistory(outletId: string, page: number): Observable<HyperpureTransferHistory> {
+    return this.http.get<HyperpureTransferHistory>(`${this.url}/transfers?page=${page}&pageSize=20`, this.options(outletId));
+  }
+
+  priceInsights(outletId: string): Observable<{ items: HyperpurePriceInsight[] }> {
+    return this.http.get<{ items: HyperpurePriceInsight[] }>(`${this.url}/price-insights`, this.options(outletId));
   }
 
   private options(outletId: string): { headers: HttpHeaders } {

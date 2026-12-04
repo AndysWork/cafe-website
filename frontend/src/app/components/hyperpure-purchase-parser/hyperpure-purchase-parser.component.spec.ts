@@ -3,7 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ReplaySubject, Subject, of, throwError } from 'rxjs';
 import { Outlet } from '../../models/outlet.model';
 import { OutletService } from '../../services/outlet.service';
-import { HyperpurePurchase, HyperpurePurchaseService, HyperpureStock } from '../../services/hyperpure-purchase.service';
+import { HyperpurePurchase, HyperpurePurchaseService, HyperpureStock, HyperpureTransfer } from '../../services/hyperpure-purchase.service';
 import { HyperpurePurchaseParserComponent } from './hyperpure-purchase-parser.component';
 
 describe('HyperpurePurchaseParserComponent', () => {
@@ -36,6 +36,11 @@ describe('HyperpurePurchaseParserComponent', () => {
       totalValue: 500, batches: [] }],
     mainInventoryOptions: [{ id: 'target', name: 'Flour', unit: 'kg' }, { id: 'pieces', name: 'Flour pack', unit: 'pc' }]
   };
+  const transferReceipt: HyperpureTransfer = {
+    id: 'receipt', idempotencyKey: 'key', outletId: 'one', sourceInventoryId: 'source',
+    targetInventoryId: 'target', quantity: 1, unit: 'kg', totalCost: 100,
+    performedBy: 'admin', createdAt: '2026-12-01T00:00:00Z', lines: []
+  };
 
   beforeEach(async () => {
     outlets = new ReplaySubject<Outlet | null>(1);
@@ -45,10 +50,12 @@ describe('HyperpurePurchaseParserComponent', () => {
     sessionStorage.removeItem('hyperpure.pendingPurchase.one');
     sessionStorage.removeItem('hyperpure.pendingPurchase.two');
     api = jasmine.createSpyObj<HyperpurePurchaseService>('HyperpurePurchaseService',
-      ['preview', 'get', 'confirm', 'history', 'delete', 'stock', 'transfer', 'transferStatus']);
+      ['preview', 'get', 'confirm', 'history', 'delete', 'stock', 'transfer', 'transferStatus', 'transferHistory', 'priceInsights']);
     api.preview.and.returnValue(of(purchase));
     api.history.and.returnValue(of({ items: [], total: 0, page: 1, pageSize: 20 }));
     api.stock.and.returnValue(of(stock));
+    api.transferHistory.and.returnValue(of({ items: [], total: 0, page: 1, pageSize: 20 }));
+    api.priceInsights.and.returnValue(of({ items: [] }));
     await TestBed.configureTestingModule({
       imports: [HyperpurePurchaseParserComponent],
       providers: [
@@ -205,6 +212,7 @@ describe('HyperpurePurchaseParserComponent', () => {
   });
 
   it('only offers matching units and saves the transfer key before sending', () => {
+    spyOn(window, 'confirm').and.returnValue(true);
     const component = fixture.componentInstance;
     component.chooseTransfer(stock.items[0]);
     expect(component.compatibleTargets(stock.items[0]).map(item => item.id)).toEqual(['target']);
@@ -220,6 +228,7 @@ describe('HyperpurePurchaseParserComponent', () => {
   });
 
   it('restores an uncertain transfer after reload and retries the identical request only after status check', () => {
+    spyOn(window, 'confirm').and.returnValue(true);
     const component = fixture.componentInstance;
     component.chooseTransfer(stock.items[0]);
     component.transferTarget = 'target';
@@ -238,5 +247,198 @@ describe('HyperpurePurchaseParserComponent', () => {
     fixture.componentInstance.transfer();
     expect(api.transfer).toHaveBeenCalledTimes(2);
     expect(api.transfer.calls.mostRecent().args[1]).toEqual(request);
+  });
+
+  it('loads real price insights and calculates price changes without inventing comparisons', () => {
+    api.priceInsights.and.returnValue(of({ items: [
+      { inventoryId: 'item', stockDestination: 'hyperpure', name: 'Flour', unit: 'kg',
+        latestDate: '2026-12-01', latestOrderNumber: 'NEW', latestCost: 110,
+        previousDate: '2026-11-01', previousOrderNumber: 'OLD', previousCost: 100 },
+      { inventoryId: 'other', stockDestination: 'hyperpure', name: 'Butter', unit: 'kg',
+        latestDate: '2026-12-01', latestOrderNumber: 'NEW', latestCost: 50,
+        previousDate: null, previousOrderNumber: null, previousCost: null }
+    ] }));
+    const component = fixture.componentInstance;
+    component.setTab('insights');
+    expect(api.priceInsights).toHaveBeenCalledOnceWith('one');
+    expect(component.priceChange(component.insights![0])).toBe(10);
+    expect(component.priceChange(component.insights![1])).toBeNull();
+    component.insightSearch = 'butter';
+    expect(component.filteredInsights.length).toBe(1);
+  });
+
+  it('renders a first purchase without a comparison when the API omits null fields', () => {
+    api.priceInsights.and.returnValue(of({ items: [{
+      inventoryId: 'item', stockDestination: 'hyperpure', name: 'Flour', unit: 'kg',
+      latestDate: '2026-12-01', latestOrderNumber: 'NEW', latestCost: 110
+    }] }));
+    const component = fixture.componentInstance;
+    component.setTab('insights');
+    fixture.detectChanges();
+    expect(component.comparableInsights.length).toBe(0);
+    expect(component.priceChange(component.insights![0])).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('No earlier purchase');
+    expect(fixture.nativeElement.textContent).not.toContain('NaN');
+  });
+
+  it('shows the first purchase in the details panel and lets the user expand its items', () => {
+    const item = { id: 'preview', fileName: 'purchase.pdf', document: purchase.document,
+      confirmation: { confirmedBy: 'admin', confirmedAt: '2026-12-01T00:00:00Z', receivedTotal: 105, lines: [] },
+      stockDestination: 'hyperpure' as const };
+    api.history.and.returnValue(of({ items: [item], total: 1, page: 1, pageSize: 20 }));
+    fixture.componentInstance.loadHistory();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.selectedHistory?.id).toBe(item.id);
+    expect(fixture.nativeElement.querySelector('.side-panel').textContent).toContain('Flour 500 g');
+    fixture.componentInstance.selectHistory(item);
+    expect(fixture.componentInstance.expandedHistoryId).toBe(item.id);
+  });
+
+  it('filters stock by availability and selects it from the transfers tab without moving stock', () => {
+    const component = fixture.componentInstance;
+    component.stock = { ...stock, items: [...stock.items, { ...stock.items[0], id: 'empty', currentStock: 0 }] };
+    component.stockFilter = 'available';
+    expect(component.filteredStock.map(item => item.id)).toEqual(['source']);
+    component.stockFilter = 'empty';
+    expect(component.filteredStock.map(item => item.id)).toEqual(['empty']);
+    component.setTab('transfers');
+    fixture.detectChanges();
+    const select = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+      .find(button => button.textContent?.trim() === 'Select')!;
+    select.click();
+    fixture.detectChanges();
+    expect(component.transferSource?.id).toBe('source');
+    expect(api.transfer).not.toHaveBeenCalled();
+  });
+
+  it('bulk deletes eligible challans and reports rejected or legacy records individually', () => {
+    const component = fixture.componentInstance;
+    const base = { fileName: 'purchase.pdf', document: purchase.document,
+      confirmation: { confirmedBy: 'admin', confirmedAt: '2026-12-01T00:00:00Z', receivedTotal: 105, lines: [] },
+      stockDestination: 'hyperpure' as const };
+    const items = [{ ...base, id: 'first' }, { ...base, id: 'second' },
+      { ...base, id: 'legacy', stockDestination: 'main' as const }];
+    component.history = { items, total: 3, page: 1, pageSize: 20 };
+    items.forEach(item => component.selectedPurchaseIds.add(item.id));
+    spyOn(window, 'confirm').and.returnValue(true);
+    api.delete.and.callFake((_, id) => id === 'second'
+      ? throwError(() => new HttpErrorResponse({ status: 409, error: { error: 'Stock has been used' } }))
+      : of(void 0));
+    component.startBulkDelete();
+    expect(api.delete).toHaveBeenCalledTimes(2);
+    expect(component.bulkDeleteResults.map(result => result.status)).toEqual(['completed', 'failed', 'failed']);
+    expect(component.bulkDeleteResults[1].message).toContain('Stock has been used');
+    expect(component.bulkDeleteResults[2].message).toContain('main inventory');
+  });
+
+  it('stops bulk deletion after an unknown outcome and leaves later items unattempted', () => {
+    const component = fixture.componentInstance;
+    const base = { fileName: 'purchase.pdf', document: purchase.document,
+      confirmation: { confirmedBy: 'admin', confirmedAt: '2026-12-01T00:00:00Z', receivedTotal: 105, lines: [] },
+      stockDestination: 'hyperpure' as const };
+    component.history = { items: [{ ...base, id: 'first' }, { ...base, id: 'second' }], total: 2, page: 1, pageSize: 20 };
+    component.selectedPurchaseIds.add('first');
+    component.selectedPurchaseIds.add('second');
+    spyOn(window, 'confirm').and.returnValue(true);
+    api.delete.and.returnValue(throwError(() => new HttpErrorResponse({ status: 0 })));
+    component.startBulkDelete();
+    expect(api.delete).toHaveBeenCalledTimes(1);
+    expect(component.bulkDeleteResults.map(result => result.status)).toEqual(['unknown', 'not attempted']);
+    expect(component.historyError).toContain('unknown');
+  });
+
+  it('transfers valid bulk rows, reports failures and never resends completed rows', () => {
+    const component = fixture.componentInstance;
+    const items = [stock.items[0], { ...stock.items[0], id: 'second', name: 'Butter' },
+      { ...stock.items[0], id: 'third', name: 'Sugar' }];
+    component.stock = { ...stock, items };
+    items.forEach(item => component.selectedStockIds.add(item.id));
+    component.prepareBulkTransfers();
+    component.bulkTransferRows.forEach(row => { row.targetId = 'target'; row.quantity = 1; });
+    component.bulkTransferRows[2].quantity = 0;
+    spyOn(window, 'confirm').and.returnValue(true);
+    api.transfer.and.callFake((_, request) => request.sourceInventoryId === 'second'
+      ? throwError(() => new HttpErrorResponse({ status: 409, error: { error: 'Insufficient Hyperpure stock.' } }))
+      : of(transferReceipt));
+    component.startBulkTransfer();
+    expect(component.bulkTransferRows.map(row => row.status)).toEqual(['completed', 'failed', 'failed']);
+    expect(api.transfer).toHaveBeenCalledTimes(2);
+    component.startBulkTransfer();
+    expect(api.transfer.calls.allArgs().filter(args => args[1].sourceInventoryId === 'source').length).toBe(1);
+  });
+
+  it('stops a bulk transfer on an unknown result and recovers using the persisted key', () => {
+    const component = fixture.componentInstance;
+    component.stock = { ...stock, items: [stock.items[0], { ...stock.items[0], id: 'second', name: 'Butter' }] };
+    api.stock.and.returnValue(of(component.stock));
+    component.selectedStockIds.add('source');
+    component.selectedStockIds.add('second');
+    component.prepareBulkTransfers();
+    component.bulkTransferRows.forEach(row => { row.targetId = 'target'; row.quantity = 1; });
+    spyOn(window, 'confirm').and.returnValue(true);
+    api.transfer.and.callFake((_, request) => {
+      expect(JSON.parse(sessionStorage.getItem('hyperpure.pendingTransfer.one')!)).toEqual(request);
+      return throwError(() => new HttpErrorResponse({ status: 503 }));
+    });
+    component.startBulkTransfer();
+    expect(api.transfer).toHaveBeenCalledTimes(1);
+    expect(component.bulkTransferRows.map(row => row.status)).toEqual(['unknown', 'not attempted']);
+    const request = component.pendingTransfer!;
+    api.transferStatus.and.returnValue(of(transferReceipt));
+    component.checkTransferStatus();
+    expect(api.transferStatus).toHaveBeenCalledOnceWith('one', request.idempotencyKey);
+    expect(component.bulkTransferRows[0].status).toBe('completed');
+    api.transfer.and.returnValue(of(transferReceipt));
+    component.startBulkTransfer();
+    expect(api.transfer.calls.mostRecent().args[1].sourceInventoryId).toBe('second');
+    expect(api.transfer.calls.allArgs().filter(args => args[1].sourceInventoryId === 'source').length).toBe(1);
+  });
+
+  it('does not continue a bulk transfer after an outlet change and retains the in-flight request', () => {
+    const component = fixture.componentInstance;
+    component.stock = { ...stock, items: [stock.items[0], { ...stock.items[0], id: 'second', name: 'Butter' }] };
+    component.selectedStockIds.add('source');
+    component.selectedStockIds.add('second');
+    component.prepareBulkTransfers();
+    component.bulkTransferRows.forEach(row => { row.targetId = 'target'; row.quantity = 1; });
+    spyOn(window, 'confirm').and.returnValue(true);
+    const pending = new Subject<HyperpureTransfer>();
+    api.transfer.and.returnValue(pending);
+    component.startBulkTransfer();
+    const request = api.transfer.calls.mostRecent().args[1];
+    outlets.next({ ...outlet, id: 'two' });
+    pending.next(transferReceipt);
+    expect(api.transfer).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(sessionStorage.getItem('hyperpure.pendingTransfer.one')!)).toEqual(request);
+    outlets.next(outlet);
+    expect(component.pendingTransfer).toEqual(request);
+  });
+
+  it('exports selected stock as escaped CSV with spreadsheet formulas neutralized', async () => {
+    const component = fixture.componentInstance;
+    component.stock = { ...stock, items: [
+      { ...stock.items[0], name: '=Danger,"quoted"' },
+      { ...stock.items[0], id: 'other', name: 'Not selected' }
+    ] };
+    component.selectedStockIds.add('source');
+    let exported: Blob | undefined;
+    spyOn(URL, 'createObjectURL').and.callFake(value => { exported = value as Blob; return 'blob:test'; });
+    spyOn(URL, 'revokeObjectURL');
+    spyOn(HTMLAnchorElement.prototype, 'click');
+    component.exportSelected('stock');
+    const csv = await exported!.text();
+    expect(csv).toContain(`"'=Danger,""quoted"""`);
+    expect(csv).not.toContain('Not selected');
+  });
+
+  it('does not send a transfer if confirmation is cancelled', () => {
+    spyOn(window, 'confirm').and.returnValue(false);
+    const component = fixture.componentInstance;
+    component.chooseTransfer(stock.items[0]);
+    component.transferTarget = 'target';
+    component.transferQuantity = 2;
+    component.transfer();
+    expect(api.transfer).not.toHaveBeenCalled();
+    expect(component.pendingTransfer).toBeNull();
   });
 });

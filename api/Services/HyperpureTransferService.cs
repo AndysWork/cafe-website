@@ -8,6 +8,17 @@ namespace Cafe.Api.Services;
 
 public sealed partial class HyperpurePurchaseService
 {
+    public async Task<HyperpureTransferHistoryResponse> TransferHistoryAsync(string outletId, int page, int pageSize, CancellationToken ct)
+    {
+        if (page is < 1 or > 10000 || pageSize is < 1 or > 50)
+            throw new ArgumentException("Page must be 1–10000 and pageSize 1–50.");
+        var filter = Builders<HyperpureTransfer>.Filter.Eq(t => t.Receipt.OutletId, outletId);
+        var total = await _transfers.CountDocumentsAsync(filter, cancellationToken: ct);
+        var transfers = await _transfers.Find(filter).SortByDescending(t => t.Receipt.CreatedAt)
+            .ThenByDescending(t => t.Id).Skip((page - 1) * pageSize).Limit(pageSize).ToListAsync(ct);
+        return new(transfers.Select(t => t.Receipt).ToList(), total, page, pageSize);
+    }
+
     public async Task<HyperpureStockResponse> StockAsync(string outletId, CancellationToken ct)
     {
         var items = await _inventory.Find(i => i.OutletId == outletId && i.IsActive).ToListAsync(ct);

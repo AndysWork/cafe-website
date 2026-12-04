@@ -82,6 +82,17 @@ public sealed record HyperpureTransferResponse(string Id, string IdempotencyKey,
 public sealed record HyperpureTransferLine(string SourceBatchId, string TargetBatchId, decimal Quantity,
     decimal CostPerUnit, decimal TotalCost);
 
+/// <summary>Completed transfers for the selected outlet, newest first.</summary>
+public sealed record HyperpureTransferHistoryResponse(List<HyperpureTransferResponse> Items, long Total, int Page, int PageSize);
+
+/// <summary>Actual unit costs from the latest two distinct purchases of an item.</summary>
+public sealed record HyperpurePriceInsight(string InventoryId, string StockDestination, string Name, string Unit,
+    string LatestDate, string LatestOrderNumber, decimal LatestCost, string? PreviousDate,
+    string? PreviousOrderNumber, decimal? PreviousCost);
+
+/// <summary>Purchase cost comparisons for the selected outlet.</summary>
+public sealed record HyperpurePriceInsightsResponse(List<HyperpurePriceInsight> Items);
+
 public sealed class HyperpureMapping
 {
     [BsonId] public string Id { get; set; } = "";

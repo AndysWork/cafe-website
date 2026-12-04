@@ -17,6 +17,8 @@ public interface IHyperpurePurchaseService
     Task<HyperpureStockResponse> StockAsync(string outletId, CancellationToken ct);
     Task<HyperpureTransferResponse> TransferAsync(CreateHyperpureTransferRequest request, string outletId, string userId, CancellationToken ct);
     Task<HyperpureTransferResponse?> GetTransferAsync(string key, string outletId, CancellationToken ct);
+    Task<HyperpureTransferHistoryResponse> TransferHistoryAsync(string outletId, int page, int pageSize, CancellationToken ct);
+    Task<HyperpurePriceInsightsResponse> PriceInsightsAsync(string outletId, CancellationToken ct);
 }
 
 public sealed class HyperpureConflictException(string message) : Exception(message);
