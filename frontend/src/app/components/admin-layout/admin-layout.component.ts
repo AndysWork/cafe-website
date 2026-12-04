@@ -306,6 +306,11 @@ export class AdminLayoutComponent implements OnDestroy {
           route: '/admin/zomato-sales-payout-parser'
         },
         {
+          icon: '📦',
+          label: 'Hyperpure Purchase Parser',
+          route: '/admin/hyperpure-purchase-parser'
+        },
+        {
           icon: '🍽️',
           label: 'Dine-In Sales & Audit',
           route: '/admin/dine-in-report'

@@ -54,6 +54,7 @@ describe('AdminLayoutComponent multi-role navigation', () => {
     expect(links()).not.toContain('/cart');
     expect(links()).not.toContain('/orders');
     expect(links()).toContain('/staff/cashier');
+    expect(links()).toContain('/admin/hyperpure-purchase-parser');
   });
 
   it('opens Workspaces in the mobile menu and reacts to role changes', () => {

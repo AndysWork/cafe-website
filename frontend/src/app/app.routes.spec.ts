@@ -10,6 +10,12 @@ import { AuthStore } from './store/auth.store';
 class RouteStubComponent {}
 
 describe('customer route access', () => {
+  it('places the Hyperpure parser under the admin-guarded layout', () => {
+    const admin = routes.find(route => route.path === 'admin');
+    expect(admin?.canActivate?.length).toBeGreaterThan(0);
+    expect(admin?.children?.find(route => route.path === 'hyperpure-purchase-parser')?.loadComponent).toBeDefined();
+  });
+
   it('keeps menu, cart and reservations public and requires sign-in for checkout', () => {
     for (const path of ['menu', 'cart', 'reservations']) {
       expect(routes.find(route => route.path === path)?.canActivate).toBeUndefined();

@@ -51,6 +51,7 @@ var host = new HostBuilder()
         s.AddSingleton<IRecipeSopService, RecipeSopService>();
         s.AddHttpClient<IAiRecipeSopGenerator, OpenAiRecipeGenerator>(client => client.Timeout = TimeSpan.FromSeconds(90));
         s.AddSingleton<IInventoryRepository>(sp => sp.GetRequiredService<MongoService>());
+        s.AddSingleton<IHyperpurePurchaseService, HyperpurePurchaseService>();
         s.AddSingleton<IStaffRepository>(sp => sp.GetRequiredService<MongoService>());
         s.AddSingleton<IOutletRepository>(sp => sp.GetRequiredService<MongoService>());
         s.AddSingleton<IOperationsRepository>(sp => sp.GetRequiredService<MongoService>());

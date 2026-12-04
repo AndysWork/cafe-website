@@ -156,6 +156,7 @@ is applied, some reports that read stored totals directly can differ from the up
 | 33 | **Frozen Items** | Track frozen inventory (packets, weights, per-piece pricing), Excel upload, sync to main inventory |
 | 34 | **Auto Reorder** | Generate purchase orders automatically when stock falls below the reorder threshold |
 | 35 | **Purchase Orders** | Review generated orders and update their status; supplier names are free text, with no supplier directory or full procurement workflow |
+| — | **Hyperpure Purchase Parser** | Review text-based Hyperpure delivery PDFs, maintain separate supplier stock and transfer it to main inventory |
 
 #### Staff & HR Management
 | # | Feature | Description |
@@ -396,6 +397,9 @@ Dine-in orders have zero platform charge, including generic order creation, Admi
 4. **Define Recipe** → Tools → Price Calculator → Select menu item → Add ingredients with quantities → Save recipe
 5. **Auto Reorder Setup** → Operations → Auto Reorder → Items below reorder level auto-generate purchase orders
 6. **Review Alerts** → Inventory → "Alerts" tab → Resolve low stock / expiring alerts
+7. **Hyperpure Purchase Parser** → Tools → Select an outlet and upload a text-based Hyperpure delivery PDF (up to 5 MB and 10 pages). The upload assumes the full quantities on the challan were received. Review the automatic item and unit suggestions and document warnings; resolve any uncertain items before approving the entire purchase with one action. A delivery challan is not a tax invoice.
+
+   Approval records separate Hyperpure stock and tax-inclusive costs without increasing main inventory. Use the **Hyperpure Inventory** tab to transfer available stock to an existing main inventory item with the same unit. Transfers debit Hyperpure stock and credit main inventory atomically; purchase history retains document details. Delete a challan from purchase history only while all its batches are untouched; this reverses its stock and permits re-upload. Deletion retains stock movement audit entries and does not support earlier imports recorded in main inventory. Duplicate supplier orders and PDFs cannot be received twice, even across outlets. If a purchase or transfer is interrupted, check its status and retry only the identical saved request. A MongoDB replica set or sharded deployment supporting transactions is required. Scanned/image-only documents are not supported.
 
 Recipe Calculator and AI Recipe Studio use the global **Opex Contribution (%)**
 in Recipe Settings (`opexThreshold` remains the API/database field for compatibility).
