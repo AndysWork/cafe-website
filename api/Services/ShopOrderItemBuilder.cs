@@ -9,7 +9,7 @@ public static class ShopOrderItemBuilder
         item.ShopSellingPrice > 0 ? item.ShopSellingPrice : item.WebPrice > 0 ? item.WebPrice : item.OnlinePrice;
 
     public static async Task<(List<OrderItem> Items, decimal Subtotal, string? Error)> BuildAsync(
-        IMenuRepository menu, List<OrderItemRequest> requestedItems, string outletId)
+        IMenuRepository menu, List<OrderItemRequest> requestedItems, string outletId, bool webPricing = false)
     {
         var items = new List<OrderItem>();
         if (requestedItems == null || requestedItems.Count is < 1 or > 100
@@ -30,7 +30,10 @@ public static class ShopOrderItemBuilder
                 return (items, 0, $"Menu item {item.MenuItemId} not found");
             if (!menuItem.IsAvailable)
                 return (items, 0, $"{menuItem.Name} is currently unavailable");
-            var basePrice = UnitPrice(menuItem);
+            var basePrice = webPricing
+                ? (menuItem.WebPrice > 0 ? menuItem.WebPrice
+                    : menuItem.ShopSellingPrice > 0 ? menuItem.ShopSellingPrice : menuItem.OnlinePrice)
+                : UnitPrice(menuItem);
             string? variantName = null;
             decimal? variantPrice = null;
             if (!string.IsNullOrWhiteSpace(item.SelectedVariantName))

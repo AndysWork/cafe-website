@@ -359,7 +359,8 @@
               UPI QR is not configured yet. Please ask admin to configure UPI settings on the server.
             </div>
 
-            <ng-container *ngIf="!upiConfigMissing">
+            <p *ngIf="happyHourNeedsReview" class="upi-warning">Review or remove HAPPY10 before paying.</p>
+            <ng-container *ngIf="!upiConfigMissing && !happyHourNeedsReview">
               <div class="upi-amount-line">
                 Pay exactly <strong>₹{{ grandTotal }}</strong>
               </div>

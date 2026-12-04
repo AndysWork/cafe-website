@@ -90,6 +90,15 @@ describe('bill-receipt', () => {
     expect(paid).toMatch(/Paid \(Cash\)\s+50\.00/);
   });
 
+  it('shows the HAPPY10 discount on takeaway bills', () => {
+    const receipt = text(renderTakeawayBill({
+      orderId: 'happy', token: 'K-1', status: 'pending', couponCode: 'HAPPY10', discountAmount: 10,
+      subtotal: 100, packagingCharge: 0, total: 90, paymentStatus: 'pending', createdAt: '', items: []
+    })).join('\n');
+    expect(receipt).toMatch(/Discount \(HAPPY10\)\s+-10\.00/);
+    expect(receipt).toMatch(/TOTAL\s+Rs\.90\.00/);
+  });
+
   it('labels staff discounts on dine-in and takeaway receipts without duplicate adjustments', () => {
     const dineIn = text(renderDineInBill(bill({
       subtotal: 100, staffDiscountAmount: 20, discountAmount: 0, orderAdjustments: 0,

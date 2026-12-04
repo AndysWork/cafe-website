@@ -12,6 +12,8 @@ export interface WaiterTakeawayOrder {
   staffDiscountAmount?: number;
   isFamilyOrder?: boolean;
   familyDiscountAmount?: number;
+  couponCode?: string;
+  discountAmount?: number;
   orderId: string;
   token: string;
   status: 'pending' | 'confirmed' | 'preparing' | 'ready' | 'delivered' | 'cancelled' | string;
@@ -44,6 +46,10 @@ export interface WaiterTakeawayOrder {
 export interface CreateWaiterTakeawayRequest {
   isStaffOrder?: boolean;
   isFamilyOrder?: boolean;
+  couponCode?: string;
+  expectedHappyHourDiscount?: number;
+  expectedHappyHourSubtotal?: number;
+  expectedHappyHourTotal?: number;
   customerName: string;
   phoneNumber?: string;
   items: Array<{

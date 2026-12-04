@@ -204,6 +204,31 @@ public class CounterSaleFunction
                 });
             }
 
+            decimal discount = 0;
+            if (!string.IsNullOrWhiteSpace(request.CouponCode))
+            {
+                if (!HappyHourCouponPolicy.IsHappyHourCoupon(request.CouponCode))
+                {
+                    var invalid = req.CreateResponse(HttpStatusCode.BadRequest);
+                    await invalid.WriteAsJsonAsync(new { error = "This coupon is not supported for counter sales" });
+                    return invalid;
+                }
+                if (!HappyHourCouponPolicy.IsAvailable(DateTime.UtcNow))
+                {
+                    var expired = req.CreateResponse(HttpStatusCode.Conflict);
+                    await expired.WriteAsJsonAsync(new { error = "HAPPY10 is available from 12:00 PM until 4:30 PM IST" });
+                    return expired;
+                }
+                await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId, orderItems);
+                discount = HappyHourCouponPolicy.CalculateDiscount(orderItems);
+                if (discount <= 0 || request.ExpectedHappyHourDiscount != discount || request.ExpectedHappyHourSubtotal != subtotal)
+                {
+                    var changed = req.CreateResponse(HttpStatusCode.Conflict);
+                    await changed.WriteAsJsonAsync(new { error = "HAPPY10 discount changed; review the total again" });
+                    return changed;
+                }
+            }
+
             var now = MongoService.GetIstNow();
             var order = new Order
             {
@@ -214,11 +239,12 @@ public class CounterSaleFunction
                 Subtotal = subtotal,
                 Tax = 0,
                 PlatformCharge = 0,
-                DiscountAmount = 0,
+                DiscountAmount = discount,
+                CouponCode = discount > 0 ? HappyHourCouponPolicy.Code : null,
                 LoyaltyDiscountAmount = 0,
                 LoyaltyPointsUsed = 0,
                 DeliveryFee = 0,
-                Total = subtotal,
+                Total = subtotal - discount,
                 Status = "delivered",
                 PaymentStatus = "paid",
                 PaymentMethod = paymentMethod,

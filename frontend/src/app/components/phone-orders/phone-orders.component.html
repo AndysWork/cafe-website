@@ -80,9 +80,14 @@
           </div>
           <p *ngIf="!cart.length">Add at least one item.</p>
           <p>Item estimate: <strong>{{ subtotal | currency:'INR' }}</strong></p>
+          <label *ngIf="happy10Available || useHappy10" class="checkbox">
+            <input type="checkbox" name="useHappy10" [(ngModel)]="useHappy10" (ngModelChange)="invalidateQuote()" [disabled]="!happy10Available && !useHappy10" />
+            HAPPY10: 10% off non-combo items (12:00–4:30 PM IST)
+          </label>
           <button type="button" (click)="reviewTotal()" [disabled]="!validDetails || quoteBusy">{{ quoteBusy ? 'Calculating...' : 'Review total with delivery charge' }}</button>
           <div *ngIf="quote as total" class="totals">
             <p>Items <span>{{ total.subtotal | currency:'INR' }}</span></p>
+            <p *ngIf="total.discountAmount">HAPPY10 <span>-{{ total.discountAmount | currency:'INR' }}</span></p>
             <p>Delivery {{ total.manualOverrideApplied ? '(manual override)' : '(configured zone)' }} <span>{{ total.deliveryFee | currency:'INR' }}</span></p>
             <p *ngIf="total.zone">Zone <span>{{ total.zone }}</span></p>
             <p *ngIf="total.approximateDistanceKm !== undefined">Distance <span>{{ total.approximateDistanceKm | number:'1.0-1' }} km</span></p>

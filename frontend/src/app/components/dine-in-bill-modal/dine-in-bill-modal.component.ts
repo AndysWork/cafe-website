@@ -2,7 +2,7 @@ import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { Subscription, interval } from 'rxjs';
 import { DineInService } from '../../services/dine-in.service';
 import { DineInBill, SettleDineInBillRequest } from '../../models/dine-in.model';
 import { OffersService, Offer } from '../../services/offers.service';
@@ -51,6 +51,9 @@ export class DineInBillModalComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.subs.push(
+      interval(30000).subscribe(() => {
+        if (this.isOpen && !this.loadingOffers) this.loadAvailableOffers();
+      }),
       this.dineInService.isBillLoading$.subscribe(loading => {
         this.loading = loading;
       }),

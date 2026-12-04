@@ -192,6 +192,9 @@ export function renderTakeawayBill(order: WaiterTakeawayOrder, outletName?: stri
   if (order.familyDiscountAmount) {
     lines.push({ text: leftRight('Family discount (30%)', `-${money(order.familyDiscountAmount)}`, width) });
   }
+  if (order.discountAmount && order.couponCode) {
+    lines.push({ text: leftRight(`Discount (${order.couponCode})`, `-${money(order.discountAmount)}`, width) });
+  }
   lines.push({ text: leftRight('TOTAL', `Rs.${money(order.total)}`, width), style: 'large' });
   if (isPaid) {
     lines.push({ text: leftRight(`Paid (${paymentMethodLabel(order.paymentMethod)})`, money(order.total), width) });

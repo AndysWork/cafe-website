@@ -169,6 +169,9 @@ export interface CreateOrderRequest {
   paymentMethod?: 'cod' | 'upi-qr' | 'dine_in_tab';
   upiReference?: string;
   couponCode?: string;
+  expectedHappyHourDiscount?: number;
+  expectedHappyHourSubtotal?: number;
+  expectedHappyHourTotal?: number;
   loyaltyPointsUsed?: number;
   orderType?: 'delivery' | 'pickup' | 'dine-in';
   channel?: 'web' | 'shop' | 'partner';
@@ -192,6 +195,9 @@ export interface CreateCounterSaleRequest {
   paymentMethod: 'cash_at_counter' | 'upi-qr';
   upiReference?: string;
   notes?: string;
+  couponCode?: string;
+  expectedHappyHourDiscount?: number;
+  expectedHappyHourSubtotal?: number;
   printInvoice?: boolean;
   outletId?: string;
 }

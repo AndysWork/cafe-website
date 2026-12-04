@@ -13,13 +13,14 @@ import { DeliveryZoneService } from '../../services/delivery-zone.service';
 import { OutletService } from '../../services/outlet.service';
 import { getOrderingUnavailableReason } from '../../models/outlet.model';
 import { UIStore } from '../../store/ui.store';
-import { Subscription } from 'rxjs';
+import { Observable, Subscription, interval, map, throwError } from 'rxjs';
 import { getIstInputDate, getIstIsoString } from '../../utils/date-utils';
 import QRCode from 'qrcode';
 import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
 import { Offer } from '../../services/offers.service';
 import { DineInService } from '../../services/dine-in.service';
 import { JourneyTrackingService } from '../../services/journey-tracking.service';
+import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
 
 @Component({
   selector: 'app-checkout',
@@ -30,6 +31,7 @@ import { JourneyTrackingService } from '../../services/journey-tracking.service'
 })
 export class CheckoutComponent implements OnInit, OnDestroy {
   private readonly journey = inject(JourneyTrackingService);
+  private readonly happyHourCoupon = inject(HappyHourCouponService);
   private lastJourneyQuote = '';
   private readonly checkoutDraftStorageKey = 'checkout_draft';
   isUpiQrEnabled = false;
@@ -49,6 +51,7 @@ export class CheckoutComponent implements OnInit, OnDestroy {
   notes = '';
   paymentMethod: 'cod' | 'upi-qr' = 'cod';
   upiQrCodeDataUrl = '';
+  private upiQuoteAmount = '';
   upiPaymentLink = '';
   safeUpiPaymentLink: SafeUrl | null = null;
   upiConfigMissing = false;
@@ -72,6 +75,7 @@ export class CheckoutComponent implements OnInit, OnDestroy {
   attemptedSubmit = false;
   showReviewStep = false;
   private cartSub?: Subscription;
+  private offerRefreshSub?: Subscription;
   private deliveryAddressDebounce?: ReturnType<typeof setTimeout>;
 
   // Coupon state
@@ -125,7 +129,13 @@ export class CheckoutComponent implements OnInit, OnDestroy {
   }
 
   get platformChargeAmount(): number {
+    if (this.couponCode.trim().toUpperCase() === 'HAPPY10' && this.orderType === 'dine-in') return 0;
     return this.cart.itemCount > 0 ? this.fixedPlatformCharge : 0;
+  }
+
+  get happyHourNeedsReview(): boolean {
+    return this.couponCode.trim().toUpperCase() === 'HAPPY10'
+      && (this.validatingCoupon || !this.couponValid || this.lastCouponValidationKey !== this.buildCouponValidationKey());
   }
 
   get loyaltyDiscount(): number {
@@ -173,6 +183,7 @@ export class CheckoutComponent implements OnInit, OnDestroy {
     localStorage.removeItem('pending_payment_recovery');
     this.loadCheckoutDraft();
     this.loadAvailableOffers();
+    this.offerRefreshSub = interval(30000).subscribe(() => this.loadAvailableOffers());
     this.ensureSupportedPaymentMethod();
     this.refreshOutletSuggestions();
 
@@ -235,6 +246,7 @@ export class CheckoutComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     this.cartSub?.unsubscribe();
+    this.offerRefreshSub?.unsubscribe();
     if (this.deliveryAddressDebounce) {
       clearTimeout(this.deliveryAddressDebounce);
     }
@@ -443,6 +455,9 @@ export class CheckoutComponent implements OnInit, OnDestroy {
 
   private getValidationError(): string {
     if (this.orderingUnavailableReason) return this.orderingUnavailableReason;
+    if (this.happyHourNeedsReview) {
+      return 'Review or remove HAPPY10 before placing the order.';
+    }
 
     const normalizedPhone = this.phoneNumber.trim().replace(/\s/g, '');
     const phoneRegex = /^[0-9]{10}$/;
@@ -489,6 +504,16 @@ export class CheckoutComponent implements OnInit, OnDestroy {
         this.availableOffers = (offers || [])
           .filter(offer => offer.isActive !== false && !!offer.code)
           .sort((a, b) => ((a.title || '').localeCompare(b.title || '')));
+        if (this.couponValid && this.couponCode === 'HAPPY10'
+            && !this.availableOffers.some(offer => offer.code === 'HAPPY10')) {
+          this.couponValid = false;
+          this.couponDiscount = 0;
+          this.lastCouponValidationKey = '';
+          this.upiPaymentConfirmed = false;
+          this.couponMessage = 'HAPPY10 has expired. Remove it and review the total.';
+          this.recomputeCheckoutAdjustments();
+          this.saveCheckoutDraft();
+        }
         this.loadingAvailableOffers = false;
       },
       error: () => {
@@ -513,15 +538,21 @@ export class CheckoutComponent implements OnInit, OnDestroy {
     if (!normalizedCouponCode) return;
 
     this.couponCode = normalizedCouponCode;
+    if (normalizedCouponCode === 'HAPPY10' && this.useLoyaltyPoints) {
+      this.couponMessage = 'HAPPY10 cannot be combined with loyalty points.';
+      return;
+    }
     this.validatingCoupon = true;
     this.couponMessage = '';
-    this.offersService.validateOffer({
-      code: normalizedCouponCode,
-      orderAmount: this.cart.subtotal,
-      categories: this.cart.items.map(i => i.categoryName).filter((c): c is string => !!c)
-    }).subscribe({
+    const validationKey = this.buildCouponValidationKey();
+    this.validateCurrentCoupon().subscribe({
       next: (res: OfferValidationResponse) => {
         this.validatingCoupon = false;
+        if (validationKey !== this.buildCouponValidationKey()) {
+          this.couponValid = false;
+          this.revalidateCouponIfNeeded();
+          return;
+        }
         if (res.isValid) {
           this.couponValid = true;
           this.couponDiscount = res.discountAmount;
@@ -545,6 +576,10 @@ export class CheckoutComponent implements OnInit, OnDestroy {
       },
       error: (error) => {
         this.validatingCoupon = false;
+        if (validationKey !== this.buildCouponValidationKey()) {
+          this.revalidateCouponIfNeeded();
+          return;
+        }
         this.couponValid = false;
         this.couponDiscount = 0;
         const serverError = this.extractServerErrorMessage(error);
@@ -567,6 +602,7 @@ export class CheckoutComponent implements OnInit, OnDestroy {
     this.couponValid = false;
     this.appliedCouponOfferId = '';
     this.lastCouponValidationKey = '';
+    this.upiPaymentConfirmed = false;
     this.recomputeCheckoutAdjustments();
     this.saveCheckoutDraft();
 
@@ -578,6 +614,10 @@ export class CheckoutComponent implements OnInit, OnDestroy {
   // Loyalty methods
   toggleLoyaltyPoints() {
     if (this.useLoyaltyPoints && this.loyaltyAccount) {
+      if (this.couponCode.trim().toUpperCase() === 'HAPPY10') {
+        this.removeCoupon();
+        this.uiStore.warning('HAPPY10 was removed because loyalty points were selected.');
+      }
       this.loyaltyPointsToUse = this.loyaltyAccount.currentPoints;
     } else {
       this.loyaltyPointsToUse = 0;
@@ -612,6 +652,9 @@ export class CheckoutComponent implements OnInit, OnDestroy {
       notes: [this.notes.trim(), upiRefText].filter(Boolean).join(' | ') || undefined,
       paymentMethod: paymentMethodForOrder,
       couponCode: this.couponValid ? this.couponCode.trim() : undefined,
+      expectedHappyHourDiscount: this.couponValid && this.couponCode === 'HAPPY10' ? this.couponDiscount : undefined,
+      expectedHappyHourSubtotal: this.couponValid && this.couponCode === 'HAPPY10' ? this.cart.subtotal : undefined,
+      expectedHappyHourTotal: this.couponValid && this.couponCode === 'HAPPY10' ? this.grandTotal : undefined,
       loyaltyPointsUsed: this.useLoyaltyPoints ? this.loyaltyPointsToUse : undefined,
       orderType: this.orderType,
       channel: 'web',
@@ -697,6 +740,7 @@ export class CheckoutComponent implements OnInit, OnDestroy {
     }
 
     this.refreshOutletSuggestions();
+    this.revalidateCouponIfNeeded();
 
     this.saveCheckoutDraft();
 
@@ -732,6 +776,7 @@ export class CheckoutComponent implements OnInit, OnDestroy {
         this.refreshDeliveryRouteQuote();
         this.calculatingFee = false;
         this.recomputeCheckoutAdjustments();
+        this.revalidateCouponIfNeeded();
         this.saveCheckoutDraft();
 
         if (this.paymentMethod === 'upi-qr') {
@@ -806,7 +851,36 @@ export class CheckoutComponent implements OnInit, OnDestroy {
       .sort()
       .join('|');
 
-    return `${this.couponCode.trim().toUpperCase()}::${this.cart.subtotal}::${categoriesKey}`;
+    const itemsKey = JSON.stringify(this.cart.items.map(i => ({
+      id: i.menuItemId, quantity: i.quantity, variant: i.selectedVariant?.variantName,
+      addOns: i.selectedAddOns?.map(a => a.name)
+    })));
+    return `${this.couponCode.trim().toUpperCase()}::${this.cart.subtotal}::${categoriesKey}::${this.outletService.getSelectedOutletId()}::${itemsKey}::${this.orderType}::${this.deliveryFee}::${this.cart.packagingCharges}`;
+  }
+
+  private validateCurrentCoupon(): Observable<OfferValidationResponse> {
+    if (this.couponCode.trim().toUpperCase() !== 'HAPPY10') {
+      return this.offersService.validateOffer({
+        code: this.couponCode.trim().toUpperCase(),
+        orderAmount: this.cart.subtotal,
+        categories: this.cart.items.map(i => i.categoryName).filter((c): c is string => !!c)
+      });
+    }
+    const outletId = this.outletService.getSelectedOutletId();
+    if (!outletId) return throwError(() => new Error('Select an outlet before applying HAPPY10.'));
+    return this.happyHourCoupon.quote(outletId, this.cart.items.map(item => ({
+      menuItemId: item.menuItemId, quantity: item.quantity,
+      selectedVariantName: item.selectedVariant?.variantName,
+      selectedAddOnNames: item.selectedAddOns?.map(addOn => addOn.name) || []
+    })), 'web', this.orderType).pipe(map(quote => {
+      const displayedTotal = this.cart.subtotal + this.cart.packagingCharges + this.platformChargeAmount
+        + this.deliveryFee - quote.discountAmount;
+      if (quote.total === null || Math.round(quote.subtotal * 100) !== Math.round(this.cart.subtotal * 100)
+          || Math.round(quote.total * 100) !== Math.round(displayedTotal * 100)) {
+        throw new Error('Order prices or charges changed. Refresh the cart and delivery quote.');
+      }
+      return { isValid: true, discountAmount: quote.discountAmount, message: 'HAPPY10 applied!' };
+    }));
   }
 
   private revalidateCouponIfNeeded(): void {
@@ -816,13 +890,17 @@ export class CheckoutComponent implements OnInit, OnDestroy {
     if (nextKey === this.lastCouponValidationKey) return;
 
     this.validatingCoupon = true;
-    this.offersService.validateOffer({
-      code: this.couponCode.trim().toUpperCase(),
-      orderAmount: this.cart.subtotal,
-      categories: this.cart.items.map(i => i.categoryName).filter((c): c is string => !!c)
-    }).subscribe({
+    if (this.couponCode.trim().toUpperCase() === 'HAPPY10') {
+      this.couponValid = false;
+      this.upiPaymentConfirmed = false;
+    }
+    this.validateCurrentCoupon().subscribe({
       next: (res: OfferValidationResponse) => {
         this.validatingCoupon = false;
+        if (nextKey !== this.buildCouponValidationKey()) {
+          this.revalidateCouponIfNeeded();
+          return;
+        }
         this.couponValid = res.isValid;
         this.couponDiscount = res.isValid ? res.discountAmount : 0;
         this.couponMessage = res.message || (res.isValid ? 'Coupon applied!' : 'Coupon no longer applicable for current cart');
@@ -831,9 +909,14 @@ export class CheckoutComponent implements OnInit, OnDestroy {
 
         this.recomputeCheckoutAdjustments();
         this.saveCheckoutDraft();
+        if (this.paymentMethod === 'upi-qr') this.refreshUpiQrCode();
       },
       error: (error) => {
         this.validatingCoupon = false;
+        if (nextKey !== this.buildCouponValidationKey()) {
+          this.revalidateCouponIfNeeded();
+          return;
+        }
         this.couponValid = false;
         this.couponDiscount = 0;
         const serverError = this.extractServerErrorMessage(error);
@@ -1011,6 +1094,10 @@ export class CheckoutComponent implements OnInit, OnDestroy {
 
     this.upiConfigMissing = false;
     const amount = this.grandTotal.toFixed(2);
+    if (this.upiQuoteAmount !== amount) {
+      this.upiPaymentConfirmed = false;
+      this.upiQuoteAmount = amount;
+    }
     const transactionRef = `CAFE-${Date.now()}`;
     const note = `Cafe order payment`;
 
@@ -1019,14 +1106,17 @@ export class CheckoutComponent implements OnInit, OnDestroy {
     this.safeUpiPaymentLink = this.sanitizer.bypassSecurityTrustUrl(upiUrl);
 
     try {
-      this.upiQrCodeDataUrl = await QRCode.toDataURL(upiUrl, {
+      const qrCode = await QRCode.toDataURL(upiUrl, {
         width: 240,
         margin: 1,
         errorCorrectionLevel: 'M'
       });
+      if (this.upiPaymentLink === upiUrl) this.upiQrCodeDataUrl = qrCode;
     } catch {
-      this.upiQrCodeDataUrl = '';
-      this.upiConfigMissing = true;
+      if (this.upiPaymentLink === upiUrl) {
+        this.upiQrCodeDataUrl = '';
+        this.upiConfigMissing = true;
+      }
     }
   }
 

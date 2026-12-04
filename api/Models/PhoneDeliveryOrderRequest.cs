@@ -27,6 +27,8 @@ public sealed record CreatePhoneDeliveryOrderRequest
     public string? PreparationNotes { get; init; }
     [StringLength(500)]
     public string? Notes { get; init; }
+    [StringLength(20)]
+    public string? CouponCode { get; init; }
     public decimal? ExpectedTotal { get; init; }
     [Range(typeof(decimal), "0", "10000")]
     public decimal? ManualDeliveryFee { get; init; }

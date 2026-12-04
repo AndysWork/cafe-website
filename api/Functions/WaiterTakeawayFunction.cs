@@ -84,8 +84,25 @@ public class WaiterTakeawayFunction
             var (orderItems, subtotal, itemError) = await BuildOrderItemsAsync(request.Items, outletId!);
             if (itemError != null) return await Error(req, HttpStatusCode.BadRequest, itemError);
 
+            decimal discount = 0;
+            if (!string.IsNullOrWhiteSpace(request.CouponCode))
+            {
+                if (!HappyHourCouponPolicy.IsHappyHourCoupon(request.CouponCode))
+                    return await Error(req, HttpStatusCode.BadRequest, "This coupon is not supported for takeaway orders");
+                if (request.IsStaffOrder || request.IsFamilyOrder)
+                    return await Error(req, HttpStatusCode.BadRequest, "HAPPY10 cannot be combined with staff or family discounts");
+                if (!HappyHourCouponPolicy.IsAvailable(DateTime.UtcNow))
+                    return await Error(req, HttpStatusCode.Conflict, "HAPPY10 is available from 12:00 PM until 4:30 PM IST");
+                await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId!, orderItems);
+                discount = HappyHourCouponPolicy.CalculateDiscount(orderItems);
+                if (discount <= 0 || request.ExpectedHappyHourDiscount != discount || request.ExpectedHappyHourSubtotal != subtotal)
+                    return await Error(req, HttpStatusCode.Conflict, "HAPPY10 discount changed; review the total again");
+            }
+
             var now = MongoService.GetIstNow();
             var packagingCharge = TakeawayOrderRules.GetPackagingCharge(outlet);
+            if (discount > 0 && request.ExpectedHappyHourTotal != subtotal + packagingCharge - discount)
+                return await Error(req, HttpStatusCode.Conflict, "Order charges changed; review the HAPPY10 total again");
             var waiterName = await ResolveWaiterNameAsync(userId, req);
             var customerName = request.CustomerName.Trim();
             var isPaid = paymentMethod != null;
@@ -106,7 +123,9 @@ public class WaiterTakeawayFunction
                 PlatformCharge = 0,
                 DeliveryFee = 0,
                 PackagingCharge = packagingCharge,
-                Total = subtotal + packagingCharge,
+                Total = subtotal + packagingCharge - discount,
+                CouponCode = discount > 0 ? HappyHourCouponPolicy.Code : null,
+                DiscountAmount = discount,
                 IsStaffOrder = request.IsStaffOrder,
                 IsFamilyOrder = request.IsFamilyOrder,
                 OrderType = "pickup",
@@ -403,6 +422,8 @@ public class WaiterTakeawayFunction
         staffDiscountAmount = order.StaffDiscountAmount,
         isFamilyOrder = order.IsFamilyOrder,
         familyDiscountAmount = order.FamilyDiscountAmount,
+        couponCode = order.CouponCode,
+        discountAmount = order.DiscountAmount,
         packagingCharge = order.PackagingCharge,
         total = order.Total,
         paymentStatus = order.PaymentStatus,
@@ -444,6 +465,15 @@ public class CreateWaiterTakeawayOrderRequest
 {
     public bool IsStaffOrder { get; set; }
     public bool IsFamilyOrder { get; set; }
+
+    [StringLength(20)]
+    public string? CouponCode { get; set; }
+
+    public decimal? ExpectedHappyHourDiscount { get; set; }
+
+    public decimal? ExpectedHappyHourSubtotal { get; set; }
+
+    public decimal? ExpectedHappyHourTotal { get; set; }
 
     public string? OutletId { get; set; }
 

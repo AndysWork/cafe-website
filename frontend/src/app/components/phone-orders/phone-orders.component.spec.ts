@@ -10,6 +10,7 @@ import { OutletService } from '../../services/outlet.service';
 import { DeliveryPartnerService } from '../../services/delivery-partner.service';
 import { Outlet } from '../../models/outlet.model';
 import { OutletSelectorComponent } from '../outlet-selector/outlet-selector.component';
+import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
 
 @Component({ selector: 'app-outlet-selector', standalone: true, template: '' })
 class StubOutletSelectorComponent {}
@@ -39,6 +40,7 @@ describe('PhoneOrdersComponent', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: PhoneOrderService, useValue: service },
+        { provide: HappyHourCouponService, useValue: { availability: () => of({ available: true }) } },
         { provide: OrderService, useValue: ordersService },
         { provide: MenuService, useValue: { getMenuItems: () => of([item]) } },
         { provide: DeliveryPartnerService, useValue: partnerService },

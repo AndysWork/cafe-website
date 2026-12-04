@@ -294,6 +294,7 @@ public partial class MongoService
             .Set(s => s.TaxAmount, session.TaxAmount)
             .Set(s => s.DiscountAmount, session.DiscountAmount)
             .Set(s => s.CouponCode, session.CouponCode)
+            .Set(s => s.HappyHourEligibility, session.HappyHourEligibility)
             .Set(s => s.LoyaltyDiscountAmount, session.LoyaltyDiscountAmount)
             .Set(s => s.LoyaltyPointsUsed, session.LoyaltyPointsUsed)
             .Set(s => s.GrandTotal, session.GrandTotal)

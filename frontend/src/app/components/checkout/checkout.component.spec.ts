@@ -14,6 +14,7 @@ import { OutletService } from '../../services/outlet.service';
 import { DineInService } from '../../services/dine-in.service';
 import { UIStore } from '../../store/ui.store';
 import { JourneyTrackingService } from '../../services/journey-tracking.service';
+import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
 
 describe('CheckoutComponent presentation', () => {
   let fixture: ComponentFixture<CheckoutComponent>;
@@ -25,6 +26,7 @@ describe('CheckoutComponent presentation', () => {
       imports: [CheckoutComponent],
       providers: [
         { provide: JourneyTrackingService, useValue: { trackCheckout: jasmine.createSpy('trackCheckout') } },
+        { provide: HappyHourCouponService, useValue: {} },
         provideRouter([]),
         ...[CartService, OrderService, PaymentService, AddressService, AuthService,
           OffersService, LoyaltyService, DeliveryZoneService, DineInService, UIStore]
@@ -96,17 +98,20 @@ describe('Checkout coupon lifecycle', () => {
   let offers: jasmine.SpyObj<OffersService>;
   let cart: jasmine.SpyObj<CartService>;
   let orders: jasmine.SpyObj<OrderService>;
+  let happyHour: jasmine.SpyObj<HappyHourCouponService>;
 
   beforeEach(async () => {
     spyOn(CheckoutComponent.prototype, 'ngOnInit');
-    offers = jasmine.createSpyObj<OffersService>('OffersService', ['validateOffer']);
+    offers = jasmine.createSpyObj<OffersService>('OffersService', ['validateOffer', 'getActiveOffers']);
     cart = jasmine.createSpyObj<CartService>('CartService', ['clearCart']);
     orders = jasmine.createSpyObj<OrderService>('OrderService', ['createOrder']);
+    happyHour = jasmine.createSpyObj<HappyHourCouponService>('HappyHourCouponService', ['quote']);
     await TestBed.configureTestingModule({
       imports: [CheckoutComponent],
       providers: [
         provideRouter([]),
         { provide: JourneyTrackingService, useValue: { trackCheckout: jasmine.createSpy('trackCheckout') } },
+        { provide: HappyHourCouponService, useValue: happyHour },
         { provide: CartService, useValue: cart },
         { provide: OrderService, useValue: orders },
         { provide: OffersService, useValue: offers },
@@ -131,6 +136,49 @@ describe('Checkout coupon lifecycle', () => {
     component.cart = { items: [], subtotal: 0, packagingCharges: 0, total: 0, itemCount: 0 };
     component['revalidateCouponIfNeeded']();
     expect(offers.validateOffer).not.toHaveBeenCalled();
+  });
+
+  it('rejects a HAPPY10 quote if server charges differ from the displayed total', () => {
+    component.couponCode = 'HAPPY10';
+    component.couponValid = false;
+    happyHour.quote.and.returnValue(of({ subtotal: 100, discountAmount: 10, total: 95 }));
+    component.applyCoupon();
+    expect(component.couponValid).toBeFalse();
+    expect(component.couponMessage).toContain('prices or charges changed');
+  });
+
+  it('does not apply an old HAPPY10 response after the coupon is removed', () => {
+    const response = new Subject<{ subtotal: number; discountAmount: number; total: number | null }>();
+    happyHour.quote.and.returnValue(response);
+    component.couponCode = 'HAPPY10';
+    component.couponValid = false;
+    component.applyCoupon();
+    component.removeCoupon();
+    response.next({ subtotal: 100, discountAmount: 10, total: 92 });
+    expect(component.couponValid).toBeFalse();
+    expect(component.couponDiscount).toBe(0);
+  });
+
+  it('removes the displayed discount and payment confirmation when HAPPY10 expires', () => {
+    component.couponCode = 'HAPPY10';
+    component.couponValid = true;
+    component.couponDiscount = 10;
+    component.upiPaymentConfirmed = true;
+    offers.getActiveOffers.and.returnValue(of([]));
+    component.loadAvailableOffers();
+    expect(component.couponValid).toBeFalse();
+    expect(component.couponDiscount).toBe(0);
+    expect(component.upiPaymentConfirmed).toBeFalse();
+    expect(component.happyHourNeedsReview).toBeTrue();
+  });
+
+  it('clears the UPI payment confirmation when the payable amount changes', async () => {
+    component['upiId'] = 'cafe@example';
+    await component['refreshUpiQrCode']();
+    component.upiPaymentConfirmed = true;
+    component.cart = { ...component.cart, subtotal: 110, total: 110 };
+    await component['refreshUpiQrCode']();
+    expect(component.upiPaymentConfirmed).toBeFalse();
   });
 
   it('stops observing cart changes before clearing a successfully ordered cart', () => {

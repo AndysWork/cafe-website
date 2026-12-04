@@ -588,6 +588,8 @@ affect making cost and the suggested price, but cannot be edited from this scree
 
 #### Marketing
 1. **Create Offer** → Marketing → Offers → "Create Offer" → Set title, discount type (percentage/flat/BOGO), code, validity, min order → Save
+
+**HAPPY10:** A reserved, automatically available coupon gives 10% off items whose subcategory name does not contain "combo" (case-insensitive), with no discount cap. It can be applied daily from 12:00 PM until 4:30 PM IST (4:30 PM is excluded), at checkout, on a dine-in bill, at the counter, on waiter takeaway, or on phone orders. It cannot be combined with loyalty points or staff/family pricing on the same items. Dine-in bills retain the coupon after application; remove it before merging tables or editing a linked order. Price and availability are checked again when an order is submitted.
 2. **Configure Happy Hours** → Marketing → Happy Hours → "Create Rule" → Set time window, days, discount type, applicable categories → Activate
 3. **Customer Segments** → Marketing → Customer Segments → View auto-segmented customer list → Use for targeted marketing
 4. **Review Claims** → Marketing → Loyalty → "Invoice Claims" tab → View pending claims → Click "Review" → Verify invoice → Approve/Reject with notes

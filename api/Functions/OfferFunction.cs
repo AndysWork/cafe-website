@@ -43,8 +43,25 @@ public class OfferFunction
         try
         {
             var offers = await _mongoService.GetActiveOffersAsync();
+            offers.RemoveAll(offer => HappyHourCouponPolicy.IsHappyHourCoupon(offer.Code));
+            if (HappyHourCouponPolicy.IsAvailable(DateTime.UtcNow))
+            {
+                var today = MongoService.GetIstNow().Date;
+                offers.Add(new Offer
+                {
+                    Title = "Happy Hour",
+                    Description = "10% off eligible items, excluding combo subcategories.",
+                    Code = HappyHourCouponPolicy.Code,
+                    DiscountType = "percentage",
+                    DiscountValue = 10,
+                    ValidFrom = today.AddHours(12),
+                    ValidTill = today.AddHours(16).AddMinutes(30),
+                    IsActive = true
+                });
+            }
             
             var response = req.CreateResponse(HttpStatusCode.OK);
+            response.Headers.Add("Cache-Control", "no-store");
             await response.WriteAsJsonAsync(offers);
             return response;
         }
@@ -156,6 +173,12 @@ public class OfferFunction
 
             offer.Code = (offer.Code ?? string.Empty).Trim().ToUpperInvariant();
             offer.DiscountType = (offer.DiscountType ?? string.Empty).Trim().ToLowerInvariant();
+            if (HappyHourCouponPolicy.IsHappyHourCoupon(offer.Code))
+            {
+                var reserved = req.CreateResponse(HttpStatusCode.Conflict);
+                await reserved.WriteAsJsonAsync(new { error = "HAPPY10 is reserved for the happy-hour coupon" });
+                return reserved;
+            }
 
             if (offer.ValidFrom > offer.ValidTill)
             {
@@ -223,6 +246,12 @@ public class OfferFunction
 
             offer.Code = (offer.Code ?? string.Empty).Trim().ToUpperInvariant();
             offer.DiscountType = (offer.DiscountType ?? string.Empty).Trim().ToLowerInvariant();
+            if (HappyHourCouponPolicy.IsHappyHourCoupon(offer.Code))
+            {
+                var reserved = req.CreateResponse(HttpStatusCode.Conflict);
+                await reserved.WriteAsJsonAsync(new { error = "HAPPY10 is reserved for the happy-hour coupon" });
+                return reserved;
+            }
 
             if (offer.ValidFrom > offer.ValidTill)
             {
@@ -309,6 +338,13 @@ public class OfferFunction
 
             var (validationRequest, validationError) = await ValidationHelper.ValidateBody<OfferValidationRequest>(req);
             if (validationError != null) return validationError;
+
+            if (HappyHourCouponPolicy.IsHappyHourCoupon(validationRequest.Code))
+            {
+                var invalid = req.CreateResponse(HttpStatusCode.BadRequest);
+                await invalid.WriteAsJsonAsync(new { error = "HAPPY10 requires an item-level quote." });
+                return invalid;
+            }
 
             var validationResult = WelcomeCouponPolicy.IsWelcome(validationRequest.Code) &&
                 await _orders.HasUsedWelcomeCouponAsync(userId!)

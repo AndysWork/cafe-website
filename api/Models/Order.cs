@@ -435,6 +435,10 @@ public class OrderItem
     [BsonElement("categoryName")]
     public string? CategoryName { get; set; }
 
+    [BsonElement("happyHourEligible")]
+    [BsonIgnoreIfNull]
+    public bool? HappyHourEligible { get; set; }
+
     [BsonElement("quantity")]
     public int Quantity { get; set; }
 
@@ -505,6 +509,12 @@ public class CreateOrderRequest
 
     [StringLength(50, ErrorMessage = "Coupon code cannot exceed 50 characters")]
     public string? CouponCode { get; set; }
+
+    public decimal? ExpectedHappyHourDiscount { get; set; }
+
+    public decimal? ExpectedHappyHourSubtotal { get; set; }
+
+    public decimal? ExpectedHappyHourTotal { get; set; }
 
     public int LoyaltyPointsUsed { get; set; }
 

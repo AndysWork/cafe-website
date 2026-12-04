@@ -24,6 +24,13 @@ public class CreateCounterSaleRequest
     [StringLength(500, ErrorMessage = "Notes cannot exceed 500 characters")]
     public string? Notes { get; set; }
 
+    [StringLength(20)]
+    public string? CouponCode { get; set; }
+
+    public decimal? ExpectedHappyHourDiscount { get; set; }
+
+    public decimal? ExpectedHappyHourSubtotal { get; set; }
+
     public bool PrintInvoice { get; set; } = true;
 
     public string? OutletId { get; set; }

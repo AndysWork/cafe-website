@@ -13,6 +13,7 @@ import { shopMenuPrice } from '../../utils/shop-menu-price';
 import { decodeHtmlEntities } from '../../utils/text-utils';
 import { convertToIst } from '../../utils/date-utils';
 import { OutletSelectorComponent } from '../outlet-selector/outlet-selector.component';
+import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
 
 interface PhoneCartLine {
   item: MenuItem;
@@ -34,6 +35,7 @@ export class PhoneOrdersComponent implements OnInit, OnDestroy {
   private readonly partnerService = inject(DeliveryPartnerService);
   private readonly ordersService = inject(OrderService);
   private readonly outlets = inject(OutletService);
+  private readonly happyHour = inject(HappyHourCouponService);
   private readonly document = inject(DOCUMENT);
   private readonly subscriptions = new Subscription();
   private outletSubscriptions = new Subscription();
@@ -60,6 +62,8 @@ export class PhoneOrdersComponent implements OnInit, OnDestroy {
   manualApproximateDistanceKm = '';
   paymentMethod: PhoneOrderRequest['paymentMethod'] = 'cod';
   upiReference = '';
+  useHappy10 = false;
+  happy10Available = false;
   quote: PhoneOrderQuote | null = null;
   quoteBusy = false;
   submitting = false;
@@ -74,6 +78,7 @@ export class PhoneOrdersComponent implements OnInit, OnDestroy {
   boardSearch = '';
 
   ngOnInit(): void {
+    this.refreshHappyHour();
     this.subscriptions.add(this.outlets.selectedOutlet$.pipe(
       map(outlet => outlet?._id || outlet?.id || ''),
       distinctUntilChanged()
@@ -88,6 +93,7 @@ export class PhoneOrdersComponent implements OnInit, OnDestroy {
     this.subscriptions.add(interval(15000).subscribe(() => {
       this.refreshOrders();
       if (this.outletMatches) this.loadPartners();
+      this.refreshHappyHour();
     }));
   }
 
@@ -152,6 +158,7 @@ export class PhoneOrdersComponent implements OnInit, OnDestroy {
 
   get canSubmit(): boolean {
     return this.validDetails && this.manualOverrideValid && !!this.quote && !this.quoteBusy && !this.submitting
+      && (!this.useHappy10 || this.happy10Available)
       && (this.paymentMethod !== 'upi-qr' || !!this.upiReference.trim());
   }
 
@@ -175,6 +182,23 @@ export class PhoneOrdersComponent implements OnInit, OnDestroy {
 
   get subtotal(): number {
     return this.cart.reduce((sum, line) => sum + this.linePrice(line) * line.quantity, 0);
+  }
+
+  private refreshHappyHour(): void {
+    this.subscriptions.add(this.happyHour.availability().subscribe({
+      next: result => {
+        this.happy10Available = result.available;
+        if (!result.available && this.useHappy10 && this.quote) {
+          this.invalidateQuote();
+          this.error = 'HAPPY10 is no longer available. Remove it and review the total.';
+        }
+      },
+      error: () => {
+        this.happy10Available = false;
+        if (this.useHappy10) this.invalidateQuote();
+        this.error = 'Could not check HAPPY10 availability.';
+      }
+    }));
   }
 
   toggleAddOn(itemId: string, name: string, event: Event): void {
@@ -280,6 +304,7 @@ export class PhoneOrdersComponent implements OnInit, OnDestroy {
     this.manualApproximateDistanceKm = '';
     this.paymentMethod = 'cod';
     this.upiReference = '';
+    this.useHappy10 = false;
     this.error = '';
     this.invalidateQuote();
     if (!this.outletMatches) this.loadOutlet(this.outlets.getSelectedOutletId() || '');
@@ -480,6 +505,7 @@ export class PhoneOrdersComponent implements OnInit, OnDestroy {
       paymentMethod: this.paymentMethod,
       upiReference: this.paymentMethod === 'upi-qr' ? this.upiReference.trim() : undefined,
       preparationNotes: this.preparationNotes.trim() || undefined,
+      couponCode: this.useHappy10 ? 'HAPPY10' : undefined,
       manualDeliveryFee: manualOverride?.manualDeliveryFee,
       manualApproximateDistanceKm: manualOverride?.manualApproximateDistanceKm
     };

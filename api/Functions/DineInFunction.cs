@@ -651,6 +651,13 @@ public class DineInFunction
             };
 
             OrderDiscountPolicy.Apply(order);
+            if (HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode))
+            {
+                await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId, order.Items);
+                session.HappyHourEligibility ??= new Dictionary<string, bool>();
+                foreach (var item in order.Items)
+                    session.HappyHourEligibility[HappyHourCouponPolicy.DineInEligibilityKey(order, item)] = item.HappyHourEligible!.Value;
+            }
             await _orderRepo.CreateOrderAsync(order);
 
             // Append order to session and update running totals
@@ -876,6 +883,41 @@ public class DineInFunction
                 await badCoupon.WriteAsJsonAsync(new { error = "Coupons cannot be combined with Staff or Family Order discounts. Add a round without either discount to use a coupon." });
                 return badCoupon;
             }
+            if (HappyHourCouponPolicy.IsHappyHourCoupon(couponCode))
+            {
+                if (!string.IsNullOrWhiteSpace(session.CouponCode)
+                    && !HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode))
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Remove the current coupon before applying HAPPY10");
+                if (!HappyHourCouponPolicy.IsAvailable(DateTime.UtcNow))
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "HAPPY10 is available from 12:00 PM until 4:30 PM IST");
+                if (session.LoyaltyPointsUsed > 0 || session.LoyaltyDiscountAmount > 0)
+                    return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "HAPPY10 cannot be combined with loyalty points");
+                if (session.AmountPaid > 0 || (session.PaymentEntries ?? new()).Any(entry => entry.Status == "pending"))
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Resolve existing payments before applying HAPPY10");
+                var eligibleOrders = couponOrders.Where(order => !order.IsStaffOrder && !order.IsFamilyOrder
+                    && !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase)).ToList();
+                var items = eligibleOrders.SelectMany(order => order.Items).ToList();
+                await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, session.OutletId, items);
+                var happyDiscount = HappyHourCouponPolicy.CalculateDiscount(items);
+                if (happyDiscount <= 0)
+                    return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "HAPPY10 requires eligible non-combo items");
+                session.HappyHourEligibility = new Dictionary<string, bool>();
+                foreach (var order in eligibleOrders)
+                    foreach (var item in order.Items)
+                        session.HappyHourEligibility[HappyHourCouponPolicy.DineInEligibilityKey(order, item)] = item.HappyHourEligible!.Value;
+                session.CouponCode = couponCode;
+                var expectedUpdatedAt = session.UpdatedAt;
+                await RecalculateSessionTotalsAsync(session);
+                if (!await _orderRepo.TryUpdateDineInSessionTotalsAsync(session, expectedUpdatedAt))
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "The table changed; refresh the bill and try again");
+                var happyResponse = req.CreateResponse(HttpStatusCode.OK);
+                await happyResponse.WriteAsJsonAsync(new
+                {
+                    message = $"Coupon {couponCode} applied! Saved ₹{session.DiscountAmount}",
+                    session = await BuildBillResponseAsync(session)
+                });
+                return happyResponse;
+            }
             var offer = await _offerRepo.GetOfferByCodeAsync(couponCode);
 
             var now = MongoService.GetUtcNow();
@@ -961,6 +1003,7 @@ public class DineInFunction
             }
 
             session.CouponCode = null;
+            session.HappyHourEligibility = null;
             session.DiscountAmount = 0;
 
             await RecalculateSessionTotalsAsync(session);
@@ -2145,6 +2188,9 @@ public class DineInFunction
                     await conflict.WriteAsJsonAsync(new { error = "Target table has an active session. Enable merge to combine sessions." });
                     return conflict;
                 }
+                if (HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode)
+                    || HappyHourCouponPolicy.IsHappyHourCoupon(occupied.CouponCode))
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Remove HAPPY10 before merging table sessions");
 
                 foreach (var orderId in session.OrderIds)
                 {
@@ -2419,7 +2465,8 @@ public class DineInFunction
         Offer? appliedOffer = null;
         if (WelcomeCouponPolicy.IsWelcome(session.CouponCode))
             return false;
-        if (!string.IsNullOrWhiteSpace(session.CouponCode))
+        if (!string.IsNullOrWhiteSpace(session.CouponCode)
+            && !HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode))
         {
             appliedOffer = await _offerRepo.GetOfferByCodeAsync(session.CouponCode);
             if (appliedOffer?.Id == null || !await _offerRepo.IncrementOfferUsageAsync(appliedOffer.Id))

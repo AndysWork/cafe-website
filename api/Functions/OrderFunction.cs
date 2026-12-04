@@ -335,27 +335,54 @@ public class OrderFunction
             if (!string.IsNullOrWhiteSpace(orderRequest.CouponCode))
             {
                 couponCode = orderRequest.CouponCode.Trim().ToUpper();
-                var offer = await _offerRepo.GetOfferByCodeAsync(couponCode);
-                if (offer != null && offer.IsActive && offer.ValidFrom <= MongoService.GetIstNow() && offer.ValidTill >= MongoService.GetIstNow())
+                if (HappyHourCouponPolicy.IsHappyHourCoupon(couponCode))
                 {
-                    if (offer.UsageLimit.HasValue && offer.UsageCount >= offer.UsageLimit.Value)
+                    if (orderRequest.LoyaltyPointsUsed > 0)
                     {
-                        // Coupon exhausted — ignore silently
+                        var conflict = req.CreateResponse(HttpStatusCode.BadRequest);
+                        await conflict.WriteAsJsonAsync(new { error = "HAPPY10 cannot be combined with loyalty points" });
+                        return conflict;
                     }
-                    else if (offer.MinOrderAmount.HasValue && subtotal < offer.MinOrderAmount.Value)
+                    if (!HappyHourCouponPolicy.IsAvailable(DateTime.UtcNow))
                     {
-                        // Minimum order not met — ignore silently
+                        var expired = req.CreateResponse(HttpStatusCode.Conflict);
+                        await expired.WriteAsJsonAsync(new { error = "HAPPY10 is available from 12:00 PM until 4:30 PM IST" });
+                        return expired;
                     }
-                    else
+                    await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId, orderItems);
+                    discountAmount = HappyHourCouponPolicy.CalculateDiscount(orderItems);
+                    if (discountAmount <= 0 || orderRequest.ExpectedHappyHourDiscount != discountAmount
+                        || orderRequest.ExpectedHappyHourSubtotal != subtotal)
                     {
-                        appliedOffer = offer;
-                        if (offer.DiscountType == "percentage")
-                            discountAmount = Math.Round(subtotal * (offer.DiscountValue / 100m), 2);
-                        else if (offer.DiscountType == "flat")
-                            discountAmount = Math.Round(offer.DiscountValue, 2);
+                        var changed = req.CreateResponse(HttpStatusCode.Conflict);
+                        await changed.WriteAsJsonAsync(new { error = "HAPPY10 discount changed; review the total again" });
+                        return changed;
+                    }
+                }
+                else
+                {
+                    var offer = await _offerRepo.GetOfferByCodeAsync(couponCode);
+                    if (offer != null && offer.IsActive && offer.ValidFrom <= MongoService.GetIstNow() && offer.ValidTill >= MongoService.GetIstNow())
+                    {
+                        if (offer.UsageLimit.HasValue && offer.UsageCount >= offer.UsageLimit.Value)
+                        {
+                            // Coupon exhausted — ignore silently
+                        }
+                        else if (offer.MinOrderAmount.HasValue && subtotal < offer.MinOrderAmount.Value)
+                        {
+                            // Minimum order not met — ignore silently
+                        }
+                        else
+                        {
+                            appliedOffer = offer;
+                            if (offer.DiscountType == "percentage")
+                                discountAmount = Math.Round(subtotal * (offer.DiscountValue / 100m), 2);
+                            else if (offer.DiscountType == "flat")
+                                discountAmount = Math.Round(offer.DiscountValue, 2);
 
-                        if (offer.MaxDiscount.HasValue && discountAmount > offer.MaxDiscount.Value)
-                            discountAmount = offer.MaxDiscount.Value;
+                            if (offer.MaxDiscount.HasValue && discountAmount > offer.MaxDiscount.Value)
+                                discountAmount = offer.MaxDiscount.Value;
+                        }
                     }
                 }
             }
@@ -377,7 +404,17 @@ public class OrderFunction
             var deliveryFee = orderType == "delivery"
                 ? await _operationsRepo.CalculateDeliveryFeeAsync(outletId, subtotal)
                 : 0m;
-            var payableBeforeWallet = Math.Max(0, subtotal + tax + platformCharge + deliveryFee - discountAmount - loyaltyDiscountAmount);
+            var happyHourPackaging = HappyHourCouponPolicy.IsHappyHourCoupon(couponCode)
+                ? orderRequest.Items.Sum(item => menuItemMap[item.MenuItemId].PackagingCharge * item.Quantity) : 0m;
+            var payableBeforeWallet = Math.Max(0, subtotal + tax + platformCharge + deliveryFee
+                + happyHourPackaging - discountAmount - loyaltyDiscountAmount);
+            if (HappyHourCouponPolicy.IsHappyHourCoupon(couponCode)
+                && orderRequest.ExpectedHappyHourTotal != payableBeforeWallet)
+            {
+                var changed = req.CreateResponse(HttpStatusCode.Conflict);
+                await changed.WriteAsJsonAsync(new { error = "Order charges changed; review the HAPPY10 total again" });
+                return changed;
+            }
             var total = payableBeforeWallet;
 
             var plannedOrderId = ObjectId.GenerateNewId().ToString();
@@ -427,6 +464,7 @@ public class OrderFunction
                 Subtotal = subtotal,
                 Tax = tax,
                 PlatformCharge = platformCharge,
+                PackagingCharge = happyHourPackaging,
                 Total = total,
                 Status = isScheduled ? "scheduled" : (paymentMethod == "dine_in_tab" ? "confirmed" : "pending"),
                 PaymentStatus = paymentStatus,
@@ -1492,6 +1530,27 @@ public class OrderFunction
                 return notFound;
             }
 
+            if ((reconcileRequest.Items != null
+                    || (reconcileRequest.IsStaffOrder.HasValue && reconcileRequest.IsStaffOrder != order.IsStaffOrder)
+                    || (reconcileRequest.IsFamilyOrder.HasValue && reconcileRequest.IsFamilyOrder != order.IsFamilyOrder))
+                && !string.IsNullOrWhiteSpace(order.DineInSessionId))
+            {
+                var dineInSession = await DineInBillTotals.GetReconciliationSessionAsync(_orderRepo, order);
+                if (HappyHourCouponPolicy.IsHappyHourCoupon(dineInSession.CouponCode))
+                {
+                    var conflict = req.CreateResponse(HttpStatusCode.Conflict);
+                    await conflict.WriteAsJsonAsync(new { error = "Remove HAPPY10 from the table before editing its order items." });
+                    return conflict;
+                }
+            }
+            if (reconcileRequest.Items != null && HappyHourCouponPolicy.IsHappyHourCoupon(order.CouponCode)
+                && !reconcileRequest.ClearCouponAndLoyalty)
+            {
+                var conflict = req.CreateResponse(HttpStatusCode.Conflict);
+                await conflict.WriteAsJsonAsync(new { error = "Clear HAPPY10 before editing this order's items." });
+                return conflict;
+            }
+
             if (WelcomeCouponPolicy.IsWelcome(order.CouponCode) && order.DiscountAmount > 0)
                 order.WelcomeCouponRedeemed = true;
 
@@ -2510,7 +2569,8 @@ public class OrderFunction
                     order.UserId, order.LoyaltyPointsUsed, $"Refund for cancelled order #{id[^6..]}", id);
             }
 
-            if (!string.IsNullOrWhiteSpace(order.CouponCode))
+            if (!string.IsNullOrWhiteSpace(order.CouponCode)
+                && !HappyHourCouponPolicy.IsHappyHourCoupon(order.CouponCode))
             {
                 var appliedOffer = await _offerRepo.GetOfferByCodeAsync(order.CouponCode);
                 if (appliedOffer?.Id != null)

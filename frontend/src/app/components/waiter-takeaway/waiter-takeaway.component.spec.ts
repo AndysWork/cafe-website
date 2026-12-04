@@ -6,6 +6,7 @@ import { OutletService } from '../../services/outlet.service';
 import { TakeawayService, WaiterTakeawayOrder } from '../../services/takeaway.service';
 import { BillPrinterService } from '../../services/bill-printer.service';
 import { ReceiptLine } from '../../utils/escpos';
+import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
 
 describe('WaiterTakeawayComponent', () => {
   let component: WaiterTakeawayComponent;
@@ -39,6 +40,7 @@ describe('WaiterTakeawayComponent', () => {
     TestBed.configureTestingModule({
       providers: [
         { provide: TakeawayService, useValue: takeaway },
+        { provide: HappyHourCouponService, useValue: { availability: () => of({ available: true }) } },
         { provide: BillPrinterService, useValue: printer },
         { provide: MenuService, useValue: { getMenuItems: () => of([tea]) } },
         { provide: OutletService, useValue: {

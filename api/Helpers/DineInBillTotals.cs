@@ -48,6 +48,22 @@ public static class DineInBillTotals
             .ToList();
         session.Subtotal = activeOrders.Sum(order => order.Subtotal);
         session.TaxAmount = 0;
+        if (HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode))
+        {
+            if (session.HappyHourEligibility == null)
+                throw new InvalidOperationException("Happy-hour eligibility is missing for this session.");
+            var eligibleTotal = 0m;
+            foreach (var order in activeOrders.Where(order => !order.IsStaffOrder && !order.IsFamilyOrder))
+            {
+                foreach (var item in order.Items)
+                {
+                    if (!session.HappyHourEligibility.TryGetValue(HappyHourCouponPolicy.DineInEligibilityKey(order, item), out var eligible))
+                        throw new InvalidOperationException("Happy-hour eligibility is missing for an order item.");
+                    if (eligible) eligibleTotal += item.Total;
+                }
+            }
+            session.DiscountAmount = Math.Round(eligibleTotal * 0.10m, 2, MidpointRounding.AwayFromZero);
+        }
         if (activeOrders.Any(order => order.IsStaffOrder || order.IsFamilyOrder))
         {
             var eligible = Math.Max(0, activeOrders.Where(order => !order.IsStaffOrder && !order.IsFamilyOrder).Sum(order => order.Total));

@@ -17,6 +17,7 @@ export interface PhoneOrderRequest {
   paymentMethod: 'cod' | 'cash_at_counter' | 'upi-qr';
   upiReference?: string;
   preparationNotes?: string;
+  couponCode?: string;
   expectedTotal?: number;
   manualDeliveryFee?: number;
   manualApproximateDistanceKm?: number;
@@ -27,6 +28,7 @@ export interface PhoneOrderQuote {
   tax: number;
   platformCharge: number;
   deliveryFee: number;
+  discountAmount?: number;
   total: number;
   estimatedMinutes?: number;
   approximateDistanceKm?: number;

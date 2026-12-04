@@ -107,6 +107,20 @@ public sealed class PhoneDeliveryOrderFunction
             if (unavailable != null) return await Error(req, HttpStatusCode.Conflict, unavailable);
             var (items, subtotal, itemError) = await ShopOrderItemBuilder.BuildAsync(_menu, request.Items, outletId!);
             if (itemError != null) return await Error(req, HttpStatusCode.BadRequest, itemError);
+            decimal discount = 0;
+            if (!string.IsNullOrWhiteSpace(request.CouponCode))
+            {
+                if (!HappyHourCouponPolicy.IsHappyHourCoupon(request.CouponCode))
+                    return await Error(req, HttpStatusCode.BadRequest, "This coupon is not supported for phone orders");
+                if (!HappyHourCouponPolicy.IsAvailable(DateTime.UtcNow))
+                    return await Error(req, HttpStatusCode.Conflict, "HAPPY10 is available from 12:00 PM until 4:30 PM IST");
+                await HappyHourCouponPolicy.PopulateEligibilityAsync(_menu, outletId!, items);
+                discount = HappyHourCouponPolicy.CalculateDiscount(items);
+                if (discount <= 0)
+                    return await Error(req, HttpStatusCode.BadRequest, "HAPPY10 requires eligible non-combo items");
+                if (!quoteOnly && !request.ExpectedTotal.HasValue)
+                    return await Error(req, HttpStatusCode.BadRequest, "Review the total before applying HAPPY10");
+            }
             var (deliveryFee, estimatedMinutes, routeDistanceKm, feeZoneName, manualOverrideApplied) = await ResolveDeliveryFeeAsync(
                 outletId!,
                 subtotal,
@@ -114,7 +128,7 @@ public sealed class PhoneDeliveryOrderFunction
                 request.DeliveryLocationUrl,
                 request.ManualDeliveryFee,
                 request.ManualApproximateDistanceKm);
-            var total = subtotal + deliveryFee;
+            var total = subtotal + deliveryFee - discount;
             if (quoteOnly)
                 return await Json(req, HttpStatusCode.OK, new
                 {
@@ -122,6 +136,7 @@ public sealed class PhoneDeliveryOrderFunction
                     tax = 0m,
                     platformCharge = 0m,
                     deliveryFee,
+                    discountAmount = discount,
                     total,
                     estimatedMinutes,
                     approximateDistanceKm = routeDistanceKm,
@@ -148,6 +163,7 @@ public sealed class PhoneDeliveryOrderFunction
                 DeliveryDueAtUtc = request.RequestedDeliveryAt.Value.UtcDateTime,
                 RecordedByUserId = userId, RecordedByName = string.IsNullOrWhiteSpace(staffName) ? staff?.Username : staffName,
                 Items = items, Subtotal = subtotal, Tax = 0, PlatformCharge = 0, DeliveryFee = deliveryFee, Total = total,
+                CouponCode = discount > 0 ? HappyHourCouponPolicy.Code : null, DiscountAmount = discount,
                 PaymentMethod = request.PaymentMethod, PaymentStatus = paid ? "paid" : "pending",
                 PaymentRecordedByUserId = paid ? userId : null, PaymentRecordedAt = paid ? now : null,
                 UpiReference = request.PaymentMethod == "upi-qr" ? request.UpiReference?.Trim() : null,

@@ -1,9 +1,11 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Subscription, firstValueFrom, interval } from 'rxjs';
 import { MenuItem, MenuService } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
 import { getOrderingUnavailableReason } from '../../models/outlet.model';
+import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
 import {
   CounterSaleInvoiceResponse,
   CreateCounterSaleRequest,
@@ -25,10 +27,12 @@ interface CounterCartItem {
   templateUrl: './counter-sale.component.html',
   styleUrls: ['./counter-sale.component.scss']
 })
-export class CounterSaleComponent implements OnInit {
+export class CounterSaleComponent implements OnInit, OnDestroy {
   private menuService = inject(MenuService);
   private orderService = inject(OrderService);
   private outletService = inject(OutletService);
+  private happyHour = inject(HappyHourCouponService);
+  private subscriptions = new Subscription();
 
   searchTerm = '';
   customerName = '';
@@ -47,13 +51,22 @@ export class CounterSaleComponent implements OnInit {
   isPrinting = false;
   successMessage = '';
   errorMessage = '';
+  happyHourAvailable = false;
+  happyHourDiscount = 0;
+  quotingHappyHour = false;
+  private happyHourQuoteKey = '';
+  private happyHourSubtotal = 0;
 
   ngOnInit(): void {
     this.outletService.getPublicOutlets().subscribe({
       error: () => this.errorMessage = 'Could not refresh outlet ordering availability. It will be checked when you submit.'
     });
     this.loadMenuItems();
+    this.refreshHappyHour();
+    this.subscriptions.add(interval(30000).subscribe(() => this.refreshHappyHour()));
   }
+
+  ngOnDestroy(): void { this.subscriptions.unsubscribe(); }
 
   get orderingUnavailableReason(): string {
     return getOrderingUnavailableReason(this.outletService.getSelectedOutlet(), 'counter');
@@ -70,10 +83,11 @@ export class CounterSaleComponent implements OnInit {
   }
 
   get cartTotal(): number {
-    return this.cartItems.reduce((sum, item) => sum + item.lineTotal, 0);
+    return this.cartItems.reduce((sum, item) => sum + item.lineTotal, 0) - this.happyHourDiscount;
   }
 
   addToCart(item: MenuItem): void {
+    this.clearHappyHour();
     const existing = this.cartItems.find(ci => ci.menuItemId === item.id);
     const unitPrice = this.resolveCounterPrice(item);
 
@@ -92,12 +106,14 @@ export class CounterSaleComponent implements OnInit {
   }
 
   updateQuantity(item: CounterCartItem, quantity: number): void {
+    this.clearHappyHour();
     const safeQty = Math.max(1, Math.floor(quantity || 1));
     item.quantity = safeQty;
     item.lineTotal = item.quantity * item.unitPrice;
   }
 
   removeItem(item: CounterCartItem): void {
+    this.clearHappyHour();
     this.cartItems = this.cartItems.filter(ci => ci.menuItemId !== item.menuItemId);
   }
 
@@ -114,6 +130,11 @@ export class CounterSaleComponent implements OnInit {
       this.errorMessage = 'Add at least one item to create a counter sale invoice.';
       return;
     }
+    if (this.quotingHappyHour || (this.happyHourDiscount > 0
+        && (!this.happyHourAvailable || this.happyHourQuoteKey !== this.currentHappyHourQuoteKey()))) {
+      this.errorMessage = 'Review or remove HAPPY10 before recording payment.';
+      return;
+    }
 
     if (this.paymentMethod === 'upi-qr' && !this.upiReference.trim()) {
       this.errorMessage = 'UPI reference is required for UPI payment.';
@@ -128,6 +149,9 @@ export class CounterSaleComponent implements OnInit {
       customerName: this.customerName.trim() || undefined,
       phoneNumber: this.phoneNumber.trim() || undefined,
       notes: this.notes.trim() || undefined,
+      couponCode: this.happyHourDiscount > 0 ? 'HAPPY10' : undefined,
+      expectedHappyHourDiscount: this.happyHourDiscount > 0 ? this.happyHourDiscount : undefined,
+      expectedHappyHourSubtotal: this.happyHourDiscount > 0 ? this.happyHourSubtotal : undefined,
       paymentMethod: this.paymentMethod,
       upiReference: this.paymentMethod === 'upi-qr' ? this.upiReference.trim() : undefined,
       printInvoice: this.autoPrintInvoice
@@ -149,6 +173,7 @@ export class CounterSaleComponent implements OnInit {
         : `Invoice ${result.invoiceNumber} created successfully.`;
 
       this.cartItems = [];
+      this.clearHappyHour();
       this.notes = '';
       this.upiReference = '';
     } catch (error: any) {
@@ -156,6 +181,55 @@ export class CounterSaleComponent implements OnInit {
     } finally {
       this.isGenerating = false;
     }
+  }
+
+  async applyHappyHour(): Promise<void> {
+    const outletId = this.outletService.getSelectedOutletId();
+    if (!outletId || !this.cartItems.length || !this.happyHourAvailable) return;
+    const key = this.currentHappyHourQuoteKey();
+    this.quotingHappyHour = true;
+    this.errorMessage = '';
+    try {
+      const quote = await firstValueFrom(this.happyHour.quote(outletId, this.cartItems.map(item => ({
+        menuItemId: item.menuItemId, quantity: item.quantity
+      })), 'shop'));
+      if (key !== this.currentHappyHourQuoteKey()) {
+        this.errorMessage = 'The cart changed. Apply HAPPY10 again.';
+        return;
+      }
+      if (Math.round(quote.subtotal * 100) !== Math.round(this.cartItems.reduce((sum, item) => sum + item.lineTotal, 0) * 100)) {
+        this.errorMessage = 'Item prices changed. Refresh the menu and review the cart.';
+        return;
+      }
+      this.happyHourDiscount = quote.discountAmount;
+      this.happyHourSubtotal = quote.subtotal;
+      this.happyHourQuoteKey = key;
+    } catch (error: any) {
+      this.errorMessage = error?.error?.error || 'Could not apply HAPPY10.';
+    } finally {
+      this.quotingHappyHour = false;
+    }
+  }
+
+  clearHappyHour(): void {
+    this.happyHourDiscount = 0;
+    this.happyHourSubtotal = 0;
+    this.happyHourQuoteKey = '';
+  }
+
+  private currentHappyHourQuoteKey(): string {
+    return JSON.stringify([this.outletService.getSelectedOutletId(),
+      this.cartItems.map(item => [item.menuItemId, item.quantity])]);
+  }
+
+  private refreshHappyHour(): void {
+    this.subscriptions.add(this.happyHour.availability().subscribe({
+      next: result => this.happyHourAvailable = result.available,
+      error: () => {
+        this.happyHourAvailable = false;
+        this.errorMessage = 'Could not check HAPPY10 availability.';
+      }
+    }));
   }
 
   async printInvoice(): Promise<void> {

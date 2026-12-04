@@ -234,11 +234,18 @@
     </button>
     <p class="staff-order-note" *ngIf="isStaffOrder">20% off this parcel, including packaging. Cannot be combined with coupon or loyalty discounts.</p>
     <p class="staff-order-note" *ngIf="isFamilyOrder">30% off this parcel, including packaging. Replaces staff, coupon and loyalty discounts.</p>
+    <div *ngIf="happyHourAvailable || happyHourDiscount > 0">
+      <button type="button" *ngIf="!happyHourDiscount" (click)="applyHappyHour()"
+        [disabled]="quotingHappyHour || !cart.length || isStaffOrder || isFamilyOrder">Apply HAPPY10 (12:00–4:30 PM IST)</button>
+      <button type="button" *ngIf="happyHourDiscount" (click)="clearHappyHour()">Remove HAPPY10</button>
+      <p *ngIf="happyHourDiscount && !happyHourAvailable">HAPPY10 expired; remove it before proceeding.</p>
+    </div>
     <div class="bill-lines">
       <div><span>Items</span><span>₹{{ cartSubtotal | number:'1.0-2' }}</span></div>
       <div *ngIf="packagingCharge > 0"><span>Packaging</span><span>₹{{ (cart.length ? packagingCharge : 0) | number:'1.0-2' }}</span></div>
       <div *ngIf="isStaffOrder"><span>Staff discount (20%)</span><span>-₹{{ staffDiscountAmount | number:'1.2-2' }}</span></div>
       <div *ngIf="isFamilyOrder"><span>Family discount (30%)</span><span>-₹{{ familyDiscountAmount | number:'1.2-2' }}</span></div>
+      <div *ngIf="happyHourDiscount"><span>HAPPY10</span><span>-₹{{ happyHourDiscount | number:'1.2-2' }}</span></div>
     </div>
     <div class="cart-total">
       <span>Takeaway total</span>

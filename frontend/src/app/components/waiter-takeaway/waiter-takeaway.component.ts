@@ -16,6 +16,7 @@ import { renderTakeawayBill } from '../../utils/bill-receipt';
 import { BillPrinterControlComponent } from '../bill-printer-control/bill-printer-control.component';
 import { shopMenuPrice } from '../../utils/shop-menu-price';
 import { familyOrderDiscount, staffOrderDiscount } from '../../utils/staff-order-discount';
+import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
 
 interface TakeawayCartLine {
   menuItem: MenuItem;
@@ -36,6 +37,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
   private readonly menuService = inject(MenuService);
   private readonly outletService = inject(OutletService);
   private readonly billPrinter = inject(BillPrinterService);
+  private readonly happyHour = inject(HappyHourCouponService);
   private readonly subscriptions = new Subscription();
 
   @Output() readyCountChange = new EventEmitter<number>();
@@ -67,11 +69,18 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
   mobileCartOpen = false;
   message = '';
   errorMessage = '';
+  happyHourAvailable = false;
+  happyHourDiscount = 0;
+  quotingHappyHour = false;
+  private happyHourQuoteKey = '';
+  private happyHourSubtotal = 0;
 
   ngOnInit(): void {
     this.loadMenu();
     this.loadOrders();
     this.subscriptions.add(interval(10000).subscribe(() => this.loadOrders()));
+    this.refreshHappyHour();
+    this.subscriptions.add(interval(30000).subscribe(() => this.refreshHappyHour()));
   }
 
   ngOnDestroy(): void {
@@ -102,7 +111,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
   }
 
   get cartTotal(): number {
-    return this.cart.length ? Math.round((this.cartSubtotal + this.packagingCharge - this.staffDiscountAmount - this.familyDiscountAmount) * 100) / 100 : 0;
+    return this.cart.length ? Math.round((this.cartSubtotal + this.packagingCharge - this.staffDiscountAmount - this.familyDiscountAmount - this.happyHourDiscount) * 100) / 100 : 0;
   }
 
   get staffDiscountAmount(): number {
@@ -114,6 +123,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
   }
 
   toggleOrderDiscount(type: 'staff' | 'family'): void {
+    this.clearHappyHour();
     if (type === 'staff') {
       this.isStaffOrder = !this.isStaffOrder;
       this.isFamilyOrder = false;
@@ -135,6 +145,8 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
     return !!this.cart.length
       && !!this.customerName.trim()
       && !this.submitting
+      && !this.quotingHappyHour
+      && (!this.happyHourDiscount || (this.happyHourAvailable && this.happyHourQuoteKey === this.currentHappyHourQuoteKey()))
       && !this.orderingUnavailableReason
       && (this.paymentTiming === 'handover' || this.paymentMethod !== 'upi-qr' || !!this.upiReference.trim());
   }
@@ -166,6 +178,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
   }
 
   addToCart(menuItem: MenuItem): void {
+    this.clearHappyHour();
     const variantName = this.selectedVariants[menuItem.id] || undefined;
     const addOnNames = Array.from(this.selectedAddOns[menuItem.id] || []).sort();
     const existing = this.cart.find(line =>
@@ -177,6 +190,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
   }
 
   changeQuantity(line: TakeawayCartLine, change: number): void {
+    this.clearHappyHour();
     line.quantity += change;
     if (line.quantity <= 0) this.cart = this.cart.filter(item => item !== line);
     if (!this.cart.length) {
@@ -200,6 +214,10 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
     this.subscriptions.add(this.takeawayService.createOrder({
       isStaffOrder: this.isStaffOrder,
       isFamilyOrder: this.isFamilyOrder,
+      couponCode: this.happyHourDiscount > 0 ? 'HAPPY10' : undefined,
+      expectedHappyHourDiscount: this.happyHourDiscount > 0 ? this.happyHourDiscount : undefined,
+      expectedHappyHourSubtotal: this.happyHourDiscount > 0 ? this.happyHourSubtotal : undefined,
+      expectedHappyHourTotal: this.happyHourDiscount > 0 ? this.cartTotal : undefined,
       customerName: this.customerName.trim(),
       phoneNumber: this.phoneNumber.trim() || undefined,
       items: this.cart.map(line => ({
@@ -224,6 +242,58 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
       error: error => {
         this.errorMessage = this.errorText(error, 'Could not send this takeaway order.');
         this.submitting = false;
+      }
+    }));
+  }
+
+  applyHappyHour(): void {
+    const outletId = this.outletService.getSelectedOutletId();
+    if (!outletId || !this.cart.length || !this.happyHourAvailable || this.isStaffOrder || this.isFamilyOrder) return;
+    const key = this.currentHappyHourQuoteKey();
+    this.quotingHappyHour = true;
+    this.errorMessage = '';
+    this.subscriptions.add(this.happyHour.quote(outletId, this.cart.map(line => ({
+      menuItemId: line.menuItem.id, quantity: line.quantity,
+      selectedVariantName: line.variantName, selectedAddOnNames: line.addOnNames
+    })), 'shop').subscribe({
+      next: quote => {
+        this.quotingHappyHour = false;
+        if (key !== this.currentHappyHourQuoteKey() || this.isStaffOrder || this.isFamilyOrder) {
+          this.errorMessage = 'The cart changed. Apply HAPPY10 again.';
+          return;
+        }
+        if (Math.round(quote.subtotal * 100) !== Math.round(this.cartSubtotal * 100)) {
+          this.errorMessage = 'Item prices changed. Refresh the menu and review the cart.';
+          return;
+        }
+        this.happyHourDiscount = quote.discountAmount;
+        this.happyHourSubtotal = quote.subtotal;
+        this.happyHourQuoteKey = key;
+      },
+      error: error => {
+        this.quotingHappyHour = false;
+        this.errorMessage = this.errorText(error, 'Could not apply HAPPY10.');
+      }
+    }));
+  }
+
+  clearHappyHour(): void {
+    this.happyHourDiscount = 0;
+    this.happyHourSubtotal = 0;
+    this.happyHourQuoteKey = '';
+  }
+
+  private currentHappyHourQuoteKey(): string {
+    return JSON.stringify([this.outletService.getSelectedOutletId(),
+      this.cart.map(line => [line.menuItem.id, line.quantity, line.variantName, line.addOnNames])]);
+  }
+
+  private refreshHappyHour(): void {
+    this.subscriptions.add(this.happyHour.availability().subscribe({
+      next: result => this.happyHourAvailable = result.available,
+      error: () => {
+        this.happyHourAvailable = false;
+        this.errorMessage = 'Could not check HAPPY10 availability.';
       }
     }));
   }
@@ -372,6 +442,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
   }
 
   private resetForm(): void {
+    this.clearHappyHour();
     this.isStaffOrder = false;
     this.isFamilyOrder = false;
     this.cart = [];

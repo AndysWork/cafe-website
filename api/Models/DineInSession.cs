@@ -69,6 +69,10 @@ public class DineInSession
     [BsonElement("couponCode")]
     public string? CouponCode { get; set; }
 
+    [BsonElement("happyHourEligibility")]
+    [BsonIgnoreIfNull]
+    public Dictionary<string, bool>? HappyHourEligibility { get; set; }
+
     [BsonElement("loyaltyPointsUsed")]
     public int LoyaltyPointsUsed { get; set; }
 
