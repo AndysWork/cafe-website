@@ -676,6 +676,10 @@ still need field-by-field review; do not apply a blanket timestamp conversion.
 
 ## Validation Notes
 
+- Backend projects require the .NET 10 SDK. Before deploying to an existing
+  Azure Function App, configure its stack for .NET 10 isolated and verify the
+  hosting plan supports it. Linux Consumption does not support .NET 10; migrate
+  to a supported plan first. Deployment scripts do not upgrade existing apps.
 - Backend build: `dotnet build` from `api/`
 - Frontend build: `npm run build` from `frontend/`
 - UTC-pattern audit can be run using repository audit scripts/commands used during migration.

@@ -1,7 +1,7 @@
 # Maa Tara Cafe — Comprehensive Application Documentation
 
 > **Version:** 3.1 | **Last Updated:** October 23, 2026<br>
-> **Stack:** Angular 19.2 + .NET 9 Azure Functions (Isolated Worker) + MongoDB Atlas  
+> **Stack:** Angular 19.2 + .NET 10 Azure Functions (Isolated Worker) + MongoDB Atlas
 > **Domain:** Multi-outlet cafe management + online ordering platform
 
 > **Recent Changes (July–October 2026):**
@@ -623,7 +623,7 @@ affect making cost and the suggested price, but cannot be edited from this scree
 │  Icons: Font Awesome 6.4                                        │
 ├─────────────────────────────────────────────────────────────────┤
 │                      API GATEWAY                                │
-│  Azure Functions V4 (Isolated Worker, .NET 9)                   │
+│  Azure Functions V4 (Isolated Worker, .NET 10)                  │
 │  79 Function files | 454 HTTP triggers | 4 Timer triggers       │
 │  Route Prefix: /api/                                            │
 │  Auth: JWT (BCrypt, 24hr expiry) + Centralized AuthMiddleware   │
@@ -899,7 +899,7 @@ Most business collections are outlet-scoped (with select global collections such
 │                                                                      │
 │  ┌─────────────────────┐     ┌──────────────────────────────┐       │
 │  │ Azure Static Web App│     │ Azure Functions App           │       │
-│  │ (Angular 19 PWA)    │────▶│ (.NET 9 Isolated Worker)     │       │
+│  │ (Angular 19 PWA)    │────▶│ (.NET 10 Isolated Worker)    │       │
 │  │                     │     │ 454 HTTP Triggers             │       │
 │  │ • Service Worker    │     │ 4 Timer Triggers              │       │
 │  │ • Offline Queue     │     │ No warmup trigger in current build │  │

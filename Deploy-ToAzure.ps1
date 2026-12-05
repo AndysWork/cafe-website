@@ -149,7 +149,7 @@ if ($functionAppExists) {
         --storage-account $StorageAccountName `
         --consumption-plan-location $Location `
         --runtime dotnet-isolated `
-        --runtime-version 9.0 `
+        --runtime-version 10.0 `
         --functions-version 4 `
         --os-type Windows `
         --only-show-errors `
