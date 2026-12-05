@@ -6,6 +6,7 @@ import { DineInService, DineInSessionOrder } from '../../services/dine-in.servic
 import { MenuService, MenuItem } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
 import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
+import { DineInBill, TableDiscountType } from '../../models/dine-in.model';
 import { Component, EventEmitter, Output } from '@angular/core';
 import { WaiterTakeawayComponent } from '../waiter-takeaway/waiter-takeaway.component';
 
@@ -32,10 +33,28 @@ describe('WaiterDineInComponent customer attribution', () => {
     kotReprintCount: 0, createdAt: '2026-10-24T00:00:00Z', total: 20,
     itemCount: 1, items: [], canCancelKot: status === 'pending'
   });
+  const bill = (type: TableDiscountType = 'none', overrides: Partial<DineInBill> = {}): DineInBill => ({
+    sessionId: 's1', outletId: 'outlet-1', outletName: 'Cafe', tableNumber: 'T1',
+    tableDiscountType: type, status: 'active', paymentStatus: 'unpaid', amountPaid: 0,
+    amountDue: 100, paymentEntries: [], voidRequests: [], timeline: [], rounds: [],
+    totalItemsCount: 1, subtotal: 100, discountAmount: type === 'happy10' ? 10 : 0,
+    loyaltyPointsUsed: 0, loyaltyDiscountAmount: 0, taxAmount: 0, grandTotal: 100,
+    createdAt: '', canAddItems: true, canRequestBill: true, ...overrides
+  });
 
   beforeEach(() => {
     dineIn = jasmine.createSpyObj<DineInService>('DineInService',
-      ['placeWaiterDineInOrder', 'cancelDineInKot', 'getDineInSessionOrders', 'getPendingQrDineInOrders']);
+      ['placeWaiterDineInOrder', 'cancelDineInKot', 'getDineInSessionOrders', 'getPendingQrDineInOrders',
+        'getStaffSessionBill', 'setTableDiscount']);
+    dineIn.getStaffSessionBill.and.returnValue(of(bill()));
+    dineIn.setTableDiscount.and.callFake((_table, _outlet, type, items) => {
+      const subtotal = items.reduce((sum, item) => sum + 20 * item.quantity, 0);
+      const discount = subtotal * (type === 'staff' ? .2 : type === 'family' ? .3 : type === 'happy10' ? .1 : 0);
+      const session = bill(type);
+      dineIn.getStaffSessionBill.and.returnValue(of(session));
+      return of({ discountType: type, roundSubtotal: subtotal, roundDiscountAmount: discount,
+        roundTotal: subtotal - discount, session });
+    });
     dineIn.placeWaiterDineInOrder.and.returnValue(of({ message: 'Sent' }));
     dineIn.cancelDineInKot.and.returnValue(of({ message: 'KOT cancelled', orderId: 'o1' }));
     dineIn.getDineInSessionOrders.and.returnValue(of({ orders: [] }));
@@ -68,6 +87,124 @@ describe('WaiterDineInComponent customer attribution', () => {
 
   afterEach(() => component.ngOnDestroy());
 
+  it('restores the table selection and switches all rounds rather than only the draft', () => {
+    component.tables[0] = { ...table('T1'), sessionId: 's1', status: 'occupied' };
+    dineIn.getStaffSessionBill.and.returnValue(of(bill('staff')));
+    component.selectTable('T1');
+    component.addToCart(menuItem);
+    expect(component.isStaffOrder).toBeTrue();
+    expect(component.cartTotal).toBe(16);
+    component.toggleOrderDiscount('family');
+    expect(dineIn.setTableDiscount).toHaveBeenCalledWith('T1', 'outlet-1', 'family', jasmine.any(Array));
+    expect(component.isStaffOrder).toBeFalse();
+    expect(component.isFamilyOrder).toBeTrue();
+    expect(component.cartTotal).toBe(14);
+    component.toggleOrderDiscount('family');
+    expect(component.tableDiscountType).toBe('none');
+    expect(component.cartTotal).toBe(20);
+    expect(dineIn.setTableDiscount.calls.mostRecent().args[2]).toBe('none');
+  });
+
+  it('directly switches Staff to HAPPY10, requotes changed drafts and removes the whole-table coupon', () => {
+    component.tables[0] = { ...table('T1'), sessionId: 's1', status: 'occupied' };
+    dineIn.getStaffSessionBill.and.returnValue(of(bill('staff')));
+    component.selectTable('T1');
+    component.addToCart(menuItem);
+    component.happyHourAvailable = true;
+    component.applyHappyHour();
+    expect(component.tableDiscountType).toBe('happy10');
+    expect(component.isStaffOrder).toBeFalse();
+    expect(component.isFamilyOrder).toBeFalse();
+    expect(component.cartTotal).toBe(18);
+    component.changeQuantity(component.cart[0], 1);
+    expect(component.happyHourSelected).toBeTrue();
+    expect(component.happyHourDiscount).toBe(4);
+    expect(component.cartTotal).toBe(36);
+    component.removeHappyHour();
+    expect(dineIn.setTableDiscount.calls.mostRecent().args[2]).toBe('none');
+    expect(component.happyHourSelected).toBeFalse();
+    expect(component.cartTotal).toBe(40);
+  });
+
+  it('retains table HAPPY10 outside its application window and submits a zero-discount combo draft', () => {
+    component.tables[0] = { ...table('T1'), sessionId: 's1', status: 'occupied' };
+    dineIn.getStaffSessionBill.and.returnValue(of(bill('happy10')));
+    dineIn.setTableDiscount.and.returnValue(of({
+      discountType: 'happy10', roundSubtotal: 20, roundDiscountAmount: 0,
+      roundTotal: 20, session: bill('happy10')
+    }));
+    component.selectTable('T1');
+    component.addToCart({ ...menuItem, id: 'combo' });
+    expect(component.happyHourSelected).toBeTrue();
+    expect(component.happyHourDiscount).toBe(0);
+    expect(component.canSubmit).toBeTrue();
+    component.submitOrder();
+    expect(dineIn.placeWaiterDineInOrder).toHaveBeenCalledWith(jasmine.objectContaining({
+      tableDiscountType: 'happy10', couponCode: 'HAPPY10', expectedHappyHourDiscount: 0,
+      expectedHappyHourSubtotal: 20, expectedHappyHourTotal: 20
+    }));
+  });
+
+  it('blocks payment-conflicted switches and keeps the old discount when a switch fails', () => {
+    component.tables[0] = { ...table('T1'), sessionId: 's1', status: 'occupied' };
+    dineIn.getStaffSessionBill.and.returnValue(of(bill('staff', { paymentStatus: 'pending_cash' })));
+    component.selectTable('T1');
+    component.toggleOrderDiscount('family');
+    expect(dineIn.setTableDiscount).not.toHaveBeenCalled();
+    dineIn.getStaffSessionBill.and.returnValue(of(bill('staff')));
+    component.selectTable('T1');
+    dineIn.setTableDiscount.and.returnValue(throwError(() => ({ error: { error: 'The table changed' } })));
+    component.toggleOrderDiscount('family');
+    expect(component.tableDiscountType).toBe('staff');
+    expect(component.isFamilyOrder).toBeFalse();
+    expect(component.errorMessage).toContain('table changed');
+    expect(dineIn.setTableDiscount).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not restore a late whole-table discount response on another table', () => {
+    component.tables[0] = { ...table('T1'), sessionId: 's1', status: 'occupied' };
+    const pending = new Subject<{
+      discountType: TableDiscountType; roundSubtotal: number; roundDiscountAmount: number;
+      roundTotal: number; session: DineInBill | null;
+    }>();
+    dineIn.setTableDiscount.and.returnValue(pending);
+    component.selectTable('T1');
+    component.toggleOrderDiscount('family');
+    component.selectTable('T2');
+    pending.next({ discountType: 'family', roundSubtotal: 0, roundDiscountAmount: 0,
+      roundTotal: 0, session: bill('family') });
+    expect(component.selectedTableNumber).toBe('T2');
+    expect(component.tableDiscountType).toBeNull();
+    expect(component.isFamilyOrder).toBeFalse();
+  });
+
+  it('does not repeatedly requote HAPPY10 after a failed table discount request', () => {
+    component.tables[0] = { ...table('T1'), sessionId: 's1', status: 'occupied' };
+    dineIn.getStaffSessionBill.and.returnValue(of(bill('happy10')));
+    dineIn.setTableDiscount.and.returnValue(throwError(() => ({ error: { error: 'Eligibility unavailable' } })));
+    component.selectTable('T1');
+    component.addToCart(menuItem);
+    expect(dineIn.setTableDiscount).toHaveBeenCalledTimes(1);
+    expect(component.canSubmit).toBeFalse();
+    expect(component.errorMessage).toContain('Eligibility unavailable');
+  });
+
+  it('clears the HAPPY10 preview when a floor refresh restores a different table discount', () => {
+    component.tables[0] = { ...table('T1'), sessionId: 's1', status: 'occupied' };
+    component.selectTable('T1');
+    component.addToCart(menuItem);
+    component.happyHourAvailable = true;
+    component.applyHappyHour();
+    dineIn.getStaffSessionBill.and.returnValue(of(bill('family')));
+    tables.getFloor.and.returnValue(of({ tables: component.tables, summary }));
+    component.ngOnInit();
+    expect(component.isFamilyOrder).toBeTrue();
+    expect(component.happyHourSelected).toBeFalse();
+    expect(component.happyHourDiscount).toBe(0);
+    expect(component.cartTotal).toBe(14);
+    expect(component.canSubmit).toBeTrue();
+  });
+
   it('quotes dine-in pricing, previews savings and submits the reviewed HAPPY10 amounts', () => {
     component.selectTable('T1');
     component.addToCart(menuItem);
@@ -99,8 +236,10 @@ describe('WaiterDineInComponent customer attribution', () => {
       expect(component.happyHourDiscount).toBe(0);
       happyHour.quote.calls.reset();
       component.applyHappyHour();
-      expect(happyHour.quote).not.toHaveBeenCalled();
-      component.toggleOrderDiscount(discount);
+      expect(happyHour.quote).toHaveBeenCalled();
+      expect(component.isStaffOrder).toBeFalse();
+      expect(component.isFamilyOrder).toBeFalse();
+      expect(component.happyHourSelected).toBeTrue();
     }
   });
 

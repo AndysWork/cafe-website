@@ -1581,6 +1581,14 @@ public class OrderFunction
                 reconciliationSession = session;
             }
 
+            if (reconciliationSession?.TableDiscountType is string tableDiscount
+                && (isStaffOrder != (tableDiscount == "staff") || isFamilyOrder != (tableDiscount == "family")))
+            {
+                var conflict = req.CreateResponse(HttpStatusCode.Conflict);
+                await conflict.WriteAsJsonAsync(new { error = "Use the waiter table discount controls to change the discount across the whole bill." });
+                return conflict;
+            }
+
             var retainOrderHappyHour = HappyHourCouponPolicy.IsHappyHourCoupon(order.CouponCode)
                 && !reconcileRequest.ClearCouponAndLoyalty && !isStaffOrder && !isFamilyOrder;
             var retainTableHappyHour = HappyHourCouponPolicy.IsHappyHourCoupon(reconciliationSession?.CouponCode)

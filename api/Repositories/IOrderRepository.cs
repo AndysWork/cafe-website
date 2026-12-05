@@ -53,6 +53,9 @@ public interface IOrderRepository
     Task<List<DineInSession>> GetUserDineInSessionsAsync(string userId);
     Task<bool> UpdateDineInSessionAsync(DineInSession session);
     Task<bool> UpdateDineInSessionAsync(DineInSession session, DateTime? expectedUpdatedAt);
+    Task<bool> TrySetDineInTableDiscountAsync(DineInSession session, IReadOnlyCollection<Order> rounds,
+        DateTime expectedSessionUpdatedAt, IReadOnlyDictionary<string, DateTime> expectedOrderUpdatedAt);
+    Task<bool> TryAppendDineInRoundAsync(DineInSession session, Order round, DateTime expectedSessionUpdatedAt);
     Task<bool> TryUpdateDineInSessionTotalsAsync(DineInSession session, DateTime expectedUpdatedAt, bool updatePayments = false);
     Task<bool> TransitionDineInPaymentStatusAsync(string sessionId, IReadOnlyCollection<string> expectedStatuses, string newStatus);
 }

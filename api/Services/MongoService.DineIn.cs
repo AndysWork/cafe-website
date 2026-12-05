@@ -264,6 +264,117 @@ public partial class MongoService
     public Task<bool> UpdateDineInSessionAsync(DineInSession session) =>
         UpdateDineInSessionAsync(session, null);
 
+    public async Task<bool> TrySetDineInTableDiscountAsync(DineInSession session, IReadOnlyCollection<Order> rounds,
+        DateTime expectedSessionUpdatedAt, IReadOnlyDictionary<string, DateTime> expectedOrderUpdatedAt)
+    {
+        using var transaction = await _database.Client.StartSessionAsync();
+        return await transaction.WithTransactionAsync(async (handle, token) =>
+        {
+            var now = GetUtcNow();
+            session.UpdatedAt = now < expectedSessionUpdatedAt.AddMilliseconds(1)
+                ? expectedSessionUpdatedAt.AddMilliseconds(1) : now;
+            var sessionFilter = Builders<DineInSession>.Filter.And(
+                DineInSessionVersionFilter(session, expectedSessionUpdatedAt), UnpaidDineInSessionFilter());
+            var savedSession = await _dineInSessions.UpdateOneAsync(handle, sessionFilter, TableBillUpdate(session), cancellationToken: token);
+            if (savedSession.MatchedCount != 1)
+            {
+                await handle.AbortTransactionAsync(token);
+                return false;
+            }
+            foreach (var round in rounds.Where(round => round.Status is not ("cancelled" or "rejected")))
+            {
+                var version = expectedOrderUpdatedAt[round.Id!];
+                round.UpdatedAt = now < version.AddMilliseconds(1) ? version.AddMilliseconds(1) : now;
+                var roundBuilder = Builders<Order>.Filter;
+                var idFilter = roundBuilder.Eq("_id", round.Id);
+                if (MongoDB.Bson.ObjectId.TryParse(round.Id, out var objectId))
+                    idFilter = roundBuilder.Or(idFilter, roundBuilder.Eq("_id", objectId));
+                var filter = roundBuilder.And(idFilter, roundBuilder.Eq(order => order.UpdatedAt, version),
+                    roundBuilder.Nin(order => order.Status, new[] { "cancelled", "rejected" }),
+                    roundBuilder.Nin(order => order.PaymentStatus,
+                        new[] { "paid", "processing", "partially_paid", "pending_cash", "pending_verification" }));
+                var update = Builders<Order>.Update
+                    .Set(order => order.IsStaffOrder, round.IsStaffOrder)
+                    .Set(order => order.IsFamilyOrder, round.IsFamilyOrder)
+                    .Set(order => order.StaffDiscountAmount, round.StaffDiscountAmount)
+                    .Set(order => order.FamilyDiscountAmount, round.FamilyDiscountAmount)
+                    .Set(order => order.DiscountAmount, round.DiscountAmount)
+                    .Set(order => order.CouponCode, round.CouponCode)
+                    .Set(order => order.LoyaltyDiscountAmount, round.LoyaltyDiscountAmount)
+                    .Set(order => order.LoyaltyPointsUsed, round.LoyaltyPointsUsed)
+                    .Set(order => order.Items, round.Items)
+                    .Set(order => order.Total, round.Total)
+                    .Set(order => order.UpdatedAt, round.UpdatedAt);
+                var savedRound = await _orders.UpdateOneAsync(handle, filter, update, cancellationToken: token);
+                if (savedRound.MatchedCount != 1)
+                {
+                    await handle.AbortTransactionAsync(token);
+                    return false;
+                }
+            }
+            return true;
+        }, new TransactionOptions(readConcern: ReadConcern.Snapshot, writeConcern: WriteConcern.WMajority));
+    }
+
+    public async Task<bool> TryAppendDineInRoundAsync(DineInSession session, Order round, DateTime expectedSessionUpdatedAt)
+    {
+        using var transaction = await _database.Client.StartSessionAsync();
+        return await transaction.WithTransactionAsync(async (handle, token) =>
+        {
+            var now = GetUtcNow();
+            session.UpdatedAt = now < expectedSessionUpdatedAt.AddMilliseconds(1)
+                ? expectedSessionUpdatedAt.AddMilliseconds(1) : now;
+            var update = TableBillUpdate(session)
+                .Set(s => s.CustomerName, session.CustomerName)
+                .Set(s => s.CustomerPhone, session.CustomerPhone)
+                .Set(s => s.WaiterUserId, session.WaiterUserId)
+                .Set(s => s.WaiterName, session.WaiterName);
+            var savedSession = await _dineInSessions.UpdateOneAsync(handle,
+                DineInSessionVersionFilter(session, expectedSessionUpdatedAt), update, cancellationToken: token);
+            if (savedSession.MatchedCount != 1)
+            {
+                await handle.AbortTransactionAsync(token);
+                return false;
+            }
+            await _orders.InsertOneAsync(handle, round, cancellationToken: token);
+            return true;
+        }, new TransactionOptions(readConcern: ReadConcern.Snapshot, writeConcern: WriteConcern.WMajority));
+    }
+
+    private static FilterDefinition<DineInSession> DineInSessionVersionFilter(DineInSession session, DateTime version)
+    {
+        var builder = Builders<DineInSession>.Filter;
+        var idFilter = builder.Eq("_id", session.Id);
+        if (MongoDB.Bson.ObjectId.TryParse(session.Id, out var objectId))
+            idFilter = builder.Or(idFilter, builder.Eq("_id", objectId));
+        return builder.And(idFilter, builder.Eq(s => s.UpdatedAt, version),
+            builder.Eq(s => s.Status, "active"), builder.Ne(s => s.PaymentStatus, "processing"));
+    }
+
+    private static FilterDefinition<DineInSession> UnpaidDineInSessionFilter()
+    {
+        var builder = Builders<DineInSession>.Filter;
+        return builder.And(builder.Eq(s => s.AmountPaid, 0),
+            builder.Nin(s => s.PaymentStatus, new[] { "paid", "processing", "partially_paid", "pending_cash", "pending_verification" }),
+            builder.Not(builder.ElemMatch(s => s.PaymentEntries,
+                entry => entry.Status == "pending" || (entry.Status == "confirmed" && entry.Amount > 0))));
+    }
+
+    private static UpdateDefinition<DineInSession> TableBillUpdate(DineInSession session) =>
+        Builders<DineInSession>.Update
+            .Set(s => s.OrderIds, session.OrderIds)
+            .Set(s => s.TableDiscountType, session.TableDiscountType)
+            .Set(s => s.Subtotal, session.Subtotal)
+            .Set(s => s.TaxAmount, session.TaxAmount)
+            .Set(s => s.GrandTotal, session.GrandTotal)
+            .Set(s => s.CouponCode, session.CouponCode)
+            .Set(s => s.DiscountAmount, session.DiscountAmount)
+            .Set(s => s.HappyHourEligibility, session.HappyHourEligibility)
+            .Set(s => s.LoyaltyDiscountAmount, session.LoyaltyDiscountAmount)
+            .Set(s => s.LoyaltyPointsUsed, session.LoyaltyPointsUsed)
+            .Set(s => s.Timeline, session.Timeline)
+            .Set(s => s.UpdatedAt, session.UpdatedAt);
+
     public async Task<bool> UpdateDineInSessionAsync(DineInSession session, DateTime? expectedUpdatedAt)
     {
         if (session == null || string.IsNullOrWhiteSpace(session.Id)) return false;
@@ -279,7 +390,7 @@ public partial class MongoService
             filter = Builders<DineInSession>.Filter.And(filter,
                 Builders<DineInSession>.Filter.Eq(s => s.UpdatedAt, expectedUpdatedAt.Value),
                 Builders<DineInSession>.Filter.Eq(s => s.Status, "active"),
-                Builders<DineInSession>.Filter.Ne(s => s.PaymentStatus, "processing"));
+                UnpaidDineInSessionFilter());
             if (session.UpdatedAt < expectedUpdatedAt.Value.AddMilliseconds(1))
                 session.UpdatedAt = expectedUpdatedAt.Value.AddMilliseconds(1);
         }
@@ -306,6 +417,7 @@ public partial class MongoService
             .Set(s => s.TaxAmount, session.TaxAmount)
             .Set(s => s.DiscountAmount, session.DiscountAmount)
             .Set(s => s.CouponCode, session.CouponCode)
+            .Set(s => s.TableDiscountType, session.TableDiscountType)
             .Set(s => s.HappyHourEligibility, session.HappyHourEligibility)
             .Set(s => s.LoyaltyDiscountAmount, session.LoyaltyDiscountAmount)
             .Set(s => s.LoyaltyPointsUsed, session.LoyaltyPointsUsed)

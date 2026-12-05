@@ -34,7 +34,8 @@ Content-Type: application/json
   }]
 }
 
-### Send the round; replace expected amounts with the exact quote response
+### Send the first round; on occupied tables select HAPPY10 below first
+# Replace expected amounts with the exact quote response.
 POST {{baseUrl}}/dine-in/order
 Authorization: Bearer {{token}}
 Content-Type: application/json
@@ -46,10 +47,45 @@ Content-Type: application/json
   "paymentMethod": "dine_in_tab",
   "channel": "shop",
   "couponCode": "HAPPY10",
+  "tableDiscountType": "happy10",
   "expectedHappyHourSubtotal": 100,
   "expectedHappyHourDiscount": 10,
   "expectedHappyHourTotal": 90,
   "items": [{ "menuItemId": "{{menuItemId}}", "quantity": 1 }]
+}
+
+### Select HAPPY10 for all existing unpaid rounds and preview the draft
+POST {{baseUrl}}/dine-in/table-discount
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "outletId": "{{outletId}}",
+  "tableNumber": "T1",
+  "discountType": "happy10",
+  "items": [{ "menuItemId": "{{menuItemId}}", "quantity": 1 }]
+}
+
+### Replace the whole-table discount with Family (use staff for 20%)
+POST {{baseUrl}}/dine-in/table-discount
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "outletId": "{{outletId}}",
+  "tableNumber": "T1",
+  "discountType": "family"
+}
+
+### Remove the whole-table discount, including existing rounds
+POST {{baseUrl}}/dine-in/table-discount
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "outletId": "{{outletId}}",
+  "tableNumber": "T1",
+  "discountType": "none"
 }
 
 ### Rejected: HAPPY10 cannot be combined with staff/family pricing

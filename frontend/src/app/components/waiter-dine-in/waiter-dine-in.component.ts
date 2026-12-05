@@ -10,6 +10,7 @@ import { getOrderingUnavailableReason } from '../../models/outlet.model';
 import { WaiterTakeawayComponent } from '../waiter-takeaway/waiter-takeaway.component';
 import { familyOrderDiscount, staffOrderDiscount } from '../../utils/staff-order-discount';
 import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
+import { DineInBill, TableDiscountType } from '../../models/dine-in.model';
 
 interface WaiterCartLine {
   menuItem: MenuItem;
@@ -34,6 +35,14 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   private readonly subscriptions = new Subscription();
   private tableFloorSubscription?: Subscription;
   private tableOrdersSubscription?: Subscription;
+  private tableBillSubscription?: Subscription;
+  tableBill: DineInBill | null = null;
+  tableDiscountType: TableDiscountType | null = null;
+  changingTableDiscount = false;
+  loadingTableDiscount = false;
+  private tableDiscountRevision = 0;
+  private tableDiscountLoadFailed = false;
+  private tableDiscountChangeFailed = false;
 
   activeTab: 'order' | 'takeaway' | 'qr' = 'order';
   readyTakeawayCount = 0;
@@ -87,6 +96,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.tableFloorSubscription?.unsubscribe();
     this.tableOrdersSubscription?.unsubscribe();
+    this.tableBillSubscription?.unsubscribe();
     this.subscriptions.unsubscribe();
   }
 
@@ -143,6 +153,11 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   }
 
   toggleOrderDiscount(type: 'staff' | 'family'): void {
+    if (this.submittingOrder || this.changingTableDiscount || this.loadingTables || this.loadingTableDiscount) return;
+    if (this.selectedTable?.sessionId) {
+      this.setTableDiscount(this.tableDiscountType === type ? 'none' : type);
+      return;
+    }
     this.clearHappyHour();
     if (type === 'staff') {
       this.isStaffOrder = !this.isStaffOrder;
@@ -151,6 +166,20 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
       this.isFamilyOrder = !this.isFamilyOrder;
       this.isStaffOrder = false;
     }
+    this.tableDiscountType = this.isStaffOrder ? 'staff' : this.isFamilyOrder ? 'family' : 'none';
+  }
+
+  get happyHourSelected(): boolean {
+    return this.tableDiscountType === 'happy10' || this.happyHourDiscount > 0;
+  }
+
+  get tableDiscountBlockReason(): string {
+    const bill = this.tableBill;
+    if (!bill) return '';
+    if (bill.status !== 'active') return 'Reopen ordering before changing the table discount.';
+    return bill.amountPaid > 0 || ['paid', 'processing', 'partially_paid', 'pending_cash', 'pending_verification'].includes(bill.paymentStatus)
+      || bill.paymentEntries.some(entry => entry.status === 'pending' || (entry.status === 'confirmed' && entry.amount > 0))
+      ? 'Resolve existing table payments before changing its discount.' : '';
   }
 
   get cartTotal(): number {
@@ -158,15 +187,17 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   }
 
   get happyHourNeedsReview(): boolean {
-    return this.happyHourDiscount > 0 && (!this.happyHourAvailable
+    return this.happyHourSelected && this.cart.length > 0 && ((!this.happyHourAvailable && this.tableBill?.tableDiscountType !== 'happy10')
       || this.isStaffOrder || this.isFamilyOrder
       || this.happyHourQuoteKey !== this.currentHappyHourQuoteKey()
       || Math.round(this.happyHourSubtotal * 100) !== Math.round(this.cartSubtotal * 100));
   }
 
   get canSubmit(): boolean {
-    return !!this.selectedTableNumber && !!this.cart.length && !this.submittingOrder
-      && !this.quotingHappyHour && !this.happyHourNeedsReview && !this.orderingUnavailableReason;
+    return !!this.selectedTableNumber && !!this.cart.length && !this.submittingOrder && !this.loadingTables
+      && !this.quotingHappyHour && !this.changingTableDiscount && !this.loadingTableDiscount
+      && !this.tableDiscountLoadFailed
+      && !this.happyHourNeedsReview && !this.orderingUnavailableReason;
   }
 
   get cartItemCount(): number {
@@ -177,6 +208,12 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
     this.clearHappyHour();
     this.isStaffOrder = false;
     this.isFamilyOrder = false;
+    if (!this.selectedTable?.sessionId) this.tableDiscountType = 'none';
+    this.tableDiscountType = null;
+    this.tableBill = null;
+    this.tableDiscountRevision++;
+    this.tableDiscountChangeFailed = false;
+    this.tableDiscountLoadFailed = false;
     this.selectedTableNumber = tableNumber;
     this.mobileCartOpen = false;
     this.customerName = this.selectedTable?.customerName || '';
@@ -207,6 +244,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
     } else {
       this.cart.push({ menuItem, quantity: 1, variantName, addOnNames });
     }
+    this.refreshDiscountAfterCartChange();
   }
 
   changeQuantity(line: WaiterCartLine, change: number): void {
@@ -220,6 +258,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
       this.isStaffOrder = false;
       this.isFamilyOrder = false;
     }
+    this.refreshDiscountAfterCartChange();
   }
 
   openMobileCheckout(): void {
@@ -263,12 +302,14 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
     this.errorMessage = '';
     const outletId = this.outletService.getSelectedOutletId() || undefined;
     this.subscriptions.add(this.dineInService.placeWaiterDineInOrder({
+      tableDiscountType: this.tableDiscountType ?? (this.selectedTable?.sessionId ? undefined
+        : this.isStaffOrder ? 'staff' : this.isFamilyOrder ? 'family' : 'none'),
       isStaffOrder: this.isStaffOrder,
       isFamilyOrder: this.isFamilyOrder,
-      couponCode: this.happyHourDiscount > 0 ? 'HAPPY10' : undefined,
-      expectedHappyHourDiscount: this.happyHourDiscount > 0 ? this.happyHourDiscount : undefined,
-      expectedHappyHourSubtotal: this.happyHourDiscount > 0 ? this.happyHourSubtotal : undefined,
-      expectedHappyHourTotal: this.happyHourDiscount > 0 ? this.cartTotal : undefined,
+      couponCode: this.happyHourSelected ? 'HAPPY10' : undefined,
+      expectedHappyHourDiscount: this.happyHourSelected ? this.happyHourDiscount : undefined,
+      expectedHappyHourSubtotal: this.happyHourSelected ? this.happyHourSubtotal : undefined,
+      expectedHappyHourTotal: this.happyHourSelected ? this.cartTotal : undefined,
       tableNumber: this.selectedTableNumber,
       outletId,
       customerName: this.customerName.trim() || undefined,
@@ -283,6 +324,8 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
       next: response => {
         this.message = response?.message || 'Order sent to the kitchen.';
         this.cart = [];
+        this.tableDiscountType = null;
+        this.tableBill = null;
         this.clearHappyHour();
         this.isStaffOrder = false;
         this.isFamilyOrder = false;
@@ -299,9 +342,14 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   }
 
   applyHappyHour(): void {
+    if (this.loadingTables || this.loadingTableDiscount) return;
+    if (this.selectedTable?.sessionId) {
+      this.setTableDiscount('happy10');
+      return;
+    }
     const outletId = this.outletService.getSelectedOutletId();
     if (!outletId || !this.selectedTableNumber || !this.cart.length || !this.happyHourAvailable
-      || this.isStaffOrder || this.isFamilyOrder || this.quotingHappyHour
+      || this.quotingHappyHour
       || this.submittingOrder || this.orderingUnavailableReason) return;
     const key = this.currentHappyHourQuoteKey();
     this.quotingHappyHour = true;
@@ -312,7 +360,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
     })), 'dine-in').subscribe({
       next: quote => {
         this.quotingHappyHour = false;
-        if (key !== this.currentHappyHourQuoteKey() || this.isStaffOrder || this.isFamilyOrder) {
+        if (key !== this.currentHappyHourQuoteKey()) {
           this.errorMessage = 'The table or round changed. Apply HAPPY10 again.';
           return;
         }
@@ -321,6 +369,9 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
           return;
         }
         this.happyHourDiscount = quote.discountAmount;
+        this.isStaffOrder = false;
+        this.isFamilyOrder = false;
+        this.tableDiscountType = 'happy10';
         this.happyHourSubtotal = quote.subtotal;
         this.happyHourQuoteKey = key;
       },
@@ -336,6 +387,73 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
     this.happyHourSubtotal = 0;
     this.happyHourQuoteKey = '';
     this.happyHourRevision++;
+  }
+
+  removeHappyHour(): void {
+    if (this.loadingTables || this.loadingTableDiscount || this.submittingOrder || this.changingTableDiscount) return;
+    if (this.selectedTable?.sessionId) this.setTableDiscount('none');
+    else {
+      this.clearHappyHour();
+      this.tableDiscountType = 'none';
+    }
+  }
+
+  private refreshDiscountAfterCartChange(): void {
+    if (this.tableBill?.tableDiscountType) {
+      this.tableDiscountType = this.tableBill.tableDiscountType;
+      this.isStaffOrder = this.tableDiscountType === 'staff';
+      this.isFamilyOrder = this.tableDiscountType === 'family';
+      if (this.tableDiscountType === 'happy10' && this.cart.length) this.setTableDiscount('happy10');
+    } else if (this.tableDiscountType === 'happy10') {
+      this.tableDiscountType = 'none';
+    }
+  }
+
+  private setTableDiscount(type: TableDiscountType): void {
+    const outletId = this.outletService.getSelectedOutletId();
+    if (!outletId || !this.selectedTableNumber || this.submittingOrder || this.changingTableDiscount || this.loadingTableDiscount
+      || this.tableDiscountBlockReason || this.orderingUnavailableReason) return;
+    this.tableDiscountRevision++;
+    this.tableBillSubscription?.unsubscribe();
+    this.clearHappyHour();
+    const key = this.currentHappyHourQuoteKey();
+    this.changingTableDiscount = true;
+    this.errorMessage = '';
+    this.subscriptions.add(this.dineInService.setTableDiscount(this.selectedTableNumber, outletId, type,
+      this.cart.map(line => ({
+        menuItemId: line.menuItem.id, quantity: line.quantity,
+        selectedVariantName: line.variantName, selectedAddOnNames: line.addOnNames
+      }))).subscribe({
+      next: result => {
+        this.changingTableDiscount = false;
+        this.tableDiscountChangeFailed = false;
+        if (key !== this.currentHappyHourQuoteKey()) {
+          this.errorMessage = 'The table or round changed. Refresh the table discount before sending.';
+          this.loadSelectedTableOrders();
+          return;
+        }
+        this.tableBill = result.session;
+        this.tableDiscountType = result.discountType;
+        this.isStaffOrder = result.discountType === 'staff';
+        this.isFamilyOrder = result.discountType === 'family';
+        if (type === 'happy10') {
+          if (Math.round(result.roundSubtotal * 100) !== Math.round(this.cartSubtotal * 100)) {
+            this.errorMessage = 'Item prices changed. Refresh the menu and review the round.';
+            return;
+          }
+          this.happyHourDiscount = result.roundDiscountAmount;
+          this.happyHourSubtotal = result.roundSubtotal;
+          this.happyHourQuoteKey = key;
+        }
+        this.loadSelectedTableOrders();
+      },
+      error: error => {
+        this.changingTableDiscount = false;
+        this.tableDiscountChangeFailed = true;
+        this.errorMessage = error?.error?.error || error?.message || 'Could not change the table discount. Refresh its bill before retrying.';
+        this.loadSelectedTableOrders();
+      }
+    }));
   }
 
   private currentHappyHourQuoteKey(): string {
@@ -515,6 +633,13 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
         this.tables = result.tables;
         if (previousSessionId !== this.selectedTable?.sessionId) {
           this.customerName = this.selectedTable?.customerName || '';
+          if (previousSessionId) {
+            this.clearHappyHour();
+            this.tableDiscountType = null;
+            this.tableBill = null;
+            this.isStaffOrder = this.isFamilyOrder = false;
+            this.tableDiscountRevision++;
+          }
         }
         this.loadingTables = false;
         this.loadSelectedTableOrders();
@@ -560,12 +685,42 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   }
 
   private loadSelectedTableOrders(): void {
+    if (this.changingTableDiscount) return;
     this.tableOrdersSubscription?.unsubscribe();
+    this.tableBillSubscription?.unsubscribe();
     const sessionId = this.selectedTable?.sessionId;
     if (!sessionId) {
       this.currentSessionOrders = [];
+      this.tableBill = null;
+      this.loadingTableDiscount = false;
+      this.tableDiscountLoadFailed = false;
       return;
     }
+    const revision = this.tableDiscountRevision;
+    this.loadingTableDiscount = true;
+    this.tableBillSubscription = this.dineInService.getStaffSessionBill(sessionId).subscribe({
+      next: bill => {
+        this.loadingTableDiscount = false;
+        this.tableDiscountLoadFailed = false;
+        if (revision !== this.tableDiscountRevision) return;
+        this.tableBill = bill;
+        if (!this.changingTableDiscount) {
+          if ((bill.tableDiscountType ?? null) !== this.tableDiscountType
+            || (bill.tableDiscountType !== 'happy10' && this.happyHourDiscount > 0))
+            this.clearHappyHour();
+          this.tableDiscountType = bill.tableDiscountType ?? null;
+          this.isStaffOrder = bill.tableDiscountType === 'staff';
+          this.isFamilyOrder = bill.tableDiscountType === 'family';
+          if (!this.tableDiscountChangeFailed && bill.tableDiscountType === 'happy10' && this.cart.length && this.happyHourNeedsReview)
+            this.setTableDiscount('happy10');
+        }
+      },
+      error: error => {
+        this.loadingTableDiscount = false;
+        this.tableDiscountLoadFailed = true;
+        this.errorMessage = error?.error?.error || error?.message || 'Could not load the table discount. Refresh before sending.';
+      }
+    });
     this.tableOrdersSubscription = this.dineInService.getDineInSessionOrders(sessionId).subscribe({
       next: result => {
         this.currentSessionOrders = (result.orders || []).filter(order => order.status !== 'cancelled');

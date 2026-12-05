@@ -476,6 +476,8 @@ public class OrderItemAddOn
 // Request/Response DTOs
 public class CreateOrderRequest
 {
+    [AllowedValuesList("none", "staff", "family", "happy10")]
+    public string? TableDiscountType { get; set; }
     public JourneyContext? Journey { get; set; }
 
     public bool IsStaffOrder { get; set; }

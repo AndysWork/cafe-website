@@ -44,7 +44,8 @@ public static class DineInBillTotals
     public static void Apply(DineInSession session, IEnumerable<Order> orders)
     {
         var activeOrders = orders
-            .Where(order => !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            .Where(order => !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(order.Status, "rejected", StringComparison.OrdinalIgnoreCase))
             .ToList();
         session.Subtotal = activeOrders.Sum(order => order.Subtotal);
         session.TaxAmount = 0;

@@ -62,6 +62,7 @@ export interface DineInTimelineEvent {
 }
 
 export interface DineInBill {
+  tableDiscountType?: TableDiscountType | null;
   sessionId: string;
   outletId: string;
   outletName: string;
@@ -102,6 +103,8 @@ export interface DineInBill {
   estimatedPointsToEarn?: number;
   canApplyCoupon?: boolean;
 }
+
+export type TableDiscountType = 'none' | 'staff' | 'family' | 'happy10';
 
 export interface StartDineInSessionRequest {
   tableNumber: string;

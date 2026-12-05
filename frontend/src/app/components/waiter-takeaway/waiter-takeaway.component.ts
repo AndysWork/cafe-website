@@ -74,6 +74,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
   quotingHappyHour = false;
   private happyHourQuoteKey = '';
   private happyHourSubtotal = 0;
+  private happyHourRevision = 0;
 
   ngOnInit(): void {
     this.loadMenu();
@@ -248,7 +249,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
 
   applyHappyHour(): void {
     const outletId = this.outletService.getSelectedOutletId();
-    if (!outletId || !this.cart.length || !this.happyHourAvailable || this.isStaffOrder || this.isFamilyOrder) return;
+    if (!outletId || !this.cart.length || !this.happyHourAvailable || this.quotingHappyHour || this.submitting) return;
     const key = this.currentHappyHourQuoteKey();
     this.quotingHappyHour = true;
     this.errorMessage = '';
@@ -258,7 +259,7 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
     })), 'shop').subscribe({
       next: quote => {
         this.quotingHappyHour = false;
-        if (key !== this.currentHappyHourQuoteKey() || this.isStaffOrder || this.isFamilyOrder) {
+        if (key !== this.currentHappyHourQuoteKey()) {
           this.errorMessage = 'The cart changed. Apply HAPPY10 again.';
           return;
         }
@@ -267,6 +268,8 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
           return;
         }
         this.happyHourDiscount = quote.discountAmount;
+        this.isStaffOrder = false;
+        this.isFamilyOrder = false;
         this.happyHourSubtotal = quote.subtotal;
         this.happyHourQuoteKey = key;
       },
@@ -281,10 +284,11 @@ export class WaiterTakeawayComponent implements OnInit, OnDestroy {
     this.happyHourDiscount = 0;
     this.happyHourSubtotal = 0;
     this.happyHourQuoteKey = '';
+    this.happyHourRevision++;
   }
 
   private currentHappyHourQuoteKey(): string {
-    return JSON.stringify([this.outletService.getSelectedOutletId(),
+    return JSON.stringify([this.happyHourRevision, this.outletService.getSelectedOutletId(),
       this.cart.map(line => [line.menuItem.id, line.quantity, line.variantName, line.addOnNames])]);
   }
 

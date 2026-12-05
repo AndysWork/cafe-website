@@ -145,7 +145,9 @@ export function renderDineInBill(bill: DineInBill, width: ReceiptWidth = 32): Re
     lines.push({ text: leftRight('Order adjustments', `${sign}${money(Math.abs(bill.orderAdjustments))}`, width) });
   }
   if (bill.discountAmount > 0) {
-    lines.push({ text: leftRight(bill.couponCode ? `Discount (${bill.couponCode})` : 'Discount', `-${money(bill.discountAmount)}`, width) });
+    const label = bill.couponCode?.toUpperCase() === 'HAPPY10' ? 'HAPPY10 (10%)'
+      : bill.couponCode ? `Discount (${bill.couponCode})` : 'Discount';
+    lines.push({ text: leftRight(label, `-${money(bill.discountAmount)}`, width) });
   }
   if (bill.loyaltyDiscountAmount > 0) {
     lines.push({ text: leftRight('Loyalty discount', `-${money(bill.loyaltyDiscountAmount)}`, width) });
@@ -193,7 +195,8 @@ export function renderTakeawayBill(order: WaiterTakeawayOrder, outletName?: stri
     lines.push({ text: leftRight('Family discount (30%)', `-${money(order.familyDiscountAmount)}`, width) });
   }
   if (order.discountAmount && order.couponCode) {
-    lines.push({ text: leftRight(`Discount (${order.couponCode})`, `-${money(order.discountAmount)}`, width) });
+    const label = order.couponCode.toUpperCase() === 'HAPPY10' ? 'HAPPY10 (10%)' : `Discount (${order.couponCode})`;
+    lines.push({ text: leftRight(label, `-${money(order.discountAmount)}`, width) });
   }
   lines.push({ text: leftRight('TOTAL', `Rs.${money(order.total)}`, width), style: 'large' });
   if (isPaid) {

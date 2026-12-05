@@ -69,6 +69,10 @@ public class DineInSession
     [BsonElement("couponCode")]
     public string? CouponCode { get; set; }
 
+    [BsonElement("tableDiscountType")]
+    [BsonIgnoreIfNull]
+    public string? TableDiscountType { get; set; }
+
     [BsonElement("happyHourEligibility")]
     [BsonIgnoreIfNull]
     public Dictionary<string, bool>? HappyHourEligibility { get; set; }
@@ -281,6 +285,7 @@ public class DineInRoundDto
 
 public class DineInBillResponse
 {
+    public string? TableDiscountType { get; set; }
     public string SessionId { get; set; } = string.Empty;
     public string OutletId { get; set; } = string.Empty;
     public string OutletName { get; set; } = string.Empty;
@@ -330,6 +335,19 @@ public class StartDineInSessionRequest
     [StringLength(100)]
     public string? CustomerName { get; set; }
     public string? CustomerPhone { get; set; }
+}
+
+/// <summary>Replaces the discount on an unpaid table and previews the current draft round.</summary>
+public sealed record SetDineInTableDiscountRequest
+{
+    [Required]
+    public string TableNumber { get; init; } = string.Empty;
+    [Required]
+    public string OutletId { get; init; } = string.Empty;
+    [Required, AllowedValuesList("none", "staff", "family", "happy10")]
+    public string DiscountType { get; init; } = string.Empty;
+    [Required, MaxLength(100)]
+    public List<OrderItemRequest> Items { get; init; } = new();
 }
 
 public class SettleDineInBillRequest

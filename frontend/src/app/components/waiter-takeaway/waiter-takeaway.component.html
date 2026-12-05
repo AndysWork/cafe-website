@@ -236,7 +236,7 @@
     <p class="staff-order-note" *ngIf="isFamilyOrder">30% off this parcel, including packaging. Replaces staff, coupon and loyalty discounts.</p>
     <div class="happy-hour-panel" *ngIf="happyHourAvailable || happyHourDiscount > 0">
       <button type="button" class="happy-hour-button" *ngIf="!happyHourDiscount" (click)="applyHappyHour()"
-        [disabled]="submitting || quotingHappyHour || !cart.length || isStaffOrder || isFamilyOrder">
+        [disabled]="submitting || quotingHappyHour || !cart.length">
         <span>{{ quotingHappyHour ? 'Checking HAPPY10...' : 'Apply HAPPY10' }}</span>
         <small>10% off non-combo items · 12:00–4:30 PM IST</small>
       </button>

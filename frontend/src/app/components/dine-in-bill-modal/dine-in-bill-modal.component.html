@@ -156,7 +156,7 @@
           </div>
 
           <div class="summary-row discount-row" *ngIf="bill.discountAmount > 0">
-            <span>Coupon Discount ({{ bill.couponCode }})</span>
+            <span>{{ bill.couponCode === 'HAPPY10' ? 'HAPPY10 (10%)' : 'Coupon Discount (' + bill.couponCode + ')' }}</span>
             <span>- ₹{{ bill.discountAmount | number:'1.2-2' }}</span>
           </div>
 

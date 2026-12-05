@@ -95,9 +95,26 @@ describe('bill-receipt', () => {
       orderId: 'happy', token: 'K-1', status: 'pending', couponCode: 'HAPPY10', discountAmount: 10,
       subtotal: 100, packagingCharge: 0, total: 90, paymentStatus: 'pending', createdAt: '', items: []
     })).join('\n');
-    expect(receipt).toMatch(/Discount \(HAPPY10\)\s+-10\.00/);
+    expect(receipt).toMatch(/HAPPY10 \(10%\)\s+-10\.00/);
     expect(receipt).toMatch(/TOTAL\s+Rs\.90\.00/);
   });
+
+  for (const width of [32, 48] as const) {
+    it(`shows the whole-table HAPPY10 name, rate and savings once on ${width}-column bills`, () => {
+      const lines = renderDineInBill(bill({
+        tableDiscountType: 'happy10', subtotal: 290, couponCode: 'HAPPY10', discountAmount: 29,
+        staffDiscountAmount: 0, familyDiscountAmount: 0, orderAdjustments: 0,
+        grandTotal: 261, amountDue: 261
+      }), width);
+      const output = text(lines).join('\n');
+      expect(output.match(/HAPPY10 \(10%\)/g)?.length).toBe(1);
+      expect(output).toMatch(/HAPPY10 \(10%\)\s+-29\.00/);
+      expect(output).toMatch(/TOTAL\s+Rs\.261\.00/);
+      expect(output).not.toContain('Staff discount');
+      expect(output).not.toContain('Family discount');
+      expect(lines.every(line => line.text.length <= width)).toBeTrue();
+    });
+  }
 
   it('labels staff discounts on dine-in and takeaway receipts without duplicate adjustments', () => {
     const dineIn = text(renderDineInBill(bill({

@@ -532,6 +532,36 @@ public class DineInFunction
                 }
             }
 
+            orderRequest.TableDiscountType = string.IsNullOrEmpty(orderRequest.TableDiscountType)
+                ? null : orderRequest.TableDiscountType.ToLowerInvariant();
+            if (orderRequest.TableDiscountType != null)
+            {
+                if (!isWaiterOrder)
+                    return await WriteErrorAsync(req, HttpStatusCode.Forbidden, "Only staff can select a table discount.");
+                if (!isNewSession && session.TableDiscountType != orderRequest.TableDiscountType)
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "The table discount changed. Refresh the table before sending this round.");
+                if (isNewSession) session.TableDiscountType = orderRequest.TableDiscountType;
+            }
+            var tableDiscountType = session.TableDiscountType;
+            if (tableDiscountType != null)
+            {
+                if ((applyHappyHour && tableDiscountType != "happy10")
+                    || (orderRequest.IsStaffOrder && tableDiscountType != "staff")
+                    || (orderRequest.IsFamilyOrder && tableDiscountType != "family"))
+                    return await WriteErrorAsync(req, isNewSession ? HttpStatusCode.BadRequest : HttpStatusCode.Conflict,
+                        "Use the table discount controls to select one discount across the whole bill.");
+                if (orderRequest.LoyaltyPointsUsed > 0)
+                    return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "Loyalty cannot be combined with the selected table discount.");
+                orderRequest.IsStaffOrder = tableDiscountType == "staff";
+                orderRequest.IsFamilyOrder = tableDiscountType == "family";
+                if (!isNewSession && tableDiscountType == "happy10") applyHappyHour = false;
+                if (isNewSession && tableDiscountType == "happy10")
+                {
+                    applyHappyHour = true;
+                    session.CouponCode = HappyHourCouponPolicy.Code;
+                }
+            }
+            var usesHappyHour = applyHappyHour || tableDiscountType == "happy10";
             if (applyHappyHour)
             {
                 var happyError = HappyHourCouponPolicy.ValidateDineInApplication(session, _timeProvider.GetUtcNow().UtcDateTime);
@@ -623,7 +653,7 @@ public class DineInFunction
                 });
             }
 
-            if (applyHappyHour)
+            if (usesHappyHour)
             {
                 var (validatedItems, validatedSubtotal, itemError) = await ShopOrderItemBuilder.BuildAsync(
                     _menuRepo, orderRequest.Items, outletId, dineInPricing: true);
@@ -633,23 +663,27 @@ public class DineInFunction
                 roundSubtotal = validatedSubtotal;
                 await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId, orderItems);
                 var discount = HappyHourCouponPolicy.CalculateDiscount(orderItems);
-                if (discount <= 0)
+                if (discount <= 0 && (applyHappyHour || isNewSession))
                     return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "HAPPY10 requires eligible non-combo items");
-                if (orderRequest.ExpectedHappyHourDiscount != discount
+                if ((applyHappyHour || (isWaiterOrder && orderRequest.TableDiscountType == "happy10"))
+                    && (orderRequest.ExpectedHappyHourDiscount != discount
                     || orderRequest.ExpectedHappyHourSubtotal != roundSubtotal
-                    || orderRequest.ExpectedHappyHourTotal != roundSubtotal - discount)
+                    || orderRequest.ExpectedHappyHourTotal != roundSubtotal - discount))
                     return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Item prices or HAPPY10 eligibility changed. Review the round and apply HAPPY10 again.");
 
-                var eligibleOrders = (await _orderRepo.GetOrdersByIdsAsync(session.OrderIds))
-                    .Where(round => !round.IsStaffOrder && !round.IsFamilyOrder
-                        && !string.Equals(round.Status, "cancelled", StringComparison.OrdinalIgnoreCase)).ToList();
-                await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId,
-                    eligibleOrders.SelectMany(round => round.Items).ToList());
-                session.HappyHourEligibility = new Dictionary<string, bool>();
-                foreach (var round in eligibleOrders)
-                    foreach (var item in round.Items)
-                        session.HappyHourEligibility[HappyHourCouponPolicy.DineInEligibilityKey(round, item)] = item.HappyHourEligible!.Value;
-                session.CouponCode = HappyHourCouponPolicy.Code;
+                if (applyHappyHour)
+                {
+                    var eligibleOrders = (await _orderRepo.GetOrdersByIdsAsync(session.OrderIds))
+                        .Where(round => !round.IsStaffOrder && !round.IsFamilyOrder
+                            && round.Status is not ("cancelled" or "rejected")).ToList();
+                    await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId,
+                        eligibleOrders.SelectMany(round => round.Items).ToList());
+                    session.HappyHourEligibility = new Dictionary<string, bool>();
+                    foreach (var round in eligibleOrders)
+                        foreach (var item in round.Items)
+                            session.HappyHourEligibility[HappyHourCouponPolicy.DineInEligibilityKey(round, item)] = item.HappyHourEligible!.Value;
+                    session.CouponCode = HappyHourCouponPolicy.Code;
+                }
             }
 
             if (isNewSession) session = await _orderRepo.CreateDineInSessionAsync(session);
@@ -701,16 +735,17 @@ public class DineInFunction
                 UpdatedAt = MongoService.GetUtcNow()
             };
 
-            OrderDiscountPolicy.Apply(order);
+            if (tableDiscountType != null) DineInTableDiscountPolicy.ApplyRound(order, tableDiscountType);
+            else OrderDiscountPolicy.Apply(order);
             if (HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode))
             {
-                if (!applyHappyHour)
+                if (!usesHappyHour)
                     await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId, order.Items);
                 session.HappyHourEligibility ??= new Dictionary<string, bool>();
                 foreach (var item in order.Items)
                     session.HappyHourEligibility[HappyHourCouponPolicy.DineInEligibilityKey(order, item)] = item.HappyHourEligible!.Value;
             }
-            await _orderRepo.CreateOrderAsync(order);
+            if (tableDiscountType == null) await _orderRepo.CreateOrderAsync(order);
 
             // Append order to session and update running totals
             session.OrderIds ??= new List<string>();
@@ -725,7 +760,14 @@ public class DineInFunction
                 session.WaiterName = waiterName;
             }
 
-            await RecalculateSessionTotalsAsync(session);
+            if (tableDiscountType != null)
+            {
+                var existingRounds = await _orderRepo.GetOrdersByIdsAsync(session.OrderIds.Where(id => id != newOrderId).ToArray());
+                if (existingRounds.Count != session.OrderIds.Distinct().Count() - 1)
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "A linked table round is missing. Refresh its bill before sending.");
+                DineInBillTotals.Apply(session, existingRounds.Append(order));
+            }
+            else await RecalculateSessionTotalsAsync(session);
             AddSessionEvent(
                 session,
                 "round_added",
@@ -740,12 +782,16 @@ public class DineInFunction
                     ["roundTotal"] = order.Total.ToString("0.00", CultureInfo.InvariantCulture),
                     ["source"] = order.DineInOrderSource
                 });
-            var sessionUpdated = applyHappyHour
-                ? await _orderRepo.UpdateDineInSessionAsync(session, expectedSessionUpdatedAt)
-                : await _orderRepo.UpdateDineInSessionAsync(session);
-            if (applyHappyHour && !sessionUpdated)
+            var sessionUpdated = tableDiscountType != null
+                ? await _orderRepo.TryAppendDineInRoundAsync(session, order, expectedSessionUpdatedAt)
+                : applyHappyHour
+                    ? await _orderRepo.UpdateDineInSessionAsync(session, expectedSessionUpdatedAt)
+                    : await _orderRepo.UpdateDineInSessionAsync(session);
+            if ((applyHappyHour || tableDiscountType != null) && !sessionUpdated)
                 return await WriteErrorAsync(req, HttpStatusCode.Conflict,
-                    "The round was saved, but the HAPPY10 table bill could not be updated. Refresh the bill before taking payment; do not resubmit the round.");
+                    tableDiscountType != null
+                        ? "The table changed. Refresh its bill and review the round before retrying."
+                        : "The round was saved, but the table bill could not be updated. Refresh the bill before taking payment; do not resubmit the round.");
 
             if (isWaiterOrder)
             {
@@ -888,10 +934,109 @@ public class DineInFunction
         }
     }
 
-    /// <summary>
-    /// Applies a coupon code to the consolidated dine-in bill.
-    /// Allowed ONLY before requesting the final bill.
-    /// </summary>
+    /// <summary>Atomically replaces the discount on all unpaid table rounds.</summary>
+    [Function("SetDineInTableDiscount")]
+    public async Task<HttpResponseData> SetTableDiscount(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "dine-in/table-discount")] HttpRequestData req)
+    {
+        var (authorized, userId, _, authError) = await AuthorizationHelper.ValidateWaiterRole(req, _auth);
+        if (!authorized) return authError!;
+        try
+        {
+            var (request, validationError) = await ValidationHelper.ValidateBody<SetDineInTableDiscountRequest>(req);
+            if (validationError != null) return validationError;
+            var discountType = request.DiscountType.ToLowerInvariant();
+            var outletId = await ResolveOutletIdAsync(req, request.OutletId);
+            if (string.IsNullOrWhiteSpace(outletId))
+                return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "Select an outlet.");
+            var outlet = await _outletRepo.GetOutletByIdAsync(outletId, bypassCache: true);
+            var orderingError = OutletHelper.GetOrderingUnavailableReason(outlet, "dine-in");
+            if (orderingError != null) return await WriteErrorAsync(req, HttpStatusCode.Conflict, orderingError);
+            var tableNumber = request.TableNumber.Trim();
+            var table = await _tableRepo.GetByNumberAsync(outletId, tableNumber);
+            if (table != null) tableNumber = table.TableNumber;
+            var session = await _orderRepo.GetActiveDineInSessionByTableAsync(outletId, tableNumber);
+            if (table == null && session == null)
+                return await WriteErrorAsync(req, HttpStatusCode.NotFound, "Select a configured table.");
+            if (table != null && (!table.IsActive || table.HousekeepingStatus != CafeTableStatus.Available))
+                return await WriteErrorAsync(req, HttpStatusCode.Conflict, "This table is not available for ordering.");
+            if (session != null)
+            {
+                var blockReason = DineInTableDiscountPolicy.GetChangeBlockReason(session);
+                if (blockReason != null) return await WriteErrorAsync(req, HttpStatusCode.Conflict, blockReason);
+            }
+            var rounds = session == null ? new List<Order>() : await _orderRepo.GetOrdersByIdsAsync(session.OrderIds);
+            if (session != null && rounds.Count != session.OrderIds.Distinct().Count())
+                return await WriteErrorAsync(req, HttpStatusCode.Conflict, "A linked table round is missing. Refresh the bill before changing its discount.");
+            if (rounds.Any(round => round.Status is not ("cancelled" or "rejected")
+                && round.PaymentStatus is "paid" or "processing" or "partially_paid" or "pending_cash" or "pending_verification"))
+                return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Resolve existing round payments before changing the table discount.");
+            var draftItems = new List<OrderItem>();
+            var draftSubtotal = 0m;
+            if (request.Items.Count > 0)
+            {
+                var built = await ShopOrderItemBuilder.BuildAsync(_menuRepo, request.Items, outletId, dineInPricing: true);
+                if (built.Error != null) return await WriteErrorAsync(req, HttpStatusCode.BadRequest, built.Error);
+                draftItems = built.Items;
+                draftSubtotal = built.Subtotal;
+            }
+            var draftDiscount = 0m;
+            if (discountType == "happy10")
+            {
+                var keepingHappyHour = session?.TableDiscountType == "happy10";
+                if (!keepingHappyHour && !HappyHourCouponPolicy.IsAvailable(_timeProvider.GetUtcNow().UtcDateTime))
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "HAPPY10 is available from 12:00 PM until 4:30 PM IST");
+                if (session != null && (!string.IsNullOrWhiteSpace(session.CouponCode)
+                        && !HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode)
+                    || session.LoyaltyPointsUsed > 0 || session.LoyaltyDiscountAmount > 0))
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Remove the current coupon and loyalty discount before applying HAPPY10.");
+                var activeRounds = rounds.Where(round => round.Status is not ("cancelled" or "rejected")).ToList();
+                if (keepingHappyHour)
+                    foreach (var round in activeRounds)
+                        await HappyHourCouponPolicy.PopulateReconciliationEligibilityAsync(_menuRepo, round, round.Items.ToList(), session);
+                else
+                    await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId, activeRounds.SelectMany(round => round.Items).ToList());
+                if (draftItems.Count > 0)
+                    await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId, draftItems);
+                if (!keepingHappyHour
+                    && HappyHourCouponPolicy.CalculateDiscount(activeRounds.SelectMany(round => round.Items).Concat(draftItems)) <= 0)
+                    return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "HAPPY10 requires eligible non-combo items.");
+                draftDiscount = HappyHourCouponPolicy.CalculateDiscount(draftItems);
+            }
+            else if (discountType is "staff" or "family")
+            {
+                var draft = new Order { Subtotal = draftSubtotal };
+                DineInTableDiscountPolicy.ApplyRound(draft, discountType);
+                draftDiscount = draft.DiscountAmount;
+            }
+            if (session != null && session.TableDiscountType != discountType)
+            {
+                var version = session.UpdatedAt;
+                var roundVersions = rounds.ToDictionary(round => round.Id!, round => round.UpdatedAt);
+                DineInTableDiscountPolicy.Apply(session, rounds, discountType);
+                AddSessionEvent(session, "table_discount_changed", $"Table discount changed to {discountType}", userId ?? "staff");
+                if (!await _orderRepo.TrySetDineInTableDiscountAsync(session, rounds, version, roundVersions))
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "The table changed. Refresh its bill and select the discount again.");
+            }
+            var response = req.CreateResponse(HttpStatusCode.OK);
+            await response.WriteAsJsonAsync(new
+            {
+                discountType,
+                roundSubtotal = draftSubtotal,
+                roundDiscountAmount = draftDiscount,
+                roundTotal = draftSubtotal - draftDiscount,
+                session = session == null ? null : await BuildBillResponseAsync(session)
+            });
+            return response;
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Unable to change table discount");
+            return await WriteErrorAsync(req, HttpStatusCode.InternalServerError, "Unable to change the table discount. Check its bill before retrying.");
+        }
+    }
+
+    /// <summary>Applies a coupon to the consolidated bill before the final bill is requested.</summary>
     [Function("ApplyDineInCoupon")]
     public async Task<HttpResponseData> ApplyCoupon(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "dine-in/session/{sessionId}/apply-coupon")] HttpRequestData req,
@@ -923,6 +1068,11 @@ public class DineInFunction
 
             var (request, valError) = await ValidationHelper.ValidateBody<ApplyDineInCouponRequest>(req);
             if (valError != null) return valError;
+            var blockReason = DineInTableDiscountPolicy.GetChangeBlockReason(session);
+            if (blockReason != null) return await WriteErrorAsync(req, HttpStatusCode.Conflict, blockReason);
+            if (session.TableDiscountType is "staff" or "family")
+                return await WriteErrorAsync(req, HttpStatusCode.Conflict,
+                    "Use the waiter table discount controls to replace Staff or Family pricing across the whole bill.");
 
             var couponCode = request.CouponCode.Trim().ToUpperInvariant();
             if (WelcomeCouponPolicy.IsWelcome(couponCode))
@@ -946,7 +1096,7 @@ public class DineInFunction
                 if (happyError.HasValue)
                     return await WriteErrorAsync(req, happyError.Value.Status, happyError.Value.Error);
                 var eligibleOrders = couponOrders.Where(order => !order.IsStaffOrder && !order.IsFamilyOrder
-                    && !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase)).ToList();
+                    && order.Status is not ("cancelled" or "rejected")).ToList();
                 var items = eligibleOrders.SelectMany(order => order.Items).ToList();
                 await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, session.OutletId, items);
                 var happyDiscount = HappyHourCouponPolicy.CalculateDiscount(items);
@@ -957,6 +1107,7 @@ public class DineInFunction
                     foreach (var item in order.Items)
                         session.HappyHourEligibility[HappyHourCouponPolicy.DineInEligibilityKey(order, item)] = item.HappyHourEligible!.Value;
                 session.CouponCode = couponCode;
+                if (session.TableDiscountType != null) session.TableDiscountType = "happy10";
                 var expectedUpdatedAt = session.UpdatedAt;
                 await RecalculateSessionTotalsAsync(session);
                 if (!await _orderRepo.TryUpdateDineInSessionTotalsAsync(session, expectedUpdatedAt))
@@ -1001,10 +1152,13 @@ public class DineInFunction
 
             discount = Math.Min(discount, eligibleSubtotal);
             session.CouponCode = couponCode;
+            session.TableDiscountType = null;
             session.DiscountAmount = Math.Round(discount, 2);
 
+            var expectedCouponVersion = session.UpdatedAt;
             await RecalculateSessionTotalsAsync(session);
-            await _orderRepo.UpdateDineInSessionAsync(session);
+            if (!await _orderRepo.UpdateDineInSessionAsync(session, expectedCouponVersion))
+                return await WriteErrorAsync(req, HttpStatusCode.Conflict, "The table changed; refresh its bill before changing the coupon.");
 
             var bill = await BuildBillResponseAsync(session);
             var response = req.CreateResponse(HttpStatusCode.OK);
@@ -1053,12 +1207,17 @@ public class DineInFunction
                 return badReq;
             }
 
+            var blockReason = DineInTableDiscountPolicy.GetChangeBlockReason(session);
+            if (blockReason != null) return await WriteErrorAsync(req, HttpStatusCode.Conflict, blockReason);
+            var expectedCouponVersion = session.UpdatedAt;
             session.CouponCode = null;
+            if (session.TableDiscountType == "happy10") session.TableDiscountType = "none";
             session.HappyHourEligibility = null;
             session.DiscountAmount = 0;
 
             await RecalculateSessionTotalsAsync(session);
-            await _orderRepo.UpdateDineInSessionAsync(session);
+            if (!await _orderRepo.UpdateDineInSessionAsync(session, expectedCouponVersion))
+                return await WriteErrorAsync(req, HttpStatusCode.Conflict, "The table changed; refresh its bill before removing the coupon.");
 
             var bill = await BuildBillResponseAsync(session);
             var response = req.CreateResponse(HttpStatusCode.OK);
@@ -2242,6 +2401,8 @@ public class DineInFunction
                 if (HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode)
                     || HappyHourCouponPolicy.IsHappyHourCoupon(occupied.CouponCode))
                     return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Remove HAPPY10 before merging table sessions");
+                if (session.TableDiscountType != occupied.TableDiscountType)
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Select the same table discount on both sessions before merging.");
 
                 foreach (var orderId in session.OrderIds)
                 {
@@ -2626,7 +2787,8 @@ public class DineInFunction
                 PreparationNotes = order.PreparationNotes
             }).ToList();
 
-            totalItems += order.Items.Sum(x => x.Quantity);
+            if (order.Status is not ("cancelled" or "rejected"))
+                totalItems += order.Items.Sum(x => x.Quantity);
 
             rounds.Add(new DineInRoundDto
             {
@@ -2663,12 +2825,14 @@ public class DineInFunction
             ? $"INV-T{session.TableNumber}-{session.CreatedAt:yyyyMMdd}-{session.Id?[^4..].ToUpperInvariant()}"
             : null;
 
-        var pointsToEarn = LoyaltyHelper.GetDineInPointsToEarn(session, sessionOrders);
+        var activeSessionOrders = sessionOrders.Where(order => order.Status is not ("cancelled" or "rejected")).ToList();
+        var pointsToEarn = LoyaltyHelper.GetDineInPointsToEarn(session, activeSessionOrders);
         var amountDue = GetSessionAmountDue(session);
 
         return new DineInBillResponse
         {
             SessionId = session.Id!,
+            TableDiscountType = session.TableDiscountType,
             OutletId = session.OutletId,
             OutletName = outletName,
             TableNumber = session.TableNumber,
@@ -2693,11 +2857,11 @@ public class DineInFunction
             Rounds = rounds,
             TotalItemsCount = totalItems,
             Subtotal = session.Subtotal,
-            OrderAdjustments = sessionOrders.Where(order => !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            OrderAdjustments = activeSessionOrders
                 .Sum(order => order.Total - order.Subtotal + order.StaffDiscountAmount + order.FamilyDiscountAmount),
-            StaffDiscountAmount = sessionOrders.Where(order => !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            StaffDiscountAmount = activeSessionOrders
                 .Sum(order => order.StaffDiscountAmount),
-            FamilyDiscountAmount = sessionOrders.Where(order => !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase))
+            FamilyDiscountAmount = activeSessionOrders
                 .Sum(order => order.FamilyDiscountAmount),
             DiscountAmount = session.DiscountAmount,
             CouponCode = session.CouponCode,

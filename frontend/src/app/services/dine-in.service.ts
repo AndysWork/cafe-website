@@ -2,7 +2,8 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { BehaviorSubject, Observable, of, tap, catchError } from 'rxjs';
 import { environment } from '../../environments/environment';
-import { DineInBill, StartDineInSessionRequest, SettleDineInBillRequest } from '../models/dine-in.model';
+import { DineInBill, StartDineInSessionRequest, SettleDineInBillRequest, TableDiscountType } from '../models/dine-in.model';
+import { HappyHourQuoteItem } from './happy-hour-coupon.service';
 import { OutletService } from './outlet.service';
 import { AuthService } from './auth.service';
 import { UIStore } from '../store/ui.store';
@@ -400,6 +401,7 @@ export class DineInService {
   }
 
   public placeWaiterDineInOrder(payload: {
+    tableDiscountType?: TableDiscountType;
     isStaffOrder?: boolean;
     isFamilyOrder?: boolean;
     couponCode?: string;
@@ -423,6 +425,17 @@ export class DineInService {
       paymentMethod: 'dine_in_tab',
       channel: 'shop'
     });
+  }
+
+  public setTableDiscount(tableNumber: string, outletId: string, discountType: TableDiscountType,
+    items: HappyHourQuoteItem[]): Observable<{
+      discountType: TableDiscountType; roundSubtotal: number; roundDiscountAmount: number;
+      roundTotal: number; session: DineInBill | null;
+    }> {
+    return this.http.post<{
+      discountType: TableDiscountType; roundSubtotal: number; roundDiscountAmount: number;
+      roundTotal: number; session: DineInBill | null;
+    }>(`${this.apiUrl}/dine-in/table-discount`, { tableNumber, outletId, discountType, items });
   }
 
   public getPendingQrDineInOrders(): Observable<{ orders: PendingQrDineInOrder[] }> {

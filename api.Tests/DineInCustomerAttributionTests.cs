@@ -1,5 +1,6 @@
 using System.Net;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Azure.Core.Serialization;
@@ -113,6 +114,15 @@ public sealed class DineInCustomerAttributionTests
         _orders.Setup(value => value.UpdateDineInSessionAsync(It.IsAny<DineInSession>())).ReturnsAsync(true);
         _orders.Setup(value => value.UpdateDineInSessionAsync(It.IsAny<DineInSession>(), It.IsAny<DateTime?>())).ReturnsAsync(true);
         _orders.Setup(value => value.UpdateOrderAsync(It.IsAny<Order>())).ReturnsAsync(true);
+        _orders.Setup(value => value.TrySetDineInTableDiscountAsync(It.IsAny<DineInSession>(),
+                It.IsAny<IReadOnlyCollection<Order>>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyDictionary<string, DateTime>>()))
+            .ReturnsAsync(true);
+        _orders.Setup(value => value.TryAppendDineInRoundAsync(It.IsAny<DineInSession>(), It.IsAny<Order>(), It.IsAny<DateTime>()))
+            .ReturnsAsync((DineInSession session, Order round, DateTime _) => {
+                _savedOrders.Add(round);
+                _session = session;
+                return true;
+            });
         _orders.Setup(value => value.TryUpdateDineInSessionTotalsAsync(It.IsAny<DineInSession>(), It.IsAny<DateTime>(), It.IsAny<bool>()))
             .ReturnsAsync((DineInSession session, DateTime _, bool _) => { _session = session; return true; });
         _orders.Setup(value => value.TryCloseCancelledDineInSessionAsync(
@@ -1754,6 +1764,303 @@ public sealed class DineInCustomerAttributionTests
         Assert.Equal(0m, order.DiscountAmount);
         Assert.Equal(200m, order.Total);
     }
+
+    [Fact]
+    public async Task TableSwitchesReplaceDiscountsAcrossEveryRoundAndPrintedBillFields()
+    {
+        await PlaceOrder("Asha");
+        await PlaceOrder("Asha");
+        foreach (var (type, total, savings) in new[] {
+            ("staff", 160m, 40m), ("family", 140m, 60m), ("happy10", 180m, 20m), ("none", 200m, 0m)
+        })
+        {
+            var response = await SetTableDiscount(type);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var bill = ReadBody(response).GetProperty("session");
+            Assert.Equal(type, bill.GetProperty("tableDiscountType").GetString());
+            Assert.Equal(total, bill.GetProperty("grandTotal").GetDecimal());
+            Assert.Equal(type == "staff" ? savings : 0, bill.GetProperty("staffDiscountAmount").GetDecimal());
+            Assert.Equal(type == "family" ? savings : 0, bill.GetProperty("familyDiscountAmount").GetDecimal());
+            Assert.Equal(type == "happy10" ? savings : 0, bill.GetProperty("discountAmount").GetDecimal());
+            Assert.All(_savedOrders, round => {
+                Assert.Equal(type == "staff", round.IsStaffOrder);
+                Assert.Equal(type == "family", round.IsFamilyOrder);
+                Assert.Null(round.CouponCode);
+                Assert.Equal(0, round.LoyaltyDiscountAmount);
+            });
+        }
+    }
+
+    [Theory]
+    [InlineData("staff", true, 80)]
+    [InlineData("staff", false, 80)]
+    [InlineData("family", true, 70)]
+    [InlineData("family", false, 70)]
+    [InlineData("happy10", true, 90)]
+    [InlineData("happy10", false, 90)]
+    public async Task LaterWaiterAndQrRoundsInheritTheWholeTableSelection(string type, bool waiter, decimal expected)
+    {
+        await PlaceOrder("Asha");
+        Assert.Equal(HttpStatusCode.OK, (await SetTableDiscount(type)).StatusCode);
+        _session!.UserId = CustomerId;
+        _happyHourClock.Now = new(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
+        var response = await _function.PlaceDineInOrder(Request(new CreateOrderRequest {
+            OutletId = OutletId, TableNumber = "T1", TableDiscountType = waiter ? type : null,
+            ExpectedHappyHourSubtotal = type == "happy10" ? 100 : null,
+            ExpectedHappyHourDiscount = type == "happy10" ? 10 : null,
+            ExpectedHappyHourTotal = type == "happy10" ? 90 : null,
+            Items = new() { new() { MenuItemId = MenuItemId, Quantity = 1 } }
+        }, isWaiter: waiter));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(expected * 2, _session.GrandTotal);
+        Assert.Equal(type == "staff", _savedOrders[1].IsStaffOrder);
+        Assert.Equal(type == "family", _savedOrders[1].IsFamilyOrder);
+    }
+
+    [Theory]
+    [InlineData("paid", 0)]
+    [InlineData("processing", 0)]
+    [InlineData("partially_paid", 1)]
+    [InlineData("pending_cash", 0)]
+    [InlineData("pending_verification", 0)]
+    [InlineData("unpaid", 1)]
+    public async Task TableDiscountChangesRejectPaidAndInProgressPayments(string status, decimal paid)
+    {
+        await PlaceOrder("Asha");
+        _session!.PaymentStatus = status;
+        _session.AmountPaid = paid;
+        Assert.Equal(HttpStatusCode.Conflict, (await SetTableDiscount("family")).StatusCode);
+        Assert.False(_savedOrders[0].IsFamilyOrder);
+        _orders.Verify(value => value.TrySetDineInTableDiscountAsync(It.IsAny<DineInSession>(),
+            It.IsAny<IReadOnlyCollection<Order>>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyDictionary<string, DateTime>>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("pending")]
+    [InlineData("confirmed")]
+    public async Task TableDiscountChangesAlsoCheckPaymentEntries(string status)
+    {
+        await PlaceOrder("Asha");
+        _session!.PaymentEntries.Add(new() { Amount = 50, Status = status });
+        Assert.Equal(HttpStatusCode.Conflict, (await SetTableDiscount("staff")).StatusCode);
+        Assert.False(_savedOrders[0].IsStaffOrder);
+    }
+
+    [Fact]
+    public async Task RetainingHappyHourQuotesComboDraftsAfterTheWindowWithoutRewritingRounds()
+    {
+        await PlaceOrder("Asha");
+        await SetTableDiscount("happy10");
+        _happyHourClock.Now = new(2026, 12, 5, 12, 0, 0, TimeSpan.Zero);
+        _menu.Setup(value => value.GetMenuItemsByIdsAsync(It.IsAny<List<string>>(), OutletId))
+            .ReturnsAsync(new List<CafeMenuItem> {
+                new() { Id = MenuItemId, IsAvailable = true, DineInPrice = 100 },
+                new() { Id = "combo", IsAvailable = true, DineInPrice = 200, SubCategoryId = "combo-category" }
+            });
+        _menu.Setup(value => value.GetSubCategoriesAsync(OutletId))
+            .ReturnsAsync(new List<MenuSubCategory> { new() { Id = "combo-category", Name = "Combos" } });
+        var quote = await SetTableDiscount("happy10", new() { new() { MenuItemId = "combo", Quantity = 1 } });
+        Assert.Equal(HttpStatusCode.OK, quote.StatusCode);
+        Assert.Equal(0, ReadBody(quote).GetProperty("roundDiscountAmount").GetDecimal());
+        Assert.Equal(200, ReadBody(quote).GetProperty("roundTotal").GetDecimal());
+        _savedOrders[0].Status = "cancelled";
+        DineInBillTotals.Apply(_session!, _savedOrders);
+        Assert.Equal(HttpStatusCode.OK, (await SetTableDiscount("happy10",
+            new() { new() { MenuItemId = "combo", Quantity = 1 } })).StatusCode);
+        var order = await _function.PlaceDineInOrder(Request(new CreateOrderRequest {
+            OutletId = OutletId, TableNumber = "T1", TableDiscountType = "happy10", CouponCode = "HAPPY10",
+            ExpectedHappyHourSubtotal = 200, ExpectedHappyHourDiscount = 0, ExpectedHappyHourTotal = 200,
+            Items = new() { new() { MenuItemId = "combo", Quantity = 1 } }
+        }));
+        Assert.Equal(HttpStatusCode.Created, order.StatusCode);
+        Assert.Equal(200, _session!.GrandTotal);
+        _orders.Verify(value => value.TrySetDineInTableDiscountAsync(It.IsAny<DineInSession>(),
+            It.IsAny<IReadOnlyCollection<Order>>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyDictionary<string, DateTime>>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task NewHappyHourSwitchOutsideWindowKeepsThePreviousDiscount()
+    {
+        await PlaceOrder("Asha");
+        await SetTableDiscount("staff");
+        _happyHourClock.Now = new(2026, 12, 5, 11, 0, 0, TimeSpan.Zero);
+        Assert.Equal(HttpStatusCode.Conflict, (await SetTableDiscount("happy10")).StatusCode);
+        Assert.Equal("staff", _session!.TableDiscountType);
+        Assert.Equal(80, _session.GrandTotal);
+    }
+
+    [Theory]
+    [InlineData("staff", 160)]
+    [InlineData("family", 140)]
+    [InlineData("happy10", 180)]
+    public async Task FirstRoundPersistsItsSelectionAndLaterRoundsInheritIt(string type, decimal expectedBill)
+    {
+        var response = await _function.PlaceDineInOrder(Request(new CreateOrderRequest {
+            OutletId = OutletId, TableNumber = "T1", TableDiscountType = type,
+            ExpectedHappyHourSubtotal = type == "happy10" ? 100 : null,
+            ExpectedHappyHourDiscount = type == "happy10" ? 10 : null,
+            ExpectedHappyHourTotal = type == "happy10" ? 90 : null,
+            Items = new() { new() { MenuItemId = MenuItemId, Quantity = 1 } }
+        }));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await PlaceOrder("Asha")).StatusCode);
+        Assert.Equal(type, _session!.TableDiscountType);
+        Assert.Equal(expectedBill, _session.GrandTotal);
+    }
+
+    [Fact]
+    public async Task VersionConflictDoesNotSaveOrPrintAnUnlinkedRound()
+    {
+        await PlaceOrder("Asha");
+        await SetTableDiscount("family");
+        _orders.Setup(value => value.TryAppendDineInRoundAsync(It.IsAny<DineInSession>(), It.IsAny<Order>(), It.IsAny<DateTime>()))
+            .ReturnsAsync(false);
+        var before = _messages.Count;
+        var response = await PlaceOrder("Asha");
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Single(_savedOrders);
+        Assert.Equal(before, _messages.Count);
+    }
+
+    [Fact]
+    public async Task DiscountVersionConflictIsSurfaced()
+    {
+        await PlaceOrder("Asha");
+        _orders.Setup(value => value.TrySetDineInTableDiscountAsync(It.IsAny<DineInSession>(),
+                It.IsAny<IReadOnlyCollection<Order>>(), It.IsAny<DateTime>(), It.IsAny<IReadOnlyDictionary<string, DateTime>>()))
+            .ReturnsAsync(false);
+        var response = await SetTableDiscount("family");
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("table changed", ReadBody(response).GetProperty("error").GetString());
+    }
+
+    [Theory]
+    [InlineData("staff", "HAPPY10")]
+    [InlineData("staff", "SAVE")]
+    [InlineData("family", "HAPPY10")]
+    [InlineData("family", "SAVE")]
+    public async Task BillCouponControlsCannotStackAnotherDiscountOnWholeTablePricing(string type, string coupon)
+    {
+        await PlaceOrder("Asha");
+        await SetTableDiscount(type);
+        var response = await _function.ApplyCoupon(Request(new { couponCode = coupon }), SessionId);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(type, _session!.TableDiscountType);
+        Assert.Null(_session.CouponCode);
+    }
+
+    [Fact]
+    public async Task BillCouponRemovalRespectsPaymentLocksAndVersionConflicts()
+    {
+        await PlaceOrder("Asha");
+        await SetTableDiscount("happy10");
+        _session!.PaymentEntries.Add(new() { Amount = 50, Status = "pending" });
+        Assert.Equal(HttpStatusCode.Conflict, (await _function.RemoveCoupon(Request(new { }), SessionId)).StatusCode);
+        Assert.Equal("happy10", _session.TableDiscountType);
+        _session.PaymentEntries.Clear();
+        _orders.Setup(value => value.UpdateDineInSessionAsync(It.IsAny<DineInSession>(), It.IsAny<DateTime?>())).ReturnsAsync(false);
+        Assert.Equal(HttpStatusCode.Conflict, (await _function.RemoveCoupon(Request(new { }), SessionId)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ConflictingCouponAndTableSelectionIsRejectedBeforeCreatingASession()
+    {
+        var response = await _function.PlaceDineInOrder(Request(new CreateOrderRequest {
+            OutletId = OutletId, TableNumber = "T1", TableDiscountType = "family", CouponCode = "HAPPY10",
+            Items = new() { new() { MenuItemId = MenuItemId, Quantity = 1 } }
+        }));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Null(_session);
+        Assert.Empty(_savedOrders);
+    }
+
+    [Fact]
+    public async Task WholeTableDiscountIncludesOnlyActiveRoundsAndClearsAllOtherSavings()
+    {
+        await PlaceOrder("Asha");
+        await PlaceOrder("Asha");
+        _savedOrders[1].Status = "rejected";
+        _savedOrders[1].IsStaffOrder = true;
+        _savedOrders[1].StaffDiscountAmount = 20;
+        _savedOrders[0].CouponCode = "OLD";
+        _savedOrders[0].DiscountAmount = 15;
+        _savedOrders[0].LoyaltyDiscountAmount = 5;
+        _session!.LoyaltyDiscountAmount = 10;
+        var response = await SetTableDiscount("FAMILY");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("family", _session.TableDiscountType);
+        Assert.Equal(70, _session.GrandTotal);
+        Assert.Equal(0, _session.LoyaltyDiscountAmount);
+        Assert.Null(_savedOrders[0].CouponCode);
+        Assert.Equal(30, _savedOrders[0].DiscountAmount);
+        Assert.Equal(0, _savedOrders[0].LoyaltyDiscountAmount);
+        Assert.Equal(0, ReadBody(response).GetProperty("session").GetProperty("staffDiscountAmount").GetDecimal());
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task DiscountTransactionUsesVersionedWritesAndAbortsOnAnyConflict(bool sessionMatches, bool roundMatches)
+    {
+        var handle = new Mock<IClientSessionHandle>();
+        handle.Setup(value => value.WithTransactionAsync(
+                It.IsAny<Func<IClientSessionHandle, CancellationToken, Task<bool>>>(),
+                It.IsAny<TransactionOptions>(), It.IsAny<CancellationToken>()))
+            .Returns((Func<IClientSessionHandle, CancellationToken, Task<bool>> action, TransactionOptions _, CancellationToken token)
+                => action(handle.Object, token));
+        var client = new Mock<IMongoClient>();
+        client.Setup(value => value.StartSessionAsync(It.IsAny<ClientSessionOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(handle.Object);
+        var database = new Mock<IMongoDatabase>();
+        database.SetupGet(value => value.Client).Returns(client.Object);
+        var sessionCollection = new Mock<IMongoCollection<DineInSession>>();
+        var orderCollection = new Mock<IMongoCollection<Order>>();
+        FilterDefinition<DineInSession>? sessionFilter = null;
+        FilterDefinition<Order>? roundFilter = null;
+        sessionCollection.Setup(value => value.UpdateOneAsync(handle.Object, It.IsAny<FilterDefinition<DineInSession>>(),
+                It.IsAny<UpdateDefinition<DineInSession>>(), It.IsAny<UpdateOptions>(), It.IsAny<CancellationToken>()))
+            .Callback<IClientSessionHandle, FilterDefinition<DineInSession>, UpdateDefinition<DineInSession>, UpdateOptions, CancellationToken>(
+                (_, filter, _, _, _) => sessionFilter = filter)
+            .ReturnsAsync(new UpdateResult.Acknowledged(sessionMatches ? 1 : 0, sessionMatches ? 1 : 0, null));
+        orderCollection.Setup(value => value.UpdateOneAsync(handle.Object, It.IsAny<FilterDefinition<Order>>(),
+                It.IsAny<UpdateDefinition<Order>>(), It.IsAny<UpdateOptions>(), It.IsAny<CancellationToken>()))
+            .Callback<IClientSessionHandle, FilterDefinition<Order>, UpdateDefinition<Order>, UpdateOptions, CancellationToken>(
+                (_, filter, _, _, _) => roundFilter = filter)
+            .ReturnsAsync(new UpdateResult.Acknowledged(roundMatches ? 1 : 0, roundMatches ? 1 : 0, null));
+        var service = (MongoService)RuntimeHelpers.GetUninitializedObject(typeof(MongoService));
+        foreach (var (field, value) in new (string, object)[] {
+            ("_database", database.Object), ("_dineInSessions", sessionCollection.Object), ("_orders", orderCollection.Object)
+        })
+            typeof(MongoService).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(service, value);
+        var version = new DateTime(2026, 12, 5, 9, 0, 0, DateTimeKind.Utc);
+        var session = new DineInSession { Id = SessionId, UpdatedAt = version, TableDiscountType = "staff" };
+        var round = new Order { Id = MenuItemId, UpdatedAt = version };
+        var saved = await service.TrySetDineInTableDiscountAsync(session, new[] { round }, version,
+            new Dictionary<string, DateTime> { [MenuItemId] = version });
+        Assert.Equal(sessionMatches && roundMatches, saved);
+        handle.Verify(value => value.AbortTransactionAsync(It.IsAny<CancellationToken>()),
+            sessionMatches && roundMatches ? Times.Never() : Times.Once());
+        var registry = BsonSerializer.SerializerRegistry;
+        var rendered = sessionFilter!.Render(new RenderArgs<DineInSession>(registry.GetSerializer<DineInSession>(), registry));
+        Assert.Equal(version, rendered["updatedAt"].ToUniversalTime());
+        Assert.Equal("active", rendered["status"].AsString);
+        Assert.Equal(new[] { BsonType.String, BsonType.ObjectId },
+            rendered["$or"].AsBsonArray.Select(value => value["_id"].BsonType));
+        if (sessionMatches)
+        {
+            var renderedRound = roundFilter!.Render(new RenderArgs<Order>(registry.GetSerializer<Order>(), registry));
+            Assert.Equal(version, renderedRound["updatedAt"].ToUniversalTime());
+            Assert.Equal(new[] { BsonType.String, BsonType.ObjectId },
+                renderedRound["$or"].AsBsonArray.Select(value => value["_id"].BsonType));
+        }
+        else Assert.Null(roundFilter);
+    }
+
+    private Task<HttpResponseData> SetTableDiscount(string type, List<OrderItemRequest>? items = null) =>
+        _function.SetTableDiscount(Request(new SetDineInTableDiscountRequest {
+            OutletId = OutletId, TableNumber = "T1", DiscountType = type, Items = items ?? new()
+        }));
 
     private Task<HttpResponseData> PlaceOrder(string? customerName) =>
         _function.PlaceDineInOrder(Request(new CreateOrderRequest {

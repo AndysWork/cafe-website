@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { WaiterTakeawayComponent } from './waiter-takeaway.component';
 import { MenuItem, MenuService } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
@@ -13,6 +13,7 @@ describe('WaiterTakeawayComponent', () => {
   let takeaway: jasmine.SpyObj<TakeawayService>;
   let printer: jasmine.SpyObj<BillPrinterService>;
   let outletSettings: Record<string, unknown>;
+  let happyHour: jasmine.SpyObj<HappyHourCouponService>;
 
   const tea: MenuItem = {
     id: 'tea', name: 'Tea', categoryId: 'drinks', onlinePrice: 30, webPrice: 25, shopSellingPrice: 20,
@@ -36,11 +37,14 @@ describe('WaiterTakeawayComponent', () => {
     });
     printer.autoPrint.and.resolveTo(true);
     printer.print.and.resolveTo();
+    happyHour = jasmine.createSpyObj<HappyHourCouponService>('HappyHourCouponService', ['availability', 'quote']);
+    happyHour.availability.and.returnValue(of({ available: true }));
+    happyHour.quote.and.returnValue(of({ subtotal: 20, discountAmount: 2, total: 18 }));
 
     TestBed.configureTestingModule({
       providers: [
         { provide: TakeawayService, useValue: takeaway },
-        { provide: HappyHourCouponService, useValue: { availability: () => of({ available: true }) } },
+        { provide: HappyHourCouponService, useValue: happyHour },
         { provide: BillPrinterService, useValue: printer },
         { provide: MenuService, useValue: { getMenuItems: () => of([tea]) } },
         { provide: OutletService, useValue: {
@@ -53,6 +57,39 @@ describe('WaiterTakeawayComponent', () => {
   });
 
   afterEach(() => component.ngOnDestroy());
+
+  it('switches directly between all three discounts and restores full pricing when toggled off', () => {
+    component.addToCart(tea);
+    component.happyHourAvailable = true;
+    component.toggleOrderDiscount('staff');
+    component.applyHappyHour();
+    expect(component.isStaffOrder).toBeFalse();
+    expect(component.happyHourDiscount).toBe(2);
+    expect(component.cartTotal).toBe(28);
+    component.toggleOrderDiscount('family');
+    expect(component.happyHourDiscount).toBe(0);
+    expect(component.cartTotal).toBe(21);
+    component.applyHappyHour();
+    expect(component.isFamilyOrder).toBeFalse();
+    expect(component.cartTotal).toBe(28);
+    component.clearHappyHour();
+    expect(component.cartTotal).toBe(30);
+  });
+
+  it('ignores a late HAPPY10 quote after switching discounts away and back', () => {
+    component.addToCart(tea);
+    component.happyHourAvailable = true;
+    const pending = new Subject<{ subtotal: number; discountAmount: number; total: number }>();
+    happyHour.quote.and.returnValue(pending);
+    component.applyHappyHour();
+    component.toggleOrderDiscount('family');
+    component.toggleOrderDiscount('staff');
+    pending.next({ subtotal: 20, discountAmount: 2, total: 18 });
+    expect(component.isStaffOrder).toBeTrue();
+    expect(component.isFamilyOrder).toBeFalse();
+    expect(component.happyHourDiscount).toBe(0);
+    expect(component.cartTotal).toBe(24);
+  });
 
   it('prices items from the counter price list and adds the packaging charge once', () => {
     component.addToCart(tea);
