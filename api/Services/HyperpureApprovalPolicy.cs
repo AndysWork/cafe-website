@@ -68,6 +68,11 @@ public static class HyperpureApprovalPolicy
                 else reason = "The remembered mapping is inactive or its stock unit changed. Choose a valid mapping.";
             }
             var existing = inventory.SingleOrDefault(i => i.Id == id && i.OutletId == outlet);
+            if (existing?.MergedIntoId != null)
+            {
+                existing = HyperpureMergePolicy.Resolve(id, outlet, inventory);
+                id = existing.Id!;
+            }
             if (existing != null && (!existing.IsActive || existing.Unit != unit))
                 reason = "The stock item is inactive or its unit changed. Review the mapping.";
             if (factor <= 0 || factor > 1_000_000) reason = "Conversion is outside the supported range.";

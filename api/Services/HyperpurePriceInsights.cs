@@ -13,7 +13,14 @@ public sealed partial class HyperpurePurchaseService
             .Project(i => new HyperpurePurchaseHistoryItem(i.Id, i.OutletId, i.Status, i.FileName,
                 i.DocumentHash, i.Document, i.Confirmation, i.StockDestination ?? "main"))
             .ToListAsync(ct);
-        return BuildPriceInsights(purchases);
+        var inventory = await _inventory.Find(i => i.OutletId == outletId).ToListAsync(ct);
+        var resolved = purchases.Select(p => p.StockDestination != "hyperpure" || p.Confirmation == null ? p :
+            p with { Confirmation = p.Confirmation with { Lines = p.Confirmation.Lines.Select(l =>
+                l.InventoryId == null || inventory.All(i => i.Id != l.InventoryId) ? l :
+                l with { InventoryId = HyperpureMergePolicy.Resolve(l.InventoryId, outletId, inventory).Id }).ToList() } });
+        var insights = BuildPriceInsights(resolved);
+        return new(insights.Items.Select(i => i.StockDestination != "hyperpure" ? i :
+            i with { Name = inventory.SingleOrDefault(item => item.Id == i.InventoryId)?.IngredientName ?? i.Name }).ToList());
     }
 
     public static HyperpurePriceInsightsResponse BuildPriceInsights(IEnumerable<HyperpurePurchaseHistoryItem> purchases)

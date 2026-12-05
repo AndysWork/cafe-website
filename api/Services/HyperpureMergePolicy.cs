@@ -1,0 +1,66 @@
+using System.Text.RegularExpressions;
+using Cafe.Api.Models;
+
+namespace Cafe.Api.Services;
+
+public static class HyperpureMergePolicy
+{
+    private static string Normalize(string name)
+    {
+        var value = Regex.Replace(name.ToLowerInvariant(), @"\bnew\b", "",
+            RegexOptions.None, TimeSpan.FromSeconds(1));
+        return Regex.Replace(value, @"[^\p{L}\p{N}.]+", " ",
+            RegexOptions.None, TimeSpan.FromSeconds(1)).Trim();
+    }
+
+    public static HyperpureMergeAnalysis Analyze(IEnumerable<Inventory> items) =>
+        new(items.Where(i => i.IsActive && i.MergedIntoId == null && !string.IsNullOrWhiteSpace(i.IngredientName))
+            .GroupBy(i => new { i.OutletId, i.Unit, Name = Normalize(i.IngredientName) })
+            .Where(g => g.Key.Name.Length > 0 && g.Count() > 1)
+            .Select(g => new HyperpureMergeSuggestion(
+                g.OrderBy(i => i.IngredientName.Length).First().IngredientName,
+                "Names match after punctuation/case normalization and ignoring 'new'. Pack sizes and stock units match. Review product variety and quality before merging.",
+                g.Select(Snapshot).OrderBy(i => i.Name).ToList())).ToList());
+
+    public static HyperpureMergeCandidate Snapshot(Inventory item) =>
+        new(item.Id!, item.IngredientName, item.Unit, item.CurrentStock, item.TotalValue);
+
+    public static Inventory Resolve(string id, string outlet, IReadOnlyCollection<Inventory> items)
+    {
+        var visited = new HashSet<string>();
+        while (visited.Add(id))
+        {
+            var item = items.SingleOrDefault(i => i.Id == id && i.OutletId == outlet)
+                ?? throw new HyperpureConflictException("The merged inventory target is missing. Reconcile inventory.");
+            if (item.MergedIntoId == null) return item;
+            id = item.MergedIntoId;
+        }
+        throw new HyperpureConflictException("Inventory aliases contain a cycle. Reconcile inventory.");
+    }
+
+    public static void Apply(Inventory target, IReadOnlyCollection<Inventory> sources, string name)
+    {
+        var all = sources.Append(target).ToList();
+        if (sources.Count == 0 || string.IsNullOrWhiteSpace(target.Unit) || all.Select(i => i.Id).Distinct().Count() != all.Count ||
+            all.Any(i => !i.IsActive || i.MergedIntoId != null || i.Unit != target.Unit || i.OutletId != target.OutletId))
+            throw new HyperpureConflictException("Merge requires distinct active items in one outlet with exactly matching units.");
+        if (all.Any(i => i.Batches == null || i.CurrentStock < 0 ||
+            i.CurrentStock != i.Batches.Sum(b => b.RemainingQuantity) ||
+            i.TotalValue != i.Batches.Sum(b => b.RemainingQuantity == b.InitialQuantity && b.PurchasePrice.HasValue
+                ? b.PurchasePrice.Value : b.RemainingQuantity * b.CostPerUnit) ||
+            i.Batches.Any(b => b.InitialQuantity <= 0 || b.RemainingQuantity < 0 ||
+                b.RemainingQuantity > b.InitialQuantity || b.CostPerUnit < 0 || b.PurchasePrice < 0)) ||
+            all.SelectMany(i => i.Batches).Select(b => b.Id).Distinct().Count() != all.Sum(i => i.Batches.Count))
+            throw new HyperpureConflictException("Reconcile inconsistent or duplicate stock batches before merging.");
+        foreach (var source in sources)
+        {
+            target.Batches.AddRange(source.Batches);
+            source.Batches = [];
+            source.MergedIntoId = target.Id;
+            source.IsActive = false;
+            HyperpureTransferPolicy.Revalue(source);
+        }
+        target.IngredientName = name;
+        HyperpureTransferPolicy.Revalue(target);
+    }
+}

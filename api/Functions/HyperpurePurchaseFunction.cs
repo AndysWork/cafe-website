@@ -113,6 +113,42 @@ public sealed class HyperpurePurchaseFunction(
         Execute(req, async (outlet, _) => await Json(req, HttpStatusCode.OK,
             await purchases.StockAsync(outlet, ct), ct), ct);
 
+    [Function("AnalyzeHyperpureMerges")]
+    [OpenApiOperation("AnalyzeHyperpureMerges", tags: new[] { "Inventory" }, Summary = "Locally suggest similar inventory names without changing stock.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(HyperpureMergeAnalysis))]
+    public Task<HttpResponseData> AnalyzeMerges(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "inventory/hyperpure/merge-suggestions")] HttpRequestData req,
+        CancellationToken ct) =>
+        Execute(req, async (outlet, _) => await Json(req, HttpStatusCode.OK,
+            await purchases.AnalyzeMergesAsync(outlet, ct), ct), ct);
+
+    [Function("MergeHyperpureInventory")]
+    [OpenApiOperation("MergeHyperpureInventory", tags: new[] { "Inventory" }, Summary = "Approve an idempotent atomic same-unit inventory merge.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiRequestBody("application/json", typeof(HyperpureMergeRequest), Required = true)]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(HyperpureMergeResponse))]
+    public Task<HttpResponseData> Merge(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "inventory/hyperpure/merges")] HttpRequestData req,
+        CancellationToken ct) =>
+        Execute(req, async (outlet, user) => await Json(req, HttpStatusCode.OK,
+            HyperpureMergeResponse.From(await purchases.MergeAsync(await ReadJson<HyperpureMergeRequest>(req, 20000, ct), outlet, user, ct)), ct), ct);
+
+    [Function("GetHyperpureMerge")]
+    [OpenApiOperation("GetHyperpureMerge", tags: new[] { "Inventory" }, Summary = "Recover a merge by its idempotency key.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(HyperpureMergeResponse))]
+    [OpenApiParameter("key", In = ParameterLocation.Path, Required = true, Type = typeof(string))]
+    public Task<HttpResponseData> GetMerge(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "inventory/hyperpure/merges/{key}")] HttpRequestData req,
+        string key, CancellationToken ct) =>
+        Execute(req, async (outlet, _) =>
+        {
+            var result = await purchases.GetMergeAsync(key, outlet, ct);
+            return result == null ? await Json(req, HttpStatusCode.NotFound, new { error = "Merge not found." }, ct)
+                : await Json(req, HttpStatusCode.OK, HyperpureMergeResponse.From(result), ct);
+        }, ct);
+
     [Function("TransferHyperpureStock")]
     [OpenApiOperation("TransferHyperpureStock", tags: new[] { "Inventory" }, Summary = "Idempotent atomic same-unit transfer from supplier to main stock.")]
     [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]

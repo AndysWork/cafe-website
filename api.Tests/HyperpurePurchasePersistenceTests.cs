@@ -54,6 +54,33 @@ public sealed class HyperpurePurchasePersistenceTests : IAsyncLifetime
     public Task DisposeAsync() => _client == null ? Task.CompletedTask : _client.DropDatabaseAsync(_databaseName);
 
     [LocalHyperpureMongoFact]
+    public async Task Merge_IsIdempotentPreservesHistoryAndAllowsUntouchedPurchaseDeletion()
+    {
+        var preview = await Preview();
+        var confirmed = await _service.ConfirmAsync(preview.Id, Outlet, "actor", new(), default);
+        var source = (await _service.StockAsync(Outlet, default)).Items.Single(i => i.Unit == "kg");
+        var targetId = ObjectId.GenerateNewId().ToString();
+        await _database.GetCollection<Inventory>("HyperpureInventory").InsertOneAsync(new()
+            { Id = targetId, OutletId = Outlet, IngredientName = "Canonical flour", Unit = "kg" });
+        var request = new HyperpureMergeRequest(Guid.NewGuid().ToString("D"), targetId, [source.Id], "Canonical flour");
+        var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ =>
+            _service.MergeAsync(request, Outlet, "actor", default)));
+        Assert.Equal(results[0].Id, results[1].Id);
+        Assert.Equal(1, await Count<HyperpureMergeAudit>("HyperpureMerges"));
+        Assert.Null(await _service.GetMergeAsync(request.IdempotencyKey, OtherOutlet, default));
+        var stock = await _service.StockAsync(Outlet, default);
+        Assert.Equal(source.CurrentStock, stock.Items.Single(i => i.Id == targetId).CurrentStock);
+        Assert.Equal(source.TotalValue, stock.Items.Single(i => i.Id == targetId).TotalValue);
+        Assert.DoesNotContain(stock.Items, i => i.Id == source.Id);
+        var historical = (await _service.GetAsync(preview.Id, Outlet, default))!;
+        Assert.Equal(confirmed.Confirmation!.Lines, historical.Confirmation!.Lines);
+        await _service.DeleteAsync(preview.Id, Outlet, "actor", confirmed.Confirmation.ConfirmedAt, default);
+        Assert.All((await _service.StockAsync(Outlet, default)).Items, i => Assert.Equal(0m, i.CurrentStock));
+        var reupload = await Preview();
+        Assert.Equal(targetId, reupload.Approval!.Lines.Single(l => l.LineNumber == 1).InventoryId);
+    }
+
+    [LocalHyperpureMongoFact]
     public async Task Approval_IsConcurrentIdempotentAndDoesNotTouchMainOrPurchaseOrders()
     {
         var preview = await Preview();

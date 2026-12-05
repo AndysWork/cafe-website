@@ -19,6 +19,9 @@ public interface IHyperpurePurchaseService
     Task<HyperpureTransferResponse?> GetTransferAsync(string key, string outletId, CancellationToken ct);
     Task<HyperpureTransferHistoryResponse> TransferHistoryAsync(string outletId, int page, int pageSize, CancellationToken ct);
     Task<HyperpurePriceInsightsResponse> PriceInsightsAsync(string outletId, CancellationToken ct);
+    Task<HyperpureMergeAnalysis> AnalyzeMergesAsync(string outletId, CancellationToken ct);
+    Task<HyperpureMergeAudit> MergeAsync(HyperpureMergeRequest request, string outletId, string userId, CancellationToken ct);
+    Task<HyperpureMergeAudit?> GetMergeAsync(string key, string outletId, CancellationToken ct);
 }
 
 public sealed class HyperpureConflictException(string message) : Exception(message);
@@ -36,6 +39,7 @@ public sealed partial class HyperpurePurchaseService : IHyperpurePurchaseService
     private readonly IMongoCollection<InventoryTransaction> _mainTransactions;
     private readonly IMongoCollection<HyperpureMapping> _mappings;
     private readonly IMongoCollection<HyperpureTransfer> _transfers;
+    private readonly IMongoCollection<HyperpureMergeAudit> _merges;
 
     public HyperpurePurchaseService(IMongoDatabase database, IMongoClient client)
     {
@@ -47,6 +51,7 @@ public sealed partial class HyperpurePurchaseService : IHyperpurePurchaseService
         _mainTransactions = database.GetCollection<InventoryTransaction>("InventoryTransactions");
         _mappings = database.GetCollection<HyperpureMapping>("HyperpureMappings");
         _transfers = database.GetCollection<HyperpureTransfer>("HyperpureTransfers");
+        _merges = database.GetCollection<HyperpureMergeAudit>("HyperpureMerges");
         _ingredients = database.GetCollection<Ingredient>("Ingredients");
         _claims = database.GetCollection<BsonDocument>("HyperpurePurchaseClaims");
     }

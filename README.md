@@ -676,6 +676,23 @@ still need field-by-field review; do not apply a blanket timestamp conversion.
 
 ## Validation Notes
 
+### Hyperpure similar-item review
+
+The Hyperpure Inventory tab has local similar-item analysis (no AI service).
+Suggestions normalize case/punctuation and the word "new", while preserving
+pack-size, variety and stock-unit differences. This is conservative name
+matching, not a guarantee that products are equivalent.
+
+An admin can select a canonical name and target ID, then approve a same-unit,
+same-outlet merge. MongoDB transactions move intact batches into the target,
+retire source records as aliases, and retain a merge audit. Original purchase
+and transfer receipts remain unchanged. Future exact-name imports follow
+approved aliases; purchase deletion resolves aliases and still rejects used
+batches. Main inventory is untouched. There is no automatic undo.
+
+Merge requests use a persisted idempotency key. After an uncertain response or
+reload, check merge status or retry the identical request, never create a new key.
+
 - Image compression uses Magick.NET (Apache 2.0), with bundled ImageMagick
   native libraries. No image-processing license key or paid subscription is
   required. JPEG/PNG/WebP uploads and WebP menu thumbnails are supported;

@@ -4,6 +4,10 @@ import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 
 export interface HyperpureWarning { code: string; message: string; }
+export interface HyperpureMergeCandidate { id: string; name: string; unit: string; currentStock: number; totalValue: number; }
+export interface HyperpureMergeSuggestion { canonicalName: string; reason: string; items: HyperpureMergeCandidate[]; }
+export interface HyperpureMergeRequest { idempotencyKey: string; targetId: string; sourceIds: string[]; canonicalName: string; }
+export interface HyperpureMergeAudit { id: string; outletId: string; request: HyperpureMergeRequest; }
 export interface HyperpureDocumentLine {
   lineNumber: number;
   description: string;
@@ -168,6 +172,18 @@ export interface HyperpureReview {
 export class HyperpurePurchaseService {
   private readonly http = inject(HttpClient);
   private readonly url = `${environment.apiUrl}/inventory/hyperpure`;
+
+  mergeSuggestions(outletId: string): Observable<{ suggestions: HyperpureMergeSuggestion[] }> {
+    return this.http.get<{ suggestions: HyperpureMergeSuggestion[] }>(`${this.url}/merge-suggestions`, this.options(outletId));
+  }
+
+  merge(outletId: string, request: HyperpureMergeRequest): Observable<HyperpureMergeAudit> {
+    return this.http.post<HyperpureMergeAudit>(`${this.url}/merges`, request, this.options(outletId));
+  }
+
+  mergeStatus(outletId: string, key: string): Observable<HyperpureMergeAudit> {
+    return this.http.get<HyperpureMergeAudit>(`${this.url}/merges/${encodeURIComponent(key)}`, this.options(outletId));
+  }
 
   preview(outletId: string, fileName: string, pdfBase64: string, documentType: 'challan' | 'invoice' = 'challan'): Observable<HyperpurePurchase> {
     return this.http.post<HyperpurePurchase>(`${this.url}/preview`, { fileName, pdfBase64, documentType }, this.options(outletId));

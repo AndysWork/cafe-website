@@ -40,6 +40,8 @@ public class Inventory
     // Status
     public StockStatus Status { get; set; } = StockStatus.InStock;
     public bool IsActive { get; set; } = true;
+    // Used only by Hyperpure inventory; original IDs remain in historical audits.
+    public string? MergedIntoId { get; set; }
 
     // Tracking
     public DateTime? LastRestockDate { get; set; }

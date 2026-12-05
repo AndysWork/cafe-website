@@ -26,8 +26,8 @@ public sealed partial class HyperpurePurchaseService
                 {
                     if (string.IsNullOrWhiteSpace(group.Key))
                         throw new HyperpureConflictException("The purchase has incomplete stock records and cannot be deleted.");
-                    var item = await _inventory.Find(s, i => i.Id == group.Key && i.OutletId == outletId).FirstOrDefaultAsync(token)
-                        ?? throw new HyperpureConflictException("The purchase stock item is missing. Reconcile inventory before deleting.");
+                    var inventory = await _inventory.Find(s, i => i.OutletId == outletId).ToListAsync(token);
+                    var item = HyperpureMergePolicy.Resolve(group.Key, outletId, inventory);
                     if (item.Batches == null || item.CurrentStock != item.Batches.Sum(b => b.RemainingQuantity))
                         throw new HyperpureConflictException("Stock batches are inconsistent. Reconcile inventory before deleting.");
                     foreach (var line in group)
@@ -40,7 +40,7 @@ public sealed partial class HyperpurePurchaseService
                         if (batch.InitialQuantity != line.InventoryQuantity || batch.RemainingQuantity != batch.InitialQuantity ||
                             batch.PurchasePrice != line.ReceivedCost || batch.CostPerUnit != line.CostPerInventoryUnit)
                             throw new HyperpureConflictException("Stock from this challan has been used or changed; it cannot be deleted.");
-                        var used = await _transactions.Find(s, t => t.OutletId == outletId && t.InventoryId == item.Id &&
+                        var used = await _transactions.Find(s, t => t.OutletId == outletId &&
                             t.BatchId == batch.Id && t.Type != TransactionType.StockIn).AnyAsync(token);
                         if (used)
                             throw new HyperpureConflictException("Stock from this challan has been transferred or used; it cannot be deleted.");

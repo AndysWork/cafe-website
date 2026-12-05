@@ -38,6 +38,35 @@ public sealed record HyperpureDocument(
 /// <summary>An available, outlet-scoped inventory mapping target.</summary>
 public sealed record HyperpureInventoryOption(string Id, string Name, string Unit);
 
+/// <summary>An outlet inventory snapshot shown during merge review.</summary>
+public sealed record HyperpureMergeCandidate(string Id, string Name, string Unit,
+    decimal CurrentStock, decimal TotalValue);
+/// <summary>A local naming match requiring explicit human review.</summary>
+public sealed record HyperpureMergeSuggestion(string CanonicalName, string Reason,
+    List<HyperpureMergeCandidate> Items);
+/// <summary>Read-only local inventory similarity suggestions.</summary>
+public sealed record HyperpureMergeAnalysis(List<HyperpureMergeSuggestion> Suggestions);
+/// <summary>One approved same-unit merge; reuse the exact request after uncertainty.</summary>
+public sealed record HyperpureMergeRequest(string IdempotencyKey, string TargetId,
+    List<string> SourceIds, string CanonicalName);
+/// <summary>The committed merge audit, excluding internal request hashes.</summary>
+public sealed record HyperpureMergeResponse(string Id, string OutletId, HyperpureMergeRequest Request,
+    string PerformedBy, DateTimeOffset CreatedAt, List<HyperpureMergeCandidate> Before)
+{
+    public static HyperpureMergeResponse From(HyperpureMergeAudit audit) =>
+        new(audit.Id, audit.OutletId, audit.Request, audit.PerformedBy, audit.CreatedAt, audit.Before);
+}
+public sealed class HyperpureMergeAudit
+{
+    [BsonId] public string Id { get; set; } = "";
+    public string OutletId { get; set; } = "";
+    public string RequestHash { get; set; } = "";
+    public HyperpureMergeRequest Request { get; set; } = null!;
+    public string PerformedBy { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+    public List<HyperpureMergeCandidate> Before { get; set; } = [];
+}
+
 /// <summary>The reviewed receipt calculation retained as the purchase audit.</summary>
 public sealed record HyperpureReceivedLine(
     int LineNumber, string? InventoryId, string? InventoryUnit, decimal ReceivedInvoiceQuantity,

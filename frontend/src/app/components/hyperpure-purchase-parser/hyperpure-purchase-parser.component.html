@@ -109,6 +109,28 @@
   </div>
 
   <div *ngIf="activeTab === 'stock'">
+    <section class="panel">
+      <div class="section-title"><div><h2>Similar item analysis</h2><p class="hint">Local naming suggestions, not AI decisions. No external service. Only your approval changes stock; check variety, quality, pack size and units.</p></div>
+        <button type="button" class="outline" (click)="analyzeMerges()" [disabled]="mergeBusy || !!pendingMerge || mergeRecoveryBlocked">{{ mergeBusy ? 'Working...' : 'Analyze similar items' }}</button>
+      </div>
+      <p class="notice" *ngIf="mergeError">{{ mergeError }}</p>
+      <p class="notice" *ngIf="mergeSuccess">{{ mergeSuccess }}</p>
+      <div class="actions" *ngIf="pendingMerge">
+        <strong>Pending merge: {{ pendingMerge.canonicalName }}</strong>
+        <button type="button" class="outline" (click)="checkMergeStatus()" [disabled]="mergeBusy">Check merge status</button>
+        <button type="button" class="outline" (click)="submitPendingMerge()" [disabled]="mergeBusy || mergeRecoveryBlocked">Retry identical merge</button>
+      </div>
+      <p class="empty" *ngIf="mergeSuggestions?.length === 0">No naming matches found. Different varieties and pack sizes are deliberately kept separate.</p>
+      <div class="panel" *ngFor="let suggestion of mergeSuggestions">
+        <p>{{ suggestion.reason }}</p>
+        <ul><li *ngFor="let item of suggestion.items">{{ item.name }} — {{ item.currentStock }} {{ item.unit }} · {{ item.totalValue | currency:'INR' }}</li></ul>
+        <div class="actions">
+          <label>Canonical name <input [(ngModel)]="suggestion.canonicalName" maxlength="255" [disabled]="mergeBusy || !!pendingMerge"></label>
+          <label>Keep inventory ID <select [(ngModel)]="suggestion.targetId" [disabled]="mergeBusy || !!pendingMerge"><option *ngFor="let item of suggestion.items" [value]="item.id">{{ item.name }}</option></select></label>
+          <button type="button" class="primary" (click)="approveMerge(suggestion)" [disabled]="mergeBusy || !!pendingMerge || mergeRecoveryBlocked || transferBusy || bulkTransferBusy || !!pendingTransfer || !!busy || bulkDeleteBusy">Review &amp; approve merge</button>
+        </div>
+      </div>
+    </section>
     <div class="metrics"><div class="metric blue"><span class="metric-icon">▧</span><div><strong>{{ stock ? (stockValue | currency:'INR') : '—' }}</strong><small>Available stock value</small></div></div><div class="metric green"><span class="metric-icon">▣</span><div><strong>{{ stock ? inStockCount : '—' }}</strong><small>Items in stock</small></div></div><div class="metric cyan"><span class="metric-icon">▤</span><div><strong>{{ stock?.items?.length ?? '—' }}</strong><small>Inventory items</small></div></div></div>
     <section class="panel"><div class="section-title"><div><span class="eyebrow">SUPPLIER STOCK</span><h2>Hyperpure Inventory</h2><p class="hint">Separate outlet stock. Transfer to main inventory before using it there.</p></div><div class="toolbar"><label class="search"><span class="sr-only">Search inventory</span><input type="search" placeholder="Search items..." [(ngModel)]="stockSearch"></label><label><span class="sr-only">Stock status</span><select [(ngModel)]="stockFilter"><option value="all">All stock</option><option value="available">In stock</option><option value="empty">Out of stock</option></select></label></div></div>
       <div class="actions"><strong>{{ selectedStockIds.size }} selected</strong><button class="primary compact" type="button" (click)="prepareBulkTransfers()" [disabled]="!selectedStockIds.size || bulkTransferBusy || transferBusy || !!pendingTransfer || recoveryBlocked">Transfer selected</button><button class="outline compact" type="button" (click)="exportSelected('stock')" [disabled]="!selectedStockIds.size">Export selected CSV</button></div>

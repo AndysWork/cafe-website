@@ -50,7 +50,7 @@ describe('HyperpurePurchaseParserComponent', () => {
     sessionStorage.removeItem('hyperpure.pendingPurchase.one');
     sessionStorage.removeItem('hyperpure.pendingPurchase.two');
     api = jasmine.createSpyObj<HyperpurePurchaseService>('HyperpurePurchaseService',
-      ['preview', 'get', 'confirm', 'history', 'delete', 'stock', 'transfer', 'transferStatus', 'transferHistory', 'priceInsights']);
+      ['preview', 'get', 'confirm', 'history', 'delete', 'stock', 'transfer', 'transferStatus', 'transferHistory', 'priceInsights', 'mergeSuggestions', 'merge', 'mergeStatus']);
     api.preview.and.returnValue(of(purchase));
     api.history.and.returnValue(of({ items: [], total: 0, page: 1, pageSize: 20 }));
     api.stock.and.returnValue(of(stock));
@@ -68,10 +68,42 @@ describe('HyperpurePurchaseParserComponent', () => {
   });
 
   afterEach(() => {
+    sessionStorage.removeItem('hyperpure.pendingMerge.one');
+    sessionStorage.removeItem('hyperpure.pendingMerge.two');
     sessionStorage.removeItem('hyperpure.pendingTransfer.one');
     sessionStorage.removeItem('hyperpure.pendingTransfer.two');
     sessionStorage.removeItem('hyperpure.pendingPurchase.one');
     sessionStorage.removeItem('hyperpure.pendingPurchase.two');
+  });
+
+  it('analyzes locally suggested merges without modifying stock', () => {
+    api.mergeSuggestions.and.returnValue(of({ suggestions: [{
+      canonicalName: 'Onion Big, 5 Kg', reason: 'Naming variant',
+      items: [{ id: 'one', name: 'Onion Big, 5 Kg', unit: 'kg', currentStock: 5, totalValue: 100 },
+        { id: 'two', name: 'Onion New Big, 5 Kg', unit: 'kg', currentStock: 5, totalValue: 100 }]
+    }] }));
+    fixture.componentInstance.analyzeMerges();
+    expect(fixture.componentInstance.mergeSuggestions?.length).toBe(1);
+    expect(api.merge).not.toHaveBeenCalled();
+  });
+
+  it('retains the identical merge request after an uncertain response', () => {
+    spyOn(window, 'confirm').and.returnValue(true);
+    api.merge.and.returnValue(throwError(() => new HttpErrorResponse({ status: 503 })));
+    const component = fixture.componentInstance;
+    component.approveMerge({
+      canonicalName: 'Onion', reason: 'Naming variant', targetId: 'one',
+      items: [{ id: 'one', name: 'Onion Big', unit: 'kg', currentStock: 5, totalValue: 100 },
+        { id: 'two', name: 'Onion New Big', unit: 'kg', currentStock: 5, totalValue: 100 }]
+    });
+    const request = api.merge.calls.mostRecent().args[1];
+    component.submitPendingMerge();
+    expect(api.merge.calls.mostRecent().args[1]).toEqual(request);
+    expect(JSON.parse(sessionStorage.getItem('hyperpure.pendingMerge.one')!)).toEqual(request);
+    outlets.next({ ...outlet, id: 'two' });
+    expect(component.pendingMerge).toBeNull();
+    outlets.next(outlet);
+    expect(component.pendingMerge).toEqual(request);
   });
 
   it('clears a selected document when the outlet changes', () => {

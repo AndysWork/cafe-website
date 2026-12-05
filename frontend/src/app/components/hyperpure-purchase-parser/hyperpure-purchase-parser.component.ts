@@ -8,7 +8,7 @@ import { downloadFile, toCsv } from '../../utils/file-download';
 import {
   HyperpureApprovalLine, HyperpureDocumentLine, HyperpureHistory, HyperpurePurchase, HyperpurePurchaseService, HyperpureReview,
   HyperpureHistoryItem, HyperpurePriceInsight, HyperpureReceiptLine, HyperpureStock, HyperpureStockItem,
-  HyperpureTransferHistory, HyperpureTransferRequest
+  HyperpureTransferHistory, HyperpureTransferRequest, HyperpureMergeRequest, HyperpureMergeSuggestion
 } from '../../services/hyperpure-purchase.service';
 
 interface ReceiptRow {
@@ -102,6 +102,12 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   bulkDeleteResults: BulkResult[] = [];
   bulkTransferBusy = false;
   bulkTransferRows: BulkTransferRow[] = [];
+  mergeSuggestions: (HyperpureMergeSuggestion & { targetId: string })[] | null = null;
+  mergeBusy = false;
+  mergeError = '';
+  mergeSuccess = '';
+  pendingMerge: HyperpureMergeRequest | null = null;
+  mergeRecoveryBlocked = false;
 
   ngOnInit(): void {
     this.outlets.selectedOutlet$.pipe(
@@ -136,6 +142,12 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.stock = null;
       this.stockLoading = false;
       this.stockError = '';
+      this.mergeSuggestions = null;
+      this.mergeBusy = false;
+      this.mergeError = '';
+      this.mergeSuccess = '';
+      this.pendingMerge = null;
+      this.mergeRecoveryBlocked = false;
       this.transferSource = null;
       this.transferTarget = '';
       this.transferQuantity = null;
@@ -167,6 +179,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.bulkTransferBusy = false;
       this.bulkTransferRows = [];
       if (id) {
+        this.restorePendingMerge(id);
         this.restorePendingTransfer(id);
         this.restorePendingPurchase(id);
         this.loadHistory();
@@ -253,6 +266,102 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       },
       error: error => { this.transferHistoryLoading = false; this.transferHistoryError = this.errorMessage(error, 'Unable to load transfer history.'); }
     });
+  }
+
+  analyzeMerges(): void {
+    if (!this.outletId || this.mergeBusy || this.pendingMerge || this.mergeRecoveryBlocked) return;
+    this.mergeBusy = true;
+    this.mergeError = '';
+    this.api.mergeSuggestions(this.outletId).pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+      next: result => {
+        this.mergeSuggestions = result.suggestions.map(s => ({ ...s, targetId: s.items[0].id }));
+        this.mergeBusy = false;
+      },
+      error: error => { this.mergeBusy = false; this.mergeError = this.errorMessage(error, 'Could not analyze inventory.'); }
+    });
+  }
+
+  approveMerge(suggestion: HyperpureMergeSuggestion & { targetId: string }): void {
+    if (!this.outletId || this.mergeBusy || this.pendingMerge || this.mergeRecoveryBlocked ||
+        this.transferBusy || this.bulkTransferBusy || this.pendingTransfer || this.busy || this.bulkDeleteBusy) return;
+    const name = suggestion.canonicalName.trim();
+    if (!name || name.length > 255 || !suggestion.items.some(i => i.id === suggestion.targetId)) {
+      this.mergeError = 'Choose a target item and a canonical name up to 255 characters.';
+      return;
+    }
+    if (!window.confirm(`Merge ${suggestion.items.map(i => i.name).join(' + ')} into "${name}"? This consolidates stock and routes future imports to the target. Original audits are retained. No automatic undo is available.`)) return;
+    const request: HyperpureMergeRequest = {
+      idempotencyKey: crypto.randomUUID(), targetId: suggestion.targetId,
+      sourceIds: suggestion.items.filter(i => i.id !== suggestion.targetId).map(i => i.id),
+      canonicalName: name
+    };
+    try { sessionStorage.setItem(`hyperpure.pendingMerge.${this.outletId}`, JSON.stringify(request)); }
+    catch { this.mergeError = 'Cannot save merge recovery information. No merge was submitted.'; return; }
+    this.pendingMerge = request;
+    this.submitPendingMerge();
+  }
+
+  submitPendingMerge(): void {
+    if (!this.outletId || !this.pendingMerge || this.mergeBusy || this.mergeRecoveryBlocked) return;
+    this.mergeBusy = true;
+    this.mergeError = '';
+    this.api.merge(this.outletId, this.pendingMerge).pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+      next: () => this.finishMerge(),
+      error: error => {
+        this.mergeBusy = false;
+        this.mergeError = `${this.errorMessage(error, 'Merge outcome is unknown.')} Check status or retry the identical merge; do not submit a new merge.`;
+      }
+    });
+  }
+
+  checkMergeStatus(): void {
+    if (!this.outletId || !this.pendingMerge || this.mergeBusy) return;
+    this.mergeBusy = true;
+    this.api.mergeStatus(this.outletId, this.pendingMerge.idempotencyKey)
+      .pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+        next: () => this.finishMerge(),
+        error: error => {
+          this.mergeBusy = false;
+          this.mergeError = error instanceof HttpErrorResponse && error.status === 404
+            ? 'No committed merge found. Retry the same merge key to recover safely.'
+            : this.errorMessage(error, 'Could not check merge status.');
+        }
+      });
+  }
+
+  private finishMerge(): void {
+    this.mergeBusy = false;
+    try { sessionStorage.removeItem(`hyperpure.pendingMerge.${this.outletId}`); }
+    catch {
+      this.mergeRecoveryBlocked = true;
+      this.mergeError = 'Merge committed, but recovery information could not be cleared. Reload and check its status.';
+      return;
+    }
+    this.pendingMerge = null;
+    this.mergeSuggestions = null;
+    this.mergeError = '';
+    this.mergeSuccess = 'Inventory merged. Original purchase and transfer audits are retained.';
+    this.loadStock();
+    this.loadInsights();
+  }
+
+  private restorePendingMerge(outlet: string): void {
+    try {
+      const saved = sessionStorage.getItem(`hyperpure.pendingMerge.${outlet}`);
+      if (!saved) return;
+      const value: unknown = JSON.parse(saved);
+      if (!value || typeof value !== 'object' || !('idempotencyKey' in value) || typeof value.idempotencyKey !== 'string' ||
+          !('targetId' in value) || typeof value.targetId !== 'string' ||
+          !('canonicalName' in value) || typeof value.canonicalName !== 'string' ||
+          !('sourceIds' in value) || !Array.isArray(value.sourceIds) || !value.sourceIds.every((s: unknown) => typeof s === 'string'))
+        throw new Error('Invalid saved merge');
+      this.pendingMerge = { idempotencyKey: value.idempotencyKey, targetId: value.targetId,
+        canonicalName: value.canonicalName, sourceIds: value.sourceIds };
+      this.mergeError = 'A merge is pending. Check its status before submitting another.';
+    } catch {
+      this.mergeRecoveryBlocked = true;
+      this.mergeError = 'Cannot read merge recovery information. Check the original merge before continuing.';
+    }
   }
 
   stockName(id: string): string {
