@@ -139,6 +139,17 @@ describe('HyperpurePurchaseParserComponent', () => {
     });
   });
 
+  it('displays document warnings once while retaining distinct approval reasons', () => {
+    fixture.componentInstance.purchase = { ...purchase, approval: {
+      ...purchase.approval!, canApprove: false,
+      reviewReasons: ['Review quantities', 'Line 1: uncertain unit']
+    } };
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text.match(/Review quantities/g)?.length).toBe(1);
+    expect(text).toContain('Line 1: uncertain unit');
+  });
+
   it('locks uncertain confirmations and only retries the same review after checking status', async () => {
     const component = fixture.componentInstance;
     component.file = new File(['pdf'], 'purchase.pdf', { type: 'application/pdf' });

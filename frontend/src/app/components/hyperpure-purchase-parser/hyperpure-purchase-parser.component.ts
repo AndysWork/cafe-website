@@ -200,6 +200,11 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
     return (this.insights ?? []).filter(item => item.name.toLowerCase().includes(term));
   }
 
+  get distinctReviewReasons(): string[] {
+    const warnings = new Set(this.purchase?.document.warnings.map(warning => warning.message) ?? []);
+    return (this.purchase?.approval?.reviewReasons ?? []).filter(reason => !warnings.has(reason));
+  }
+
   get stockValue(): number { return (this.stock?.items ?? []).reduce((sum, item) => sum + item.totalValue, 0); }
   get selectedHistory(): HyperpureHistoryItem | undefined {
     return this.history?.items.find(item => item.id === this.selectedHistoryId);

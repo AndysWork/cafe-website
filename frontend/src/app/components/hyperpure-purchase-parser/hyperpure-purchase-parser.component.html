@@ -40,7 +40,7 @@
           <p class="notice" *ngIf="current.status === 'confirmed' && current.stockDestination === 'main'">This earlier purchase was recorded in main inventory, not Hyperpure Inventory.</p>
           <fieldset [disabled]="!!busy || !!pendingReview || current.status === 'confirmed'">
             <div class="notice" *ngFor="let warning of current.document.warnings">{{ warning.message }}</div>
-            <div class="notice" *ngFor="let reason of current.approval?.reviewReasons">{{ reason }}</div>
+            <div class="notice" *ngFor="let reason of distinctReviewReasons">{{ reason }}</div>
             <div class="table-wrap" *ngIf="current.status !== 'confirmed'">
               <table><thead><tr><th>Supplier item</th><th>Quantity</th><th>Total incl. tax</th><th>Hyperpure stock</th><th>Cost incl. tax</th><th>Review</th></tr></thead>
                 <tbody><tr *ngFor="let row of rows">

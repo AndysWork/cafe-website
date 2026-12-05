@@ -104,6 +104,30 @@ public class HyperpurePurchaseTests
     }
 
     [Fact]
+    public void Parser_ReassemblesDescriptionAndHsnSplitAcrossPageBoundary()
+    {
+        var text = Text.Replace("\r\n", "\n").Replace(
+            "Packaging Material\n2 Wooden Fork (Pack of\n100) 441990\n90 4 53.26 Pack",
+            "Mixed Peppers, 1.9 - 070960\nOrder No: TEST-ORDER-001\nPg 1 of 2\n\f\n2 2.1 Kg 90 4 53.26 Pack");
+        var doc = HyperpurePdfParser.ParseText(text, 2);
+        Assert.True(doc.CanConfirm);
+        var line = doc.Lines[1];
+        Assert.Equal("Mixed Peppers, 1.9 - 2.1 Kg", line.Description);
+        Assert.Equal("07096090", line.Hsn);
+        Assert.Equal(205.8m, line.TotalAmount);
+        Assert.False(HyperpureApprovalPolicy.CanRemember(line));
+    }
+
+    [Fact]
+    public void Parser_DoesNotRepairPageBoundaryWithAmbiguousDescription()
+    {
+        var text = Text.Replace("\r\n", "\n").Replace(
+            "Packaging Material\n2 Wooden Fork (Pack of\n100) 441990\n90 4 53.26 Pack",
+            "Category\nMixed Peppers, 1.9 - 070960\nOrder No: TEST-ORDER-001\nPg 1 of 2\n\f\n2 2.1 Kg 90 4 53.26 Pack");
+        Assert.False(HyperpurePdfParser.ParseText(text, 2).CanConfirm);
+    }
+
+    [Fact]
     public void Parser_DoesNotMergeNumberedRowsWhenHsnIsMissing()
     {
         var text = Text.Replace("\r\n", "\n").Replace("110812\n00 4 49 Count", "00 4 49 Count");

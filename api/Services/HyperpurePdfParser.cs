@@ -157,7 +157,7 @@ public static class HyperpurePdfParser
         var pages = text.Split('\f');
         for (var i = 0; i + 1 < pages.Length; i++)
         {
-            var prefixes = Regex.Matches(pages[i], @"(?m)^[ \t]*(?<hsn>\d{6})[ \t]*\r?\n(?=Order[ \t]+No:)",
+            var prefixes = Regex.Matches(pages[i], @"(?m)^[ \t]*(?:(?<description>[^\r\n]+?)[ \t]+)?(?<hsn>\d{6})[ \t]*\r?\n(?=Order[ \t]+No:)",
                 RegexOptions.IgnoreCase, RegexTimeout);
             if (prefixes.Count != 1) continue;
             var prefix = prefixes[0];
@@ -168,11 +168,14 @@ public static class HyperpurePdfParser
                 RegexOptions.IgnoreCase, RegexTimeout);
             if (previous == null || !next.Success ||
                 !string.IsNullOrWhiteSpace(pages[i][(previous.Index + previous.Length)..prefix.Index]) ||
+                Regex.IsMatch(prefix.Groups["description"].Value, @"^[1-9]\d{0,2}[ \t]+", RegexOptions.None, RegexTimeout) ||
                 int.Parse(next.Groups["line"].Value, CultureInfo.InvariantCulture) !=
                 int.Parse(previous.Groups["line"].Value, CultureInfo.InvariantCulture) + 1)
                 continue;
             var suffixIndex = next.Groups["suffix"].Index;
             pages[i + 1] = pages[i + 1].Insert(suffixIndex, prefix.Groups["hsn"].Value);
+            if (prefix.Groups["description"].Success)
+                pages[i + 1] = pages[i + 1].Insert(next.Groups["name"].Index, prefix.Groups["description"].Value.Trim() + " ");
             pages[i] = pages[i].Remove(prefix.Index, prefix.Length);
         }
         return string.Join("\n", pages);
