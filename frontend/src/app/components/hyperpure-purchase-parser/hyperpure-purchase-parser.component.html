@@ -120,13 +120,22 @@
         <button type="button" class="outline" (click)="checkMergeStatus()" [disabled]="mergeBusy">Check merge status</button>
         <button type="button" class="outline" (click)="submitPendingMerge()" [disabled]="mergeBusy || mergeRecoveryBlocked">Retry identical merge</button>
       </div>
-      <p class="empty" *ngIf="mergeSuggestions?.length === 0">No naming matches found. Different varieties and pack sizes are deliberately kept separate.</p>
-      <div class="panel" *ngFor="let suggestion of mergeSuggestions">
-        <p>{{ suggestion.reason }}</p>
-        <ul><li *ngFor="let item of suggestion.items">{{ item.name }} — {{ item.currentStock }} {{ item.unit }} · {{ item.totalValue | currency:'INR' }}</li></ul>
-        <div class="actions">
-          <label>Canonical name <input [(ngModel)]="suggestion.canonicalName" maxlength="255" [disabled]="mergeBusy || !!pendingMerge"></label>
-          <label>Keep inventory ID <select [(ngModel)]="suggestion.targetId" [disabled]="mergeBusy || !!pendingMerge"><option *ngFor="let item of suggestion.items" [value]="item.id">{{ item.name }}</option></select></label>
+      <p class="empty" *ngIf="mergeSuggestions?.length === 0">No product-name matches found. Different varieties, stock units and ambiguous packs are deliberately kept separate.</p>
+      <div class="merge-card" *ngFor="let suggestion of mergeSuggestions">
+        <div class="merge-heading"><h3>{{ suggestion.canonicalName }}</h3><span class="badge">{{ suggestion.items.length }} similar items</span></div>
+        <details class="merge-reason"><summary>Why these items match</summary><p>{{ suggestion.reason }}</p></details>
+        <ul class="merge-items">
+          <li *ngFor="let item of suggestion.items">
+            <strong>{{ item.name }}</strong>
+            <div class="merge-item-stock"><span>{{ item.currentStock | number:'1.0-4' }} {{ item.unit }}</span><span>{{ item.totalValue | currency:'INR' }}</span></div>
+          </li>
+        </ul>
+        <div class="merge-form">
+          <label>Merged item name <input type="text" [(ngModel)]="suggestion.canonicalName" maxlength="255" [disabled]="mergeBusy || !!pendingMerge"></label>
+          <label>Keep existing inventory item <select [(ngModel)]="suggestion.targetId" [disabled]="mergeBusy || !!pendingMerge"><option *ngFor="let item of suggestion.items" [value]="item.id">{{ item.name }}</option></select></label>
+        </div>
+        <div class="merge-footer">
+          <p class="hint">Original batches and history are retained. Review before approving.</p>
           <button type="button" class="primary" (click)="approveMerge(suggestion)" [disabled]="mergeBusy || !!pendingMerge || mergeRecoveryBlocked || transferBusy || bulkTransferBusy || !!pendingTransfer || !!busy || bulkDeleteBusy">Review &amp; approve merge</button>
         </div>
       </div>

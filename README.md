@@ -679,9 +679,13 @@ still need field-by-field review; do not apply a blanket timestamp conversion.
 ### Hyperpure similar-item review
 
 The Hyperpure Inventory tab has local similar-item analysis (no AI service).
-Suggestions normalize case/punctuation and the word "new", while preserving
-pack-size, variety and stock-unit differences. This is conservative name
-matching, not a guarantee that products are equivalent.
+Suggestions normalize case/punctuation, the word "new" and supplier brand
+prefixes (`Brand - Product`). Single fixed trailing pack weights can differ
+when inventory is already tracked in the same weight/volume unit: for example,
+`Mayurank - Corn Flour, 1 Kg` and `Yoka - Corn Flour, 500 gm` can be suggested
+together as `Corn Flour` when both use `kg`. Piece-based quantities, ambiguous
+multipacks, varieties and different stock units remain separate. This is
+local name matching, not a guarantee that brands or ingredients are equivalent.
 
 An admin can select a canonical name and target ID, then approve a same-unit,
 same-outlet merge. MongoDB transactions move intact batches into the target,

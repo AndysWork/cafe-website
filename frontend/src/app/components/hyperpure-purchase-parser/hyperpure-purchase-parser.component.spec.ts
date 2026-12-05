@@ -87,6 +87,30 @@ describe('HyperpurePurchaseParserComponent', () => {
     expect(api.merge).not.toHaveBeenCalled();
   });
 
+  for (const width of [360, 1100]) {
+    it(`keeps merge review controls readable without overflow at ${width}px`, async () => {
+      fixture.nativeElement.style.width = `${width}px`;
+      fixture.componentInstance.activeTab = 'stock';
+      fixture.componentInstance.mergeSuggestions = [{
+        canonicalName: 'Corn Flour', reason: 'Review brand and pack differences.',
+        targetId: 'one',
+        items: [{ id: 'one', name: 'Mayurank - Corn Flour, 1 Kg', unit: 'kg', currentStock: 5, totalValue: 365.4 },
+          { id: 'two', name: 'Yoka - Corn Flour, 500 gm', unit: 'kg', currentStock: 2, totalValue: 201.6 }]
+      }];
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      const card: HTMLElement = fixture.nativeElement.querySelector('.merge-card');
+      const form: HTMLElement = card.querySelector('.merge-form')!;
+      const input: HTMLInputElement = form.querySelector('input')!;
+      expect(input.type).toBe('text');
+      expect(card.scrollWidth).toBeLessThanOrEqual(card.clientWidth);
+      expect(getComputedStyle(form).gridTemplateColumns.split(' ').length).toBe(width === 360 ? 1 : 2);
+      expect(card.querySelector('details summary')?.textContent).toContain('Why these items match');
+      expect(card.querySelectorAll('.merge-items li').length).toBe(2);
+    });
+  }
+
   it('retains the identical merge request after an uncertain response', () => {
     spyOn(window, 'confirm').and.returnValue(true);
     api.merge.and.returnValue(throwError(() => new HttpErrorResponse({ status: 503 })));

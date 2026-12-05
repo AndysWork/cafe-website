@@ -5,21 +5,49 @@ namespace Cafe.Api.Services;
 
 public static class HyperpureMergePolicy
 {
-    private static string Normalize(string name)
+    private static string ProductName(Inventory item)
     {
-        var value = Regex.Replace(name.ToLowerInvariant(), @"\bnew\b", "",
+        var value = item.IngredientName;
+        var weightUnit = item.Unit switch
+        {
+            "kg" => @"kg|gm|g",
+            "litre" => @"litre|litres|l|ml",
+            _ => null
+        };
+        // Remove only a single fixed trailing pack size. Piece-based and ambiguous
+        // multipacks must not lose their quantity distinction.
+        if (weightUnit != null && HyperpureApprovalPolicy.CanRememberDescription(value) &&
+            !Regex.IsMatch(value, @"\bpack\s+of\b|\d\s*[x×*]\s*\d",
+                RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)))
+        {
+            var sizes = Regex.Matches(value, $@"(?<![\d.])\d+(?:\.\d+)?\s*(?:{weightUnit})\b",
+                RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+            if (sizes.Count == 1)
+                value = Regex.Replace(value, $@",\s*\d+(?:\.\d+)?\s*(?:{weightUnit})\s*$", "",
+                    RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+        }
+        // Hyperpure branded descriptions use "Brand - Product". This is a
+        // suggestion heuristic, never permission to merge automatically.
+        value = Regex.Replace(value, @"^[^,]+?\s+[-–]\s+", "",
             RegexOptions.None, TimeSpan.FromSeconds(1));
+        return Regex.Replace(value, @"\bnew\b", "",
+            RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)).Trim();
+    }
+
+    private static string Normalize(Inventory item)
+    {
+        var value = ProductName(item).ToLowerInvariant();
         return Regex.Replace(value, @"[^\p{L}\p{N}.]+", " ",
             RegexOptions.None, TimeSpan.FromSeconds(1)).Trim();
     }
 
     public static HyperpureMergeAnalysis Analyze(IEnumerable<Inventory> items) =>
         new(items.Where(i => i.IsActive && i.MergedIntoId == null && !string.IsNullOrWhiteSpace(i.IngredientName))
-            .GroupBy(i => new { i.OutletId, i.Unit, Name = Normalize(i.IngredientName) })
+            .GroupBy(i => new { i.OutletId, i.Unit, Name = Normalize(i) })
             .Where(g => g.Key.Name.Length > 0 && g.Count() > 1)
             .Select(g => new HyperpureMergeSuggestion(
-                g.OrderBy(i => i.IngredientName.Length).First().IngredientName,
-                "Names match after punctuation/case normalization and ignoring 'new'. Pack sizes and stock units match. Review product variety and quality before merging.",
+                ProductName(g.OrderBy(i => i.IngredientName.Length).First()),
+                "Product names match after normalizing case/punctuation, ignoring 'new' and supplier brand prefixes. Single fixed pack sizes may differ when stock is already tracked in the same weight/volume unit. Check ingredients, variety and quality; brand equivalence is not guaranteed.",
                 g.Select(Snapshot).OrderBy(i => i.Name).ToList())).ToList());
 
     public static HyperpureMergeCandidate Snapshot(Inventory item) =>

@@ -88,7 +88,9 @@ public static class HyperpureApprovalPolicy
         return new(document.CanConfirm && reasons.Count == 0, lines, proposed.DistinctBy(i => i.Id).ToList(), reasons);
     }
 
-    public static bool CanRemember(HyperpureDocumentLine line) =>
-        !Regex.IsMatch(line.Description, @"\b(approx|approximately|variable|average|avg|about)\b|~|\b\d+(?:\.\d+)?\s*(?:(?:kg|gm|g|ml|l|litre)\s*)?(?:[-–]|\bto\b)\s*\d",
+    public static bool CanRemember(HyperpureDocumentLine line) => CanRememberDescription(line.Description);
+
+    internal static bool CanRememberDescription(string description) =>
+        !Regex.IsMatch(description, @"\b(approx|approximately|variable|average|avg|about)\b|~|\b\d+(?:\.\d+)?\s*(?:(?:kg|gm|g|ml|l|litre)\s*)?(?:[-–]|\bto\b)\s*\d",
             RegexOptions.IgnoreCase, Timeout);
 }

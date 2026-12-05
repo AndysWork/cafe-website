@@ -15,7 +15,7 @@ public class HyperpureMergeTests
     };
 
     [Fact]
-    public void Analysis_SuggestsNewNamingVariantButSeparatesPackVarietyUnitAndOutlet()
+    public void Analysis_SuggestsWeightBasedNamingVariantsButSeparatesVarietyUnitAndOutlet()
     {
         var items = new[] { Item("1", "Onion Big, 5 Kg"), Item("2", "Onion New Big, 5 Kg"),
             Item("3", "Onion Red Big, 5 Kg"), Item("4", "Onion Big, 10 Kg"),
@@ -23,8 +23,32 @@ public class HyperpureMergeTests
         items[4].Unit = "pc";
         items[5].OutletId = "another";
         var suggestion = Assert.Single(HyperpureMergePolicy.Analyze(items).Suggestions);
+        Assert.Equal(new[] { "1", "2", "4" }, suggestion.Items.Select(i => i.Id).Order());
+        Assert.All(items, i => Assert.True(i.IsActive));
+    }
+
+    [Fact]
+    public void Analysis_MatchesCornFlourAcrossBrandsAndFixedWeightPacks()
+    {
+        var items = new[] { Item("1", "Mayurank - Corn Flour, 1 Kg"),
+            Item("2", "Yoka - Corn Flour, 500 gm"),
+            Item("3", "Yoka - Corn Meal, 500 gm"),
+            Item("4", "Yoka - Corn Flour Gluten Free, 500 gm") };
+        var suggestion = Assert.Single(HyperpureMergePolicy.Analyze(items).Suggestions);
+        Assert.Equal("Corn Flour", suggestion.CanonicalName);
         Assert.Equal(new[] { "1", "2" }, suggestion.Items.Select(i => i.Id).Order());
         Assert.All(items, i => Assert.True(i.IsActive));
+    }
+
+    [Theory]
+    [InlineData("pc", "Brand A - Corn Flour, 1 Kg", "Brand B - Corn Flour, 500 gm")]
+    [InlineData("kg", "Brand A - Corn Flour, 1 - 2 Kg", "Brand B - Corn Flour, 1 Kg")]
+    [InlineData("kg", "Brand A - Corn Flour, 2 x 500 gm", "Brand B - Corn Flour, 500 gm")]
+    public void Analysis_DoesNotDiscardPieceQuantityOrAmbiguousPacks(string unit, string first, string second)
+    {
+        var items = new[] { Item("1", first), Item("2", second) };
+        foreach (var item in items) item.Unit = unit;
+        Assert.Empty(HyperpureMergePolicy.Analyze(items).Suggestions);
     }
 
     [Fact]
@@ -87,5 +111,28 @@ public class HyperpureMergeTests
         Assert.Equal(target.Id, approval.Lines[0].InventoryId);
         Assert.Equal(0.5m, approval.Lines[0].InventoryUnitsPerInvoiceUnit);
         Assert.False(approval.Lines[0].RequiresReview);
+    }
+
+    [Fact]
+    public void Approval_MergedBrandsKeepTheirOwnPackConversionFactors()
+    {
+        var outlet = "507f1f77bcf86cd799439011";
+        var first = HyperpurePdfParser.ParseText(HyperpurePurchaseTests.Text.Replace(
+            "Corn Flour, 500 gm", "Mayurank - Corn Flour, 1 Kg"), 2);
+        var second = HyperpurePdfParser.ParseText(HyperpurePurchaseTests.Text.Replace(
+            "Corn Flour, 500 gm", "Yoka - Corn Flour, 500 gm"), 2);
+        var targetId = HyperpureApprovalPolicy.Build(first, outlet, [], []).Lines[0].InventoryId;
+        var sourceId = HyperpureApprovalPolicy.Build(second, outlet, [], []).Lines[0].InventoryId;
+        var target = new Inventory { Id = targetId, OutletId = outlet, Unit = "kg", IngredientName = "Corn Flour" };
+        var source = new Inventory { Id = sourceId, OutletId = outlet, Unit = "kg",
+            IngredientName = "Yoka - Corn Flour, 500 gm", IsActive = false, MergedIntoId = targetId };
+        var large = HyperpureApprovalPolicy.Build(first, outlet, [target, source], []).Lines[0];
+        var small = HyperpureApprovalPolicy.Build(second, outlet, [target, source], []).Lines[0];
+        Assert.Equal(targetId, large.InventoryId);
+        Assert.Equal(targetId, small.InventoryId);
+        Assert.Equal(1m, large.InventoryUnitsPerInvoiceUnit);
+        Assert.Equal(0.5m, small.InventoryUnitsPerInvoiceUnit);
+        Assert.Equal(4m, large.InventoryQuantity);
+        Assert.Equal(2m, small.InventoryQuantity);
     }
 }
