@@ -38,6 +38,7 @@ jobs:
         Write-Host "Building API in Release mode..." -ForegroundColor Cyan
         pushd './${{ env.AZURE_FUNCTIONAPP_PACKAGE_PATH }}'
         dotnet build --configuration Release --output ./output
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         Write-Host "Build completed successfully" -ForegroundColor Green
         popd
 

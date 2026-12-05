@@ -676,6 +676,10 @@ still need field-by-field review; do not apply a blanket timestamp conversion.
 
 ## Validation Notes
 
+- Image compression uses Magick.NET (Apache 2.0), with bundled ImageMagick
+  native libraries. No image-processing license key or paid subscription is
+  required. JPEG/PNG/WebP uploads and WebP menu thumbnails are supported;
+  GIF passthrough preserves animations.
 - Backend projects require the .NET 10 SDK. Before deploying to an existing
   Azure Function App, configure its stack for .NET 10 isolated and verify the
   hosting plan supports it. Linux Consumption does not support .NET 10; migrate

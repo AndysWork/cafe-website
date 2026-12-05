@@ -1,9 +1,4 @@
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Formats.Webp;
-using SixLabors.ImageSharp.Formats.Gif;
-using SixLabors.ImageSharp.Processing;
+using ImageMagick;
 
 namespace Cafe.Api.Helpers;
 
@@ -37,45 +32,35 @@ public static class ImageCompressor
             return (passthrough, contentType);
         }
 
-        using var image = await Image.LoadAsync(inputStream);
+        using var image = new MagickImage();
+        await image.ReadAsync(inputStream);
 
         var maxDim = isProfilePicture ? ProfilePicMaxDimension : MaxDimension;
 
         // Resize if either dimension exceeds the limit (maintain aspect ratio)
         if (image.Width > maxDim || image.Height > maxDim)
         {
-            image.Mutate(x => x.Resize(new ResizeOptions
-            {
-                Mode = ResizeMode.Max,
-                Size = new Size(maxDim, maxDim)
-            }));
+            image.Resize(new MagickGeometry((uint)maxDim, (uint)maxDim));
         }
 
         var output = new MemoryStream();
 
         if (contentType.Equals("image/png", StringComparison.OrdinalIgnoreCase))
         {
-            await image.SaveAsync(output, new PngEncoder
-            {
-                CompressionLevel = PngCompressionLevel.BestCompression,
-                ColorType = PngColorType.RgbWithAlpha
-            });
+            image.Settings.SetDefine(MagickFormat.Png, "compression-level", "9");
+            await image.WriteAsync(output, MagickFormat.Png32);
         }
         else if (contentType.Equals("image/webp", StringComparison.OrdinalIgnoreCase))
         {
-            await image.SaveAsync(output, new WebpEncoder
-            {
-                Quality = WebpQuality,
-                FileFormat = WebpFileFormatType.Lossy
-            });
+            image.Quality = WebpQuality;
+            image.Settings.SetDefine(MagickFormat.WebP, "lossless", "false");
+            await image.WriteAsync(output, MagickFormat.WebP);
         }
         else
         {
             // Default to JPEG for image/jpeg and any other type
-            await image.SaveAsync(output, new JpegEncoder
-            {
-                Quality = JpegQuality
-            });
+            image.Quality = JpegQuality;
+            await image.WriteAsync(output, MagickFormat.Jpeg);
             contentType = "image/jpeg";
         }
 
@@ -91,38 +76,27 @@ public static class ImageCompressor
     {
         inputStream.Position = 0;
 
-        using var image = await Image.LoadAsync(inputStream);
+        using var image = new MagickImage();
+        await image.ReadAsync(inputStream);
 
         // Resize full image if either dimension exceeds limit.
         if (image.Width > MaxDimension || image.Height > MaxDimension)
         {
-            image.Mutate(x => x.Resize(new ResizeOptions
-            {
-                Mode = ResizeMode.Max,
-                Size = new Size(MaxDimension, MaxDimension)
-            }));
+            image.Resize(new MagickGeometry(MaxDimension, MaxDimension));
         }
 
         var full = new MemoryStream();
-        await image.SaveAsync(full, new WebpEncoder
-        {
-            Quality = WebpQuality,
-            FileFormat = WebpFileFormatType.Lossy
-        });
+        image.Quality = WebpQuality;
+        image.Settings.SetDefine(MagickFormat.WebP, "lossless", "false");
+        await image.WriteAsync(full, MagickFormat.WebP);
         full.Position = 0;
 
-        using var thumbnailImage = image.Clone(ctx => ctx.Resize(new ResizeOptions
-        {
-            Mode = ResizeMode.Max,
-            Size = new Size(MenuThumbnailMaxDimension, MenuThumbnailMaxDimension)
-        }));
+        using var thumbnailImage = image.Clone();
+        thumbnailImage.Resize(new MagickGeometry(MenuThumbnailMaxDimension, MenuThumbnailMaxDimension));
 
         var thumbnail = new MemoryStream();
-        await thumbnailImage.SaveAsync(thumbnail, new WebpEncoder
-        {
-            Quality = 75,
-            FileFormat = WebpFileFormatType.Lossy
-        });
+        thumbnailImage.Quality = 75;
+        await thumbnailImage.WriteAsync(thumbnail, MagickFormat.WebP);
         thumbnail.Position = 0;
 
         return (full, thumbnail, "image/webp");

@@ -195,7 +195,7 @@ public sealed class AiRecipeStudioFunction(IAiRecipeStudioService studio, IRecip
             logger.LogWarning("Invalid JSON in AI Recipe Studio request");
             return await Error(req, HttpStatusCode.BadRequest, "Invalid JSON request.", ct);
         }
-        catch (Exception ex) when (ex is ArgumentException or SixLabors.ImageSharp.UnknownImageFormatException or SixLabors.ImageSharp.InvalidImageContentException)
+        catch (Exception ex) when (ex is ArgumentException or ImageMagick.MagickCorruptImageErrorException or ImageMagick.MagickMissingDelegateErrorException or ImageMagick.MagickCoderErrorException)
         {
             logger.LogWarning(ex, "Invalid AI Recipe Studio image upload");
             return await Error(req, HttpStatusCode.BadRequest, "Upload a valid JPEG, PNG, WebP or GIF image up to 5 MB.", ct);
