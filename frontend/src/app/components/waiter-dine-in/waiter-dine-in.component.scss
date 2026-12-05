@@ -26,8 +26,37 @@
   &:disabled { cursor: not-allowed; opacity: .6; }
 }
 
+.staff-order-button + .staff-order-button { margin-top: 12px; }
 .staff-order-note { margin: 8px 0; color: #52654b; font-size: 12px; line-height: 1.5; }
 .cart-discount { display: grid; gap: 5px; margin-top: 12px; color: #35572b; font-size: 13px; }
+
+.happy-hour-panel { display: grid; gap: 8px; margin-top: 12px; min-width: 0; }
+.happy-hour-button {
+  display: grid;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 14px;
+  border: 1px solid #d7b887;
+  border-radius: 10px;
+  background: #fff7e8;
+  color: #754511;
+  font: inherit;
+  font-weight: 700;
+  white-space: normal;
+  cursor: pointer;
+  small { font-size: 11px; font-weight: 500; line-height: 1.5; }
+  &:hover:not(:disabled):not(.selected) { background: #ffedcb; border-color: #a65e1d; }
+  &:focus-visible { outline: 2px solid #a65e1d; outline-offset: 3px; }
+  &.selected { background: #754511; border-color: #754511; color: #fff; }
+  &.selected:hover:not(:disabled) { background: #5c350d; }
+  &:disabled { cursor: not-allowed; opacity: .6; }
+}
+.happy-hour-note,
+.happy-hour-warning { margin: 0; font-size: 12px; line-height: 1.5; }
+.happy-hour-note { color: #77766e; }
+.happy-hour-warning { color: #9b3324; }
 
 .page-header,
 .section-heading,

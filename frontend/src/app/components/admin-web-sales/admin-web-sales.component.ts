@@ -1573,10 +1573,47 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
     }, 0);
   }
 
-  getReconcilePreviewTotal(order: Order): number {
+  keepsReconcileHappyHour(order: Order): boolean {
+    const draft = this.getReconcileDraft(order);
+    return order.couponCode?.trim().toUpperCase() === 'HAPPY10'
+      && !draft.clearCouponAndLoyalty && !draft.isStaffOrder && !draft.isFamilyOrder;
+  }
+
+  getReconcileHappyHourDiscount(order: Order): number | null {
+    let eligibleTotal = 0;
+    for (const item of this.getReconcileDraft(order).items) {
+      let eligible = order.items.find(original =>
+        original.menuItemId === item.menuItemId && original.happyHourEligible != null)?.happyHourEligible;
+      if (eligible == null) {
+        const menuItem = this.menuCatalog.find(menu => menu.id === item.menuItemId);
+        if (!menuItem || (menuItem.subCategoryId && !menuItem.subCategoryName)) return null;
+        eligible = !menuItem.subCategoryId || !menuItem.subCategoryName?.toLowerCase().includes('combo');
+      }
+      if (eligible) {
+        const addOns = (item.selectedAddOns || []).reduce((sum, addOn) => sum + (addOn.price || 0), 0);
+        eligibleTotal += ((item.baseUnitPrice || 0) + addOns) * item.quantity;
+      }
+    }
+    return Math.round(eligibleTotal * 10) / 100;
+  }
+
+  setReconcileClearCoupon(order: Order, selected: boolean): void {
+    const draft = this.getReconcileDraft(order);
+    draft.clearCouponAndLoyalty = selected;
+    if (selected) {
+      draft.discountAmount = 0;
+      draft.loyaltyDiscountAmount = 0;
+    }
+  }
+
+  getReconcilePreviewTotal(order: Order): number | null {
     const draft = this.getReconcileDraft(order);
     if (draft.isStaffOrder || draft.isFamilyOrder) {
       return Math.round((this.getReconcileDiscountGross(order) - this.getReconcileDiscount(order)) * 100) / 100;
+    }
+    if (this.keepsReconcileHappyHour(order)) {
+      const discount = this.getReconcileHappyHourDiscount(order);
+      return discount === null ? null : Math.round((this.getReconcileDiscountGross(order) - discount) * 100) / 100;
     }
     if (typeof draft.manualTotalOverride === 'number' && Number.isFinite(draft.manualTotalOverride)) {
       return Math.max(0, draft.manualTotalOverride);
@@ -1645,6 +1682,7 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
     }
 
     const draft = this.getReconcileDraft(order);
+    const fixedDiscount = draft.isStaffOrder || draft.isFamilyOrder || this.keepsReconcileHappyHour(order);
     const reason = (draft.reason || '').trim();
     if (reason.length < 5) {
       this.uiStore.warning('Please enter a clear reconciliation reason (minimum 5 characters).');
@@ -1686,10 +1724,10 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
       platformCharge: this.optionalNumber(draft.platformCharge),
       deliveryFee: this.optionalNumber(draft.deliveryFee),
       packagingCharge: this.optionalNumber(draft.packagingCharge),
-      discountAmount: draft.isStaffOrder || draft.isFamilyOrder ? undefined : this.optionalNumber(draft.discountAmount),
-      loyaltyDiscountAmount: draft.isStaffOrder || draft.isFamilyOrder ? undefined : this.optionalNumber(draft.loyaltyDiscountAmount),
-      manualSubtotalOverride: draft.isStaffOrder || draft.isFamilyOrder ? undefined : this.optionalNumber(draft.manualSubtotalOverride),
-      manualTotalOverride: draft.isStaffOrder || draft.isFamilyOrder ? undefined : this.optionalNumber(draft.manualTotalOverride),
+      discountAmount: fixedDiscount ? undefined : this.optionalNumber(draft.discountAmount),
+      loyaltyDiscountAmount: fixedDiscount ? undefined : this.optionalNumber(draft.loyaltyDiscountAmount),
+      manualSubtotalOverride: fixedDiscount ? undefined : this.optionalNumber(draft.manualSubtotalOverride),
+      manualTotalOverride: fixedDiscount ? undefined : this.optionalNumber(draft.manualTotalOverride),
       clearDeliveryPartnerAssignment: draft.clearDeliveryPartnerAssignment,
       clearCouponAndLoyalty: draft.clearCouponAndLoyalty,
       items: draft.items.map(item => ({
@@ -1725,7 +1763,7 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
       },
       error: (error) => {
         console.error('Error reconciling order:', error);
-        this.uiStore.error(error.error?.error || 'Failed to reconcile order');
+        this.uiStore.error(error.originalError?.error?.error || error.error?.error || error.message || 'Failed to reconcile order');
         this.saving = false;
         this.reconcilingOrderId = null;
       }

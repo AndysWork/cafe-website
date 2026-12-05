@@ -261,7 +261,10 @@ public partial class MongoService
         return await _dineInSessions.Find(s => s.UserId == userId).SortByDescending(s => s.CreatedAt).Limit(50).ToListAsync();
     }
 
-    public async Task<bool> UpdateDineInSessionAsync(DineInSession session)
+    public Task<bool> UpdateDineInSessionAsync(DineInSession session) =>
+        UpdateDineInSessionAsync(session, null);
+
+    public async Task<bool> UpdateDineInSessionAsync(DineInSession session, DateTime? expectedUpdatedAt)
     {
         if (session == null || string.IsNullOrWhiteSpace(session.Id)) return false;
         session.UpdatedAt = GetUtcNow();
@@ -270,6 +273,15 @@ public partial class MongoService
         if (MongoDB.Bson.ObjectId.TryParse(cleanId, out var objId))
         {
             filter = Builders<DineInSession>.Filter.Or(filter, Builders<DineInSession>.Filter.Eq("_id", objId));
+        }
+        if (expectedUpdatedAt.HasValue)
+        {
+            filter = Builders<DineInSession>.Filter.And(filter,
+                Builders<DineInSession>.Filter.Eq(s => s.UpdatedAt, expectedUpdatedAt.Value),
+                Builders<DineInSession>.Filter.Eq(s => s.Status, "active"),
+                Builders<DineInSession>.Filter.Ne(s => s.PaymentStatus, "processing"));
+            if (session.UpdatedAt < expectedUpdatedAt.Value.AddMilliseconds(1))
+                session.UpdatedAt = expectedUpdatedAt.Value.AddMilliseconds(1);
         }
         var result = await _dineInSessions.ReplaceOneAsync(filter, session);
         return result.ModifiedCount > 0;

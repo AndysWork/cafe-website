@@ -1118,25 +1118,26 @@
                     <label>
                       Discount
                       <input type="number" min="0" step="0.01"
-                        [ngModel]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder ? getReconcileDiscount(order) : getReconcileDraft(order).discountAmount"
-                        (ngModelChange)="getReconcileDraft(order).discountAmount = $event" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder" />
+                        [ngModel]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder ? getReconcileDiscount(order) : keepsReconcileHappyHour(order) ? getReconcileHappyHourDiscount(order) : getReconcileDraft(order).discountAmount"
+                        (ngModelChange)="getReconcileDraft(order).discountAmount = $event" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder || keepsReconcileHappyHour(order)" />
                     </label>
                     <label>
                       Loyalty Discount
-                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).loyaltyDiscountAmount" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder" />
+                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).loyaltyDiscountAmount" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder || keepsReconcileHappyHour(order)" />
                     </label>
                     <label>
                       Manual Subtotal (optional)
-                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).manualSubtotalOverride" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder" />
+                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).manualSubtotalOverride" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder || keepsReconcileHappyHour(order)" />
                     </label>
                     <label>
                       Manual Total (optional)
-                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).manualTotalOverride" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder" />
+                      <input type="number" min="0" step="0.01" [(ngModel)]="getReconcileDraft(order).manualTotalOverride" [disabled]="getReconcileDraft(order).isStaffOrder || getReconcileDraft(order).isFamilyOrder || keepsReconcileHappyHour(order)" />
                     </label>
                   </div>
 
                   <p *ngIf="getReconcileDraft(order).isStaffOrder" class="staff-order-note">Staff Orders keep a fixed 20% discount on this order/round only, replacing coupons and loyalty. Item and charge corrections automatically recalculate the payable amount. Fully paid session records follow the revised bill; partial collections stay unchanged. These are historical corrections, not automatic refunds.</p>
                   <p *ngIf="getReconcileDraft(order).isFamilyOrder" class="staff-order-note">Family Orders keep a fixed 30% discount on this order/round only, replacing staff, coupon and loyalty discounts. Item and charge corrections automatically recalculate the payable amount. Fully paid session records follow the revised bill; partial collections stay unchanged. These are historical corrections, not automatic refunds.</p>
+                  <p *ngIf="keepsReconcileHappyHour(order)" class="staff-order-note">HAPPY10 is retained and recalculated at 10% of eligible non-combo items. Existing eligibility is preserved; newly added items are verified by the server. Historical corrections do not require reapplying the coupon during Happy Hour. Clear coupon effects to use manual totals or loyalty discounts.</p>
 
                   <div class="reconcile-controls textarea-row">
                     <label>
@@ -1170,7 +1171,8 @@
                       Clear delivery partner assignment
                     </label>
                     <label class="checkbox-inline">
-                      <input type="checkbox" [(ngModel)]="getReconcileDraft(order).clearCouponAndLoyalty" />
+                      <input type="checkbox" [ngModel]="getReconcileDraft(order).clearCouponAndLoyalty"
+                        (ngModelChange)="setReconcileClearCoupon(order, $event)" />
                       Clear coupon and loyalty effects
                     </label>
                   </div>
@@ -1210,7 +1212,7 @@
                       Preview Subtotal: {{ formatCurrency(getReconcilePreviewSubtotal(order)) }} ·
                       <ng-container *ngIf="getReconcileDraft(order).isStaffOrder">Staff Discount: {{ formatCurrency(getReconcileStaffDiscount(order)) }} · </ng-container>
                       <ng-container *ngIf="getReconcileDraft(order).isFamilyOrder">Family Discount: {{ formatCurrency(getReconcileFamilyDiscount(order)) }} · </ng-container>
-                      Preview Total: {{ formatCurrency(getReconcilePreviewTotal(order)) }}
+                      Preview Total: {{ getReconcilePreviewTotal(order) === null ? 'Calculated by server (eligibility needs verification)' : formatCurrency(getReconcilePreviewTotal(order)!) }}
                     </span>
                     <button type="button" (click)="submitReconciliation(order)" [disabled]="saving || reconcilingOrderId === order.id">
                       {{ reconcilingOrderId === order.id ? 'Reconciling…' : 'Apply Reconciliation' }}

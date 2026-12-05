@@ -106,6 +106,15 @@ public static class DineInBillTotals
 
             var expectedUpdatedAt = session.UpdatedAt;
             var previousBill = session.GrandTotal;
+            if (HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode))
+            {
+                session.HappyHourEligibility ??= new Dictionary<string, bool>();
+                foreach (var item in reconciledOrder.Items)
+                {
+                    if (item.HappyHourEligible.HasValue)
+                        session.HappyHourEligibility[HappyHourCouponPolicy.DineInEligibilityKey(reconciledOrder, item)] = item.HappyHourEligible.Value;
+                }
+            }
             await RecalculateAsync(orders, session);
             var correctPaidAmount = reconcilePaidBill
                 && string.Equals(session.PaymentStatus, "paid", StringComparison.OrdinalIgnoreCase)

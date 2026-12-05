@@ -402,6 +402,10 @@ export class DineInService {
   public placeWaiterDineInOrder(payload: {
     isStaffOrder?: boolean;
     isFamilyOrder?: boolean;
+    couponCode?: string;
+    expectedHappyHourDiscount?: number;
+    expectedHappyHourSubtotal?: number;
+    expectedHappyHourTotal?: number;
     tableNumber: string;
     outletId?: string;
     customerName?: string;

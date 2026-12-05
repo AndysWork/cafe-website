@@ -42,6 +42,13 @@ public sealed class DineInCustomerAttributionTests
     private readonly CafeTableFunction _floor;
     private readonly OrderFunction _orderFunction;
     private DineInSession? _session;
+    private readonly HappyHourClock _happyHourClock = new();
+
+    private sealed class HappyHourClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 5, 9, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 
     public DineInCustomerAttributionTests()
     {
@@ -89,6 +96,7 @@ public sealed class DineInCustomerAttributionTests
             .ReturnsAsync(new List<CafeMenuItem> {
                 new() { Id = MenuItemId, Name = "Tea", IsAvailable = true, DineInPrice = 100 }
             });
+        _menu.Setup(value => value.GetSubCategoriesAsync(OutletId)).ReturnsAsync(new List<MenuSubCategory>());
         _orders.Setup(value => value.GetActiveDineInSessionByTableAsync(OutletId, "T1"))
             .ReturnsAsync(() => _session?.Status is "active" or "bill_requested" ? _session : null);
         _orders.Setup(value => value.GetActiveDineInSessionsAsync(OutletId))
@@ -103,6 +111,7 @@ public sealed class DineInCustomerAttributionTests
         _orders.Setup(value => value.GetOrdersByIdsAsync(It.IsAny<IReadOnlyCollection<string>>()))
             .ReturnsAsync((IReadOnlyCollection<string> ids) => _savedOrders.Where(order => ids.Contains(order.Id!)).ToList());
         _orders.Setup(value => value.UpdateDineInSessionAsync(It.IsAny<DineInSession>())).ReturnsAsync(true);
+        _orders.Setup(value => value.UpdateDineInSessionAsync(It.IsAny<DineInSession>(), It.IsAny<DateTime?>())).ReturnsAsync(true);
         _orders.Setup(value => value.UpdateOrderAsync(It.IsAny<Order>())).ReturnsAsync(true);
         _orders.Setup(value => value.TryUpdateDineInSessionTotalsAsync(It.IsAny<DineInSession>(), It.IsAny<DateTime>(), It.IsAny<bool>()))
             .ReturnsAsync((DineInSession session, DateTime _, bool _) => { _session = session; return true; });
@@ -126,7 +135,7 @@ public sealed class DineInCustomerAttributionTests
             _users.Object, Mock.Of<IOfferRepository>(), Mock.Of<ILoyaltyRepository>(),
             Mock.Of<IOperationsRepository>(), null!, _auth,
             new OutboxService(database.Object, NullLogger<OutboxService>.Instance),
-            null!, new ConfigurationBuilder().Build(), NullLoggerFactory.Instance);
+            null!, new ConfigurationBuilder().Build(), NullLoggerFactory.Instance, _happyHourClock);
         _workflow = new DineInOrderWorkflowFunction(
             _orders.Object, _menu.Object, _outlets.Object, _auth,
             new OutboxService(database.Object, NullLogger<OutboxService>.Instance),
@@ -1465,6 +1474,286 @@ public sealed class DineInCustomerAttributionTests
             manualTotalOverride = manualTotal,
             items = new[] { new { menuItemId = MenuItemId, name = "Tea", quantity, baseUnitPrice = 100 } }
         }, roleOverride: "admin"), order.Id!);
+
+    [Fact]
+    public async Task HappyHourQuoteReturnsTablePricingWithoutPackagingOrPlatformCharges()
+    {
+        var quote = new HappyHourCouponFunction(_menu.Object, Mock.Of<IOperationsRepository>(),
+            _auth, NullLoggerFactory.Instance, _happyHourClock);
+        var response = await quote.Quote(Request(new HappyHourCouponQuoteRequest {
+            OutletId = OutletId, Pricing = "dine-in",
+            Items = new() { new() { MenuItemId = MenuItemId, Quantity = 1 } }
+        }));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = ReadBody(response);
+        Assert.Equal(100m, body.GetProperty("subtotal").GetDecimal());
+        Assert.Equal(10m, body.GetProperty("discountAmount").GetDecimal());
+        Assert.Equal(90m, body.GetProperty("total").GetDecimal());
+    }
+
+    [Fact]
+    public async Task HappyHourDoesNotOverwriteAChangedTableOrReportKitchenSuccess()
+    {
+        await PlaceOrder(null);
+        _orders.Setup(value => value.UpdateDineInSessionAsync(It.IsAny<DineInSession>(), It.IsAny<DateTime?>())).ReturnsAsync(false);
+        _messages.Clear();
+        var response = await _function.PlaceDineInOrder(Request(HappyHourRound()));
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("do not resubmit", ReadBody(response).GetProperty("error").GetString());
+        Assert.Equal(2, _savedOrders.Count);
+        Assert.Empty(_messages);
+    }
+
+    [Fact]
+    public async Task WaiterCanApplyHappyHourToANewTableAndLaterRoundsWithoutDoubleDiscounting()
+    {
+        var response = await _function.PlaceDineInOrder(Request(HappyHourRound()));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("HAPPY10", _session!.CouponCode);
+        Assert.Equal(10m, _session.DiscountAmount);
+        Assert.Equal(90m, _session.GrandTotal);
+        Assert.Equal(100m, Assert.Single(_savedOrders).Total);
+        await PlaceOrder(null);
+        Assert.Equal(20m, _session.DiscountAmount);
+        Assert.Equal(180m, _session.GrandTotal);
+    }
+
+    [Theory]
+    [InlineData("coupon", HttpStatusCode.Conflict)]
+    [InlineData("loyalty", HttpStatusCode.BadRequest)]
+    [InlineData("payment", HttpStatusCode.Conflict)]
+    [InlineData("pending-payment", HttpStatusCode.Conflict)]
+    [InlineData("bill", HttpStatusCode.Conflict)]
+    [InlineData("expired", HttpStatusCode.Conflict)]
+    [InlineData("price", HttpStatusCode.Conflict)]
+    [InlineData("eligibility", HttpStatusCode.Conflict)]
+    [InlineData("staff", HttpStatusCode.BadRequest)]
+    [InlineData("family", HttpStatusCode.BadRequest)]
+    public async Task WaiterHappyHourRejectsConflictsBeforeSavingTheRound(string conflict, HttpStatusCode expected)
+    {
+        await PlaceOrder(null);
+        var request = HappyHourRound();
+        switch (conflict)
+        {
+            case "coupon": _session!.CouponCode = "OTHER"; break;
+            case "loyalty": _session!.LoyaltyPointsUsed = 1; break;
+            case "payment": _session!.AmountPaid = 10; break;
+            case "pending-payment": _session!.PaymentEntries.Add(new() { Status = "pending" }); break;
+            case "bill": _session!.Status = "bill_requested"; break;
+            case "expired": _happyHourClock.Now = new(2026, 12, 5, 11, 0, 0, TimeSpan.Zero); break;
+            case "price": request.ExpectedHappyHourSubtotal = 99; break;
+            case "eligibility": request.ExpectedHappyHourDiscount = 5; break;
+            case "staff": request.IsStaffOrder = true; break;
+            case "family": request.IsFamilyOrder = true; break;
+        }
+        var response = await _function.PlaceDineInOrder(Request(request));
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Single(_savedOrders);
+        Assert.NotEmpty(ReadBody(response).GetProperty("error").GetString()!);
+    }
+
+    [Fact]
+    public async Task HappyHourRejectionsDoNotOpenAnEmptyTabOrPermitQrCustomersToApplyIt()
+    {
+        var request = HappyHourRound();
+        var forbidden = await _function.PlaceDineInOrder(Request(request, isWaiter: false));
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        request.ExpectedHappyHourTotal = 1;
+        var stale = await _function.PlaceDineInOrder(Request(request));
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Null(_session);
+        Assert.Empty(_savedOrders);
+    }
+
+    [Fact]
+    public async Task HappyHourRejectsComboOnlyRounds()
+    {
+        _menu.Setup(value => value.GetMenuItemsByIdsAsync(It.IsAny<List<string>>(), OutletId))
+            .ReturnsAsync(new List<CafeMenuItem> {
+                new() { Id = MenuItemId, Name = "Combo", IsAvailable = true, DineInPrice = 100, SubCategoryId = "combo" }
+            });
+        _menu.Setup(value => value.GetSubCategoriesAsync(OutletId))
+            .ReturnsAsync(new List<MenuSubCategory> { new() { Id = "combo", Name = "COMBOS" } });
+        var response = await _function.PlaceDineInOrder(Request(HappyHourRound()));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("non-combo", ReadBody(response).GetProperty("error").GetString());
+        Assert.Null(_session);
+    }
+
+    [Fact]
+    public async Task HappyHourRequiresAReviewedQuoteAndPreservesStaffAndFamilyRounds()
+    {
+        var missingQuote = HappyHourRound();
+        missingQuote.ExpectedHappyHourDiscount = null;
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await _function.PlaceDineInOrder(Request(missingQuote))).StatusCode);
+        Assert.Null(_session);
+        foreach (var family in new[] { false, true })
+        {
+            var specialRound = HappyHourRound();
+            specialRound.CouponCode = null;
+            specialRound.IsStaffOrder = !family;
+            specialRound.IsFamilyOrder = family;
+            Assert.Equal(HttpStatusCode.Created,
+                (await _function.PlaceDineInOrder(Request(specialRound))).StatusCode);
+        }
+        await PlaceOrder(null);
+        Assert.Equal(HttpStatusCode.Created,
+            (await _function.PlaceDineInOrder(Request(HappyHourRound()))).StatusCode);
+        Assert.Equal(20m, _session!.DiscountAmount);
+        Assert.Equal(330m, _session.GrandTotal);
+        Assert.Equal(80m, _savedOrders[0].Total);
+        Assert.Equal(70m, _savedOrders[1].Total);
+    }
+
+    private static CreateOrderRequest HappyHourRound() => new()
+    {
+        OutletId = OutletId, TableNumber = "T1", CouponCode = "HAPPY10",
+        ExpectedHappyHourDiscount = 10, ExpectedHappyHourSubtotal = 100, ExpectedHappyHourTotal = 90,
+        Items = new() { new() { MenuItemId = MenuItemId, Quantity = 1 } }
+    };
+
+    [Fact]
+    public async Task ReconciliationRetainsHappyHourAndRecalculatesAnOrdersDiscount()
+    {
+        await PlaceOrder(null);
+        var order = Assert.Single(_savedOrders);
+        order.DineInSessionId = null;
+        order.OrderType = "pickup";
+        order.CouponCode = "HAPPY10";
+        order.Items[0].HappyHourEligible = true;
+        order.DiscountAmount = 10;
+        order.Total = 90;
+        _menu.Setup(value => value.GetMenuItemsByIdsAsync(It.IsAny<List<string>>(), OutletId))
+            .ReturnsAsync(new List<CafeMenuItem>());
+
+        var response = await Reconcile(order, 2);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("HAPPY10", order.CouponCode);
+        Assert.Equal(20m, order.DiscountAmount);
+        Assert.Equal(180m, order.Total);
+        Assert.True(order.Items[0].HappyHourEligible);
+    }
+
+    [Fact]
+    public async Task ReconciliationUpdatesHappyHourTableSnapshotsAndHistoricalPaidTotals()
+    {
+        await _function.PlaceDineInOrder(Request(HappyHourRound()));
+        var order = Assert.Single(_savedOrders);
+        _session!.Status = "paid";
+        _session.PaymentStatus = "paid";
+        _session.PaymentMethod = "cash_at_counter";
+        _session.AmountPaid = 90;
+        _session.PaymentEntries.Add(new() { Amount = 90, PaymentMethod = "cash_at_counter", Status = "confirmed" });
+        _happyHourClock.Now = new(2026, 12, 5, 18, 0, 0, TimeSpan.Zero);
+
+        var response = await Reconcile(order, 2);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(200m, order.Total);
+        Assert.Equal("HAPPY10", _session.CouponCode);
+        Assert.Equal(20m, _session.DiscountAmount);
+        Assert.Equal(180m, _session.GrandTotal);
+        Assert.Equal(180m, _session.AmountPaid);
+        Assert.Equal(180m, _session.PaymentEntries.Sum(entry => entry.Amount));
+    }
+
+    [Fact]
+    public async Task ReconciliationExcludesNewComboItemsFromTheHappyHourTableBill()
+    {
+        await _function.PlaceDineInOrder(Request(HappyHourRound()));
+        var order = Assert.Single(_savedOrders);
+        const string comboId = "666666666666666666666666";
+        _menu.Setup(value => value.GetMenuItemsByIdsAsync(It.IsAny<List<string>>(), OutletId))
+            .ReturnsAsync(new List<CafeMenuItem> {
+                new() { Id = comboId, SubCategoryId = "combo" }
+            });
+        _menu.Setup(value => value.GetSubCategoriesAsync(OutletId))
+            .ReturnsAsync(new List<MenuSubCategory> { new() { Id = "combo", Name = "COMBOS" } });
+        var response = await _orderFunction.AdminReconcileOrder(Request(new AdminReconcileOrderRequest {
+            Reason = "Add missing combo item",
+            Items = new() {
+                new() { MenuItemId = MenuItemId, Name = "Tea", Quantity = 2, BaseUnitPrice = 100 },
+                new() { MenuItemId = comboId, Name = "Combo", Quantity = 1, BaseUnitPrice = 300 }
+            }
+        }, roleOverride: "admin"), order.Id!);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(20m, _session!.DiscountAmount);
+        Assert.Equal(480m, _session.GrandTotal);
+        Assert.False(_session.HappyHourEligibility![$"{order.Id}:{comboId}"]);
+        Assert.True(_session.HappyHourEligibility[$"{order.Id}:{MenuItemId}"]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReconciliationCanReplaceOneHappyHourRoundWithStaffOrFamilyPricing(bool family)
+    {
+        await _function.PlaceDineInOrder(Request(HappyHourRound()));
+        await PlaceOrder(null);
+        var order = _savedOrders[0];
+        var response = await _orderFunction.AdminReconcileOrder(Request(new AdminReconcileOrderRequest {
+            Reason = "Correct special pricing",
+            IsStaffOrder = !family, IsFamilyOrder = family,
+            Items = new() { new() { MenuItemId = MenuItemId, Name = "Tea", Quantity = 1, BaseUnitPrice = 100 } }
+        }, roleOverride: "admin"), order.Id!);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(10m, _session!.DiscountAmount);
+        Assert.Equal(family ? 160m : 170m, _session.GrandTotal);
+    }
+
+    [Theory]
+    [InlineData("total")]
+    [InlineData("discount")]
+    [InlineData("loyalty")]
+    public async Task ReconciliationDoesNotStackManualDiscountsWithTableHappyHour(string correction)
+    {
+        await _function.PlaceDineInOrder(Request(HappyHourRound()));
+        var order = Assert.Single(_savedOrders);
+        var request = new AdminReconcileOrderRequest { Reason = "Correct table bill charges" };
+        if (correction == "total") request.ManualTotalOverride = 1;
+        if (correction == "discount") request.DiscountAmount = 5;
+        if (correction == "loyalty") request.LoyaltyDiscountAmount = 5;
+        var response = await _orderFunction.AdminReconcileOrder(Request(request, roleOverride: "admin"), order.Id!);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(90m, _session!.GrandTotal);
+    }
+
+    [Fact]
+    public async Task ReconciliationRejectsUnknownHappyHourItemsAndManualOverridesButAllowsExplicitClearing()
+    {
+        await PlaceOrder(null);
+        var order = Assert.Single(_savedOrders);
+        order.DineInSessionId = null;
+        order.OrderType = "pickup";
+        order.CouponCode = "HAPPY10";
+        order.Items[0].HappyHourEligible = true;
+        order.DiscountAmount = 10;
+        order.Total = 90;
+        Assert.Equal(HttpStatusCode.BadRequest, (await Reconcile(order, 2, manualTotal: 1)).StatusCode);
+
+        _orders.Invocations.Clear();
+        _menu.Setup(value => value.GetMenuItemsByIdsAsync(It.IsAny<List<string>>(), OutletId))
+            .ReturnsAsync(new List<CafeMenuItem>());
+        var invalid = await _orderFunction.AdminReconcileOrder(Request(new AdminReconcileOrderRequest {
+            Reason = "Add unknown item",
+            Items = new() { new() { MenuItemId = "missing", Name = "Unknown", Quantity = 1, BaseUnitPrice = 100 } }
+        }, roleOverride: "admin"), order.Id!);
+        Assert.Equal(HttpStatusCode.Conflict, invalid.StatusCode);
+        _orders.Verify(value => value.UpdateOrderAsync(It.IsAny<Order>()), Times.Never);
+
+        var cleared = await _orderFunction.AdminReconcileOrder(Request(new AdminReconcileOrderRequest {
+            Reason = "Explicitly remove coupon",
+            ClearCouponAndLoyalty = true,
+            Items = new() { new() { MenuItemId = MenuItemId, Name = "Tea", Quantity = 2, BaseUnitPrice = 100 } }
+        }, roleOverride: "admin"), order.Id!);
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        Assert.Null(order.CouponCode);
+        Assert.Equal(0m, order.DiscountAmount);
+        Assert.Equal(200m, order.Total);
+    }
 
     private Task<HttpResponseData> PlaceOrder(string? customerName) =>
         _function.PlaceDineInOrder(Request(new CreateOrderRequest {

@@ -31,6 +31,7 @@ public class DineInFunction
     private readonly EventLogService _eventLog;
     private readonly IConfiguration _config;
     private readonly ILogger _log;
+    private readonly TimeProvider _timeProvider;
 
     public DineInFunction(
         IOrderRepository orderRepo,
@@ -46,7 +47,8 @@ public class DineInFunction
         OutboxService outbox,
         EventLogService eventLog,
         IConfiguration config,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        TimeProvider? timeProvider = null)
     {
         _orderRepo = orderRepo;
         _menuRepo = menuRepo;
@@ -62,6 +64,7 @@ public class DineInFunction
         _eventLog = eventLog;
         _config = config;
         _log = loggerFactory.CreateLogger<DineInFunction>();
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     /// <summary>
@@ -414,6 +417,16 @@ public class DineInFunction
             var isWaiterOrder = RoleHelper.HasAnyRole(
                 AuthorizationHelper.GetRolesFromAuthorizationHeader(req, _auth),
                 RoleHelper.WaiterRoles);
+            var applyHappyHour = HappyHourCouponPolicy.IsHappyHourCoupon(orderRequest.CouponCode);
+            if (!string.IsNullOrWhiteSpace(orderRequest.CouponCode))
+            {
+                if (!isWaiterOrder)
+                    return await WriteErrorAsync(req, HttpStatusCode.Forbidden, "Only authorized staff can apply HAPPY10 when sending a round.");
+                if (!applyHappyHour)
+                    return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "Only HAPPY10 can be applied when sending a round. Apply other coupons on the table bill.");
+                if (orderRequest.IsStaffOrder || orderRequest.IsFamilyOrder || orderRequest.LoyaltyPointsUsed > 0)
+                    return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "HAPPY10 cannot be combined with Staff, Family Order or loyalty discounts.");
+            }
             if ((orderRequest.IsStaffOrder || orderRequest.IsFamilyOrder) && !isWaiterOrder)
             {
                 var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
@@ -469,6 +482,7 @@ public class DineInFunction
 
             // Find or automatically start active session for this table
             var session = await _orderRepo.GetActiveDineInSessionByTableAsync(outletId, tableNumber);
+            var isNewSession = session == null;
             if (session == null)
             {
                 var generatedAccess = CreateSessionAccessToken();
@@ -497,7 +511,6 @@ public class DineInFunction
                     "session_started",
                     $"Dine-in session auto-started at Table {tableNumber}",
                     userId ?? username ?? "guest");
-                session = await _orderRepo.CreateDineInSessionAsync(session);
             }
             else
             {
@@ -517,6 +530,13 @@ public class DineInFunction
                     });
                     return conflict;
                 }
+            }
+
+            if (applyHappyHour)
+            {
+                var happyError = HappyHourCouponPolicy.ValidateDineInApplication(session, _timeProvider.GetUtcNow().UtcDateTime);
+                if (happyError.HasValue)
+                    return await WriteErrorAsync(req, happyError.Value.Status, happyError.Value.Error);
             }
 
             // Batch validate items from menu
@@ -603,6 +623,37 @@ public class DineInFunction
                 });
             }
 
+            if (applyHappyHour)
+            {
+                var (validatedItems, validatedSubtotal, itemError) = await ShopOrderItemBuilder.BuildAsync(
+                    _menuRepo, orderRequest.Items, outletId, dineInPricing: true);
+                if (itemError != null)
+                    return await WriteErrorAsync(req, HttpStatusCode.BadRequest, itemError);
+                orderItems = validatedItems;
+                roundSubtotal = validatedSubtotal;
+                await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId, orderItems);
+                var discount = HappyHourCouponPolicy.CalculateDiscount(orderItems);
+                if (discount <= 0)
+                    return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "HAPPY10 requires eligible non-combo items");
+                if (orderRequest.ExpectedHappyHourDiscount != discount
+                    || orderRequest.ExpectedHappyHourSubtotal != roundSubtotal
+                    || orderRequest.ExpectedHappyHourTotal != roundSubtotal - discount)
+                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Item prices or HAPPY10 eligibility changed. Review the round and apply HAPPY10 again.");
+
+                var eligibleOrders = (await _orderRepo.GetOrdersByIdsAsync(session.OrderIds))
+                    .Where(round => !round.IsStaffOrder && !round.IsFamilyOrder
+                        && !string.Equals(round.Status, "cancelled", StringComparison.OrdinalIgnoreCase)).ToList();
+                await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId,
+                    eligibleOrders.SelectMany(round => round.Items).ToList());
+                session.HappyHourEligibility = new Dictionary<string, bool>();
+                foreach (var round in eligibleOrders)
+                    foreach (var item in round.Items)
+                        session.HappyHourEligibility[HappyHourCouponPolicy.DineInEligibilityKey(round, item)] = item.HappyHourEligible!.Value;
+                session.CouponCode = HappyHourCouponPolicy.Code;
+            }
+
+            if (isNewSession) session = await _orderRepo.CreateDineInSessionAsync(session);
+            var expectedSessionUpdatedAt = session.UpdatedAt;
             var nextRoundNum = (session.OrderIds?.Count ?? 0) + 1;
             // GST & Taxes temporarily disabled (0%) per requirement
             var roundTax = 0m;
@@ -653,7 +704,8 @@ public class DineInFunction
             OrderDiscountPolicy.Apply(order);
             if (HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode))
             {
-                await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId, order.Items);
+                if (!applyHappyHour)
+                    await HappyHourCouponPolicy.PopulateEligibilityAsync(_menuRepo, outletId, order.Items);
                 session.HappyHourEligibility ??= new Dictionary<string, bool>();
                 foreach (var item in order.Items)
                     session.HappyHourEligibility[HappyHourCouponPolicy.DineInEligibilityKey(order, item)] = item.HappyHourEligible!.Value;
@@ -688,7 +740,12 @@ public class DineInFunction
                     ["roundTotal"] = order.Total.ToString("0.00", CultureInfo.InvariantCulture),
                     ["source"] = order.DineInOrderSource
                 });
-            await _orderRepo.UpdateDineInSessionAsync(session);
+            var sessionUpdated = applyHappyHour
+                ? await _orderRepo.UpdateDineInSessionAsync(session, expectedSessionUpdatedAt)
+                : await _orderRepo.UpdateDineInSessionAsync(session);
+            if (applyHappyHour && !sessionUpdated)
+                return await WriteErrorAsync(req, HttpStatusCode.Conflict,
+                    "The round was saved, but the HAPPY10 table bill could not be updated. Refresh the bill before taking payment; do not resubmit the round.");
 
             if (isWaiterOrder)
             {
@@ -885,15 +942,9 @@ public class DineInFunction
             }
             if (HappyHourCouponPolicy.IsHappyHourCoupon(couponCode))
             {
-                if (!string.IsNullOrWhiteSpace(session.CouponCode)
-                    && !HappyHourCouponPolicy.IsHappyHourCoupon(session.CouponCode))
-                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Remove the current coupon before applying HAPPY10");
-                if (!HappyHourCouponPolicy.IsAvailable(DateTime.UtcNow))
-                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "HAPPY10 is available from 12:00 PM until 4:30 PM IST");
-                if (session.LoyaltyPointsUsed > 0 || session.LoyaltyDiscountAmount > 0)
-                    return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "HAPPY10 cannot be combined with loyalty points");
-                if (session.AmountPaid > 0 || (session.PaymentEntries ?? new()).Any(entry => entry.Status == "pending"))
-                    return await WriteErrorAsync(req, HttpStatusCode.Conflict, "Resolve existing payments before applying HAPPY10");
+                var happyError = HappyHourCouponPolicy.ValidateDineInApplication(session, _timeProvider.GetUtcNow().UtcDateTime);
+                if (happyError.HasValue)
+                    return await WriteErrorAsync(req, happyError.Value.Status, happyError.Value.Error);
                 var eligibleOrders = couponOrders.Where(order => !order.IsStaffOrder && !order.IsFamilyOrder
                     && !string.Equals(order.Status, "cancelled", StringComparison.OrdinalIgnoreCase)).ToList();
                 var items = eligibleOrders.SelectMany(order => order.Items).ToList();

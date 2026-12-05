@@ -19,7 +19,7 @@ export class HappyHourCouponService {
     return this.http.get<{ available: boolean }>(this.url);
   }
 
-  quote(outletId: string, items: HappyHourQuoteItem[], pricing: 'web' | 'shop', orderType?: string):
+  quote(outletId: string, items: HappyHourQuoteItem[], pricing: 'web' | 'shop' | 'dine-in', orderType?: string):
     Observable<{ subtotal: number; discountAmount: number; total: number | null }> {
     return this.http.post<{ subtotal: number; discountAmount: number; total: number | null }>(
       `${this.url}/quote`, { outletId, items, pricing, orderType });

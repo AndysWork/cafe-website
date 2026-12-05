@@ -9,6 +9,7 @@ import { OutletService } from '../../services/outlet.service';
 import { getOrderingUnavailableReason } from '../../models/outlet.model';
 import { WaiterTakeawayComponent } from '../waiter-takeaway/waiter-takeaway.component';
 import { familyOrderDiscount, staffOrderDiscount } from '../../utils/staff-order-discount';
+import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
 
 interface WaiterCartLine {
   menuItem: MenuItem;
@@ -29,6 +30,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   private readonly dineInService = inject(DineInService);
   private readonly menuService = inject(MenuService);
   private readonly outletService = inject(OutletService);
+  private readonly happyHour = inject(HappyHourCouponService);
   private readonly subscriptions = new Subscription();
   private tableFloorSubscription?: Subscription;
   private tableOrdersSubscription?: Subscription;
@@ -60,6 +62,12 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   reviewingOrderId = '';
   message = '';
   errorMessage = '';
+  happyHourAvailable = false;
+  happyHourDiscount = 0;
+  quotingHappyHour = false;
+  private happyHourQuoteKey = '';
+  private happyHourSubtotal = 0;
+  private happyHourRevision = 0;
 
   ngOnInit(): void {
     this.subscriptions.add(this.outletService.getPublicOutlets().subscribe({
@@ -68,6 +76,8 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
     this.loadTables();
     this.loadMenu();
     this.loadPendingQrOrders();
+    this.refreshHappyHour();
+    this.subscriptions.add(interval(30000).subscribe(() => this.refreshHappyHour()));
     this.subscriptions.add(interval(10000).subscribe(() => {
       this.loadTables();
       this.loadPendingQrOrders();
@@ -133,6 +143,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   }
 
   toggleOrderDiscount(type: 'staff' | 'family'): void {
+    this.clearHappyHour();
     if (type === 'staff') {
       this.isStaffOrder = !this.isStaffOrder;
       this.isFamilyOrder = false;
@@ -143,7 +154,19 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   }
 
   get cartTotal(): number {
-    return Math.round((this.cartSubtotal - this.staffDiscountAmount - this.familyDiscountAmount) * 100) / 100;
+    return Math.round((this.cartSubtotal - this.staffDiscountAmount - this.familyDiscountAmount - this.happyHourDiscount) * 100) / 100;
+  }
+
+  get happyHourNeedsReview(): boolean {
+    return this.happyHourDiscount > 0 && (!this.happyHourAvailable
+      || this.isStaffOrder || this.isFamilyOrder
+      || this.happyHourQuoteKey !== this.currentHappyHourQuoteKey()
+      || Math.round(this.happyHourSubtotal * 100) !== Math.round(this.cartSubtotal * 100));
+  }
+
+  get canSubmit(): boolean {
+    return !!this.selectedTableNumber && !!this.cart.length && !this.submittingOrder
+      && !this.quotingHappyHour && !this.happyHourNeedsReview && !this.orderingUnavailableReason;
   }
 
   get cartItemCount(): number {
@@ -151,6 +174,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   }
 
   selectTable(tableNumber: string): void {
+    this.clearHappyHour();
     this.isStaffOrder = false;
     this.isFamilyOrder = false;
     this.selectedTableNumber = tableNumber;
@@ -170,6 +194,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   }
 
   addToCart(menuItem: MenuItem): void {
+    this.clearHappyHour();
     const variantName = this.selectedVariants[menuItem.id] || undefined;
     const addOnNames = Array.from(this.selectedAddOns[menuItem.id] || []).sort();
     const existing = this.cart.find(line =>
@@ -185,6 +210,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
   }
 
   changeQuantity(line: WaiterCartLine, change: number): void {
+    this.clearHappyHour();
     line.quantity += change;
     if (line.quantity <= 0) {
       this.cart = this.cart.filter(item => item !== line);
@@ -226,7 +252,11 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
       this.errorMessage = this.orderingUnavailableReason;
       return;
     }
-    if (!this.selectedTableNumber || !this.cart.length || this.submittingOrder) return;
+    if (this.happyHourNeedsReview) {
+      this.errorMessage = 'HAPPY10 expired or the round changed. Remove it or apply it again before sending.';
+      return;
+    }
+    if (!this.canSubmit) return;
 
     this.submittingOrder = true;
     this.message = '';
@@ -235,6 +265,10 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
     this.subscriptions.add(this.dineInService.placeWaiterDineInOrder({
       isStaffOrder: this.isStaffOrder,
       isFamilyOrder: this.isFamilyOrder,
+      couponCode: this.happyHourDiscount > 0 ? 'HAPPY10' : undefined,
+      expectedHappyHourDiscount: this.happyHourDiscount > 0 ? this.happyHourDiscount : undefined,
+      expectedHappyHourSubtotal: this.happyHourDiscount > 0 ? this.happyHourSubtotal : undefined,
+      expectedHappyHourTotal: this.happyHourDiscount > 0 ? this.cartTotal : undefined,
       tableNumber: this.selectedTableNumber,
       outletId,
       customerName: this.customerName.trim() || undefined,
@@ -249,6 +283,7 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
       next: response => {
         this.message = response?.message || 'Order sent to the kitchen.';
         this.cart = [];
+        this.clearHappyHour();
         this.isStaffOrder = false;
         this.isFamilyOrder = false;
         this.orderNotes = '';
@@ -259,6 +294,62 @@ export class WaiterDineInComponent implements OnInit, OnDestroy {
       error: error => {
         this.errorMessage = error?.error?.error || error?.message || 'Could not send this order.';
         this.submittingOrder = false;
+      }
+    }));
+  }
+
+  applyHappyHour(): void {
+    const outletId = this.outletService.getSelectedOutletId();
+    if (!outletId || !this.selectedTableNumber || !this.cart.length || !this.happyHourAvailable
+      || this.isStaffOrder || this.isFamilyOrder || this.quotingHappyHour
+      || this.submittingOrder || this.orderingUnavailableReason) return;
+    const key = this.currentHappyHourQuoteKey();
+    this.quotingHappyHour = true;
+    this.errorMessage = '';
+    this.subscriptions.add(this.happyHour.quote(outletId, this.cart.map(line => ({
+      menuItemId: line.menuItem.id, quantity: line.quantity,
+      selectedVariantName: line.variantName, selectedAddOnNames: line.addOnNames
+    })), 'dine-in').subscribe({
+      next: quote => {
+        this.quotingHappyHour = false;
+        if (key !== this.currentHappyHourQuoteKey() || this.isStaffOrder || this.isFamilyOrder) {
+          this.errorMessage = 'The table or round changed. Apply HAPPY10 again.';
+          return;
+        }
+        if (Math.round(quote.subtotal * 100) !== Math.round(this.cartSubtotal * 100)) {
+          this.errorMessage = 'Item prices changed. Refresh the menu and review the round.';
+          return;
+        }
+        this.happyHourDiscount = quote.discountAmount;
+        this.happyHourSubtotal = quote.subtotal;
+        this.happyHourQuoteKey = key;
+      },
+      error: error => {
+        this.quotingHappyHour = false;
+        this.errorMessage = error?.error?.error || error?.message || 'Could not apply HAPPY10.';
+      }
+    }));
+  }
+
+  clearHappyHour(): void {
+    this.happyHourDiscount = 0;
+    this.happyHourSubtotal = 0;
+    this.happyHourQuoteKey = '';
+    this.happyHourRevision++;
+  }
+
+  private currentHappyHourQuoteKey(): string {
+    return JSON.stringify([this.happyHourRevision, this.outletService.getSelectedOutletId(),
+      this.selectedTableNumber, this.selectedTable?.sessionId,
+      this.cart.map(line => [line.menuItem.id, line.quantity, line.variantName, line.addOnNames])]);
+  }
+
+  private refreshHappyHour(): void {
+    this.subscriptions.add(this.happyHour.availability().subscribe({
+      next: result => this.happyHourAvailable = result.available,
+      error: () => {
+        this.happyHourAvailable = false;
+        this.errorMessage = 'Could not check HAPPY10 availability.';
       }
     }));
   }

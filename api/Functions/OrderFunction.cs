@@ -1530,27 +1530,7 @@ public class OrderFunction
                 return notFound;
             }
 
-            if ((reconcileRequest.Items != null
-                    || (reconcileRequest.IsStaffOrder.HasValue && reconcileRequest.IsStaffOrder != order.IsStaffOrder)
-                    || (reconcileRequest.IsFamilyOrder.HasValue && reconcileRequest.IsFamilyOrder != order.IsFamilyOrder))
-                && !string.IsNullOrWhiteSpace(order.DineInSessionId))
-            {
-                var dineInSession = await DineInBillTotals.GetReconciliationSessionAsync(_orderRepo, order);
-                if (HappyHourCouponPolicy.IsHappyHourCoupon(dineInSession.CouponCode))
-                {
-                    var conflict = req.CreateResponse(HttpStatusCode.Conflict);
-                    await conflict.WriteAsJsonAsync(new { error = "Remove HAPPY10 from the table before editing its order items." });
-                    return conflict;
-                }
-            }
-            if (reconcileRequest.Items != null && HappyHourCouponPolicy.IsHappyHourCoupon(order.CouponCode)
-                && !reconcileRequest.ClearCouponAndLoyalty)
-            {
-                var conflict = req.CreateResponse(HttpStatusCode.Conflict);
-                await conflict.WriteAsJsonAsync(new { error = "Clear HAPPY10 before editing this order's items." });
-                return conflict;
-            }
-
+            var originalItems = order.Items.ToList();
             if (WelcomeCouponPolicy.IsWelcome(order.CouponCode) && order.DiscountAmount > 0)
                 order.WelcomeCouponRedeemed = true;
 
@@ -1599,6 +1579,25 @@ public class OrderFunction
                     return conflict;
                 }
                 reconciliationSession = session;
+            }
+
+            var retainOrderHappyHour = HappyHourCouponPolicy.IsHappyHourCoupon(order.CouponCode)
+                && !reconcileRequest.ClearCouponAndLoyalty && !isStaffOrder && !isFamilyOrder;
+            var retainTableHappyHour = HappyHourCouponPolicy.IsHappyHourCoupon(reconciliationSession?.CouponCode)
+                && !isStaffOrder && !isFamilyOrder;
+            if ((retainOrderHappyHour || retainTableHappyHour)
+                && (reconcileRequest.ManualSubtotalOverride.HasValue || reconcileRequest.ManualTotalOverride.HasValue
+                    || reconcileRequest.LoyaltyDiscountAmount > 0 || order.LoyaltyPointsUsed > 0
+                    || (retainOrderHappyHour && order.LoyaltyDiscountAmount > 0)
+                    || (retainTableHappyHour && reconcileRequest.DiscountAmount > 0)))
+            {
+                var invalidHappyOverride = req.CreateResponse(HttpStatusCode.BadRequest);
+                await invalidHappyOverride.WriteAsJsonAsync(new {
+                    error = retainTableHappyHour
+                        ? "HAPPY10 on the table uses item prices and a fixed 10% discount. Remove it from the table bill before applying manual totals or additional discounts."
+                        : "HAPPY10 uses item prices and a fixed 10% discount on eligible items. Clear the coupon before applying manual totals or loyalty discounts."
+                });
+                return invalidHappyOverride;
             }
 
             var normalizedStatus = reconcileRequest.Status?.Trim().ToLowerInvariant();
@@ -1815,6 +1814,30 @@ public class OrderFunction
             order.PackagingCharge = Math.Round(reconcileRequest.PackagingCharge ?? order.PackagingCharge, 2);
             order.DiscountAmount = Math.Round(reconcileRequest.DiscountAmount ?? order.DiscountAmount, 2);
             order.LoyaltyDiscountAmount = Math.Round(reconcileRequest.LoyaltyDiscountAmount ?? order.LoyaltyDiscountAmount, 2);
+
+            if (retainOrderHappyHour || HappyHourCouponPolicy.IsHappyHourCoupon(reconciliationSession?.CouponCode))
+            {
+                try
+                {
+                    await HappyHourCouponPolicy.PopulateReconciliationEligibilityAsync(
+                        _menuRepo, order, originalItems, reconciliationSession);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    _log.LogWarning(ex, "Unable to verify HAPPY10 eligibility for reconciliation of order {OrderId}", id);
+                    var invalidEligibility = req.CreateResponse(HttpStatusCode.Conflict);
+                    await invalidEligibility.WriteAsJsonAsync(new {
+                        error = "Cannot verify HAPPY10 eligibility for the edited items. Select valid menu items or restore the original items."
+                    });
+                    return invalidEligibility;
+                }
+            }
+            if (retainOrderHappyHour)
+            {
+                order.DiscountAmount = HappyHourCouponPolicy.CalculateDiscount(order.Items);
+                order.LoyaltyPointsUsed = 0;
+                order.LoyaltyDiscountAmount = 0;
+            }
 
             var gross = Math.Max(0, order.Subtotal + order.Tax + order.PlatformCharge + order.DeliveryFee + order.PackagingCharge);
             order.DiscountAmount = Math.Min(Math.Max(0, order.DiscountAmount), gross);

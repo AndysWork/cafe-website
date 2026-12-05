@@ -1,6 +1,7 @@
 using Cafe.Api.Helpers;
 using Cafe.Api.Models;
 using Cafe.Api.Repositories;
+using Cafe.Api.Services;
 using Moq;
 using Xunit;
 
@@ -8,6 +9,28 @@ namespace Cafe.Api.Tests;
 
 public sealed class HappyHourCouponPolicyTests
 {
+    [Fact]
+    public async Task DineInQuotesUseTablePricesAndIncludeVariantsAndActiveAddOns()
+    {
+        var menu = new Mock<IMenuRepository>();
+        menu.Setup(repo => repo.GetMenuItemsByIdsAsync(It.IsAny<List<string>>(), "outlet"))
+            .ReturnsAsync(new List<CafeMenuItem> { new() {
+                Id = "tea", Name = "Tea", IsAvailable = true,
+                DineInPrice = 100, WebPrice = 80, ShopSellingPrice = 60,
+                Variants = new() { new() { VariantName = "Large", Price = 150 } },
+                AddOns = new() { new() { Name = "Ginger", Price = 10, IsActive = true } }
+            } });
+        var (items, subtotal, error) = await ShopOrderItemBuilder.BuildAsync(menu.Object,
+            new() {
+                new() { MenuItemId = "tea", Quantity = 1 },
+                new() { MenuItemId = "tea", Quantity = 2, SelectedVariantName = "Large", SelectedAddOnNames = new() { "Ginger" } }
+            }, "outlet", dineInPricing: true);
+        Assert.Null(error);
+        Assert.Equal(420m, subtotal);
+        Assert.Equal(100m, items[0].Price);
+        Assert.Equal(160m, items[1].Price);
+    }
+
     [Theory]
     [InlineData(6, 29, false)]
     [InlineData(6, 30, true)]

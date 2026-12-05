@@ -626,6 +626,53 @@ describe('AdminWebSalesComponent reconciliation item picker', () => {
     }));
   });
 
+  it('recalculates HAPPY10 from recorded eligibility and does not submit stale manual discount values', () => {
+    const happyOrder: Order = { ...order, orderType: 'pickup', couponCode: 'HAPPY10', discountAmount: 10, total: 90,
+      items: [{ ...order.items[0], happyHourEligible: true }] };
+    const draft = component.getReconcileDraft(happyOrder);
+    draft.reason = 'Correct Happy Hour quantities';
+    draft.items[0].quantity = 4;
+    draft.manualTotalOverride = 1;
+    draft.manualSubtotalOverride = 1;
+    expect(component.getReconcileHappyHourDiscount(happyOrder)).toBe(20);
+    expect(component.getReconcilePreviewTotal(happyOrder)).toBe(180);
+    orderService.adminReconcileOrder.and.returnValue(new Subject<Order>());
+    component.submitReconciliation(happyOrder);
+    expect(orderService.adminReconcileOrder.calls.mostRecent().args[1]).toEqual(jasmine.objectContaining({
+      discountAmount: undefined, loyaltyDiscountAmount: undefined,
+      manualSubtotalOverride: undefined, manualTotalOverride: undefined, clearCouponAndLoyalty: false
+    }));
+    component.setReconcileClearCoupon(happyOrder, true);
+    expect(component.keepsReconcileHappyHour(happyOrder)).toBeFalse();
+    expect(draft.discountAmount).toBe(0);
+    expect(draft.loyaltyDiscountAmount).toBe(0);
+  });
+
+  it('excludes newly added combos and marks unverifiable HAPPY10 previews for server calculation', () => {
+    const happyOrder: Order = { ...order, couponCode: 'HAPPY10',
+      items: [{ ...order.items[0], happyHourEligible: true }] };
+    const draft = component.getReconcileDraft(happyOrder);
+    const combo: MenuItem = { ...menuItem, subCategoryId: 'combos', subCategoryName: 'COMBOS' };
+    component.menuCatalog = [combo];
+    draft.items.push({ menuItemId: combo.id, name: combo.name, quantity: 1, baseUnitPrice: 300, selectedAddOns: [] });
+    expect(component.getReconcileHappyHourDiscount(happyOrder)).toBe(10);
+    expect(component.getReconcilePreviewTotal(happyOrder)).toBe(390);
+    component.menuCatalog = [{ ...combo, subCategoryName: undefined }];
+    expect(component.getReconcilePreviewTotal(happyOrder)).toBeNull();
+  });
+
+  it('shows the server reconciliation error even when the service wraps HttpErrorResponse', () => {
+    const draft = component.getReconcileDraft(order);
+    draft.reason = 'Correct order quantities';
+    const message = 'Cannot verify HAPPY10 eligibility for the edited items.';
+    orderService.adminReconcileOrder.and.returnValue(throwError(() => ({
+      status: 409, message: 'Wrapped conflict', originalError: { error: { error: message } }
+    })));
+    component.submitReconciliation(order);
+    expect(TestBed.inject(UIStore).error).toHaveBeenCalledWith(message);
+    expect(component.saving).toBeFalse();
+  });
+
   it('renders exclusive Staff and Family reconciliation choices and updates the preview and disabled controls', async () => {
     const fixture = TestBed.createComponent(AdminWebSalesComponent);
     const view = fixture.componentInstance;

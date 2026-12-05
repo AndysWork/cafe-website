@@ -20,6 +20,7 @@ export interface OrderItem {
   selectedAddOns?: { name: string; price: number }[];
   addOnTotal?: number;
   total: number;
+  happyHourEligible?: boolean | null;
 }
 
 export interface Order {

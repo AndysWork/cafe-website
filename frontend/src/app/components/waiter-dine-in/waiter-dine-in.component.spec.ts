@@ -5,11 +5,20 @@ import { CafeTableService, CafeTableFloorView } from '../../services/cafe-table.
 import { DineInService, DineInSessionOrder } from '../../services/dine-in.service';
 import { MenuService, MenuItem } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
+import { HappyHourCouponService } from '../../services/happy-hour-coupon.service';
+import { Component, EventEmitter, Output } from '@angular/core';
+import { WaiterTakeawayComponent } from '../waiter-takeaway/waiter-takeaway.component';
+
+@Component({ selector: 'app-waiter-takeaway', standalone: true, template: '' })
+class TakeawayStubComponent {
+  @Output() readyCountChange = new EventEmitter<number>();
+}
 
 describe('WaiterDineInComponent customer attribution', () => {
   let component: WaiterDineInComponent;
   let dineIn: jasmine.SpyObj<DineInService>;
   let tables: jasmine.SpyObj<CafeTableService>;
+  let happyHour: jasmine.SpyObj<HappyHourCouponService>;
   const summary = { total: 1, free: 1, occupied: 0, billRequested: 0, cleaning: 0, outOfService: 0 };
   const menuItem: MenuItem = {
     id: 'item-1', name: 'Tea', categoryId: 'drinks', onlinePrice: 20, shopSellingPrice: 20
@@ -26,28 +35,154 @@ describe('WaiterDineInComponent customer attribution', () => {
 
   beforeEach(() => {
     dineIn = jasmine.createSpyObj<DineInService>('DineInService',
-      ['placeWaiterDineInOrder', 'cancelDineInKot', 'getDineInSessionOrders']);
+      ['placeWaiterDineInOrder', 'cancelDineInKot', 'getDineInSessionOrders', 'getPendingQrDineInOrders']);
     dineIn.placeWaiterDineInOrder.and.returnValue(of({ message: 'Sent' }));
     dineIn.cancelDineInKot.and.returnValue(of({ message: 'KOT cancelled', orderId: 'o1' }));
     dineIn.getDineInSessionOrders.and.returnValue(of({ orders: [] }));
+    dineIn.getPendingQrDineInOrders.and.returnValue(of({ orders: [] }));
+    happyHour = jasmine.createSpyObj<HappyHourCouponService>('HappyHourCouponService', ['availability', 'quote']);
+    happyHour.availability.and.returnValue(of({ available: true }));
+    happyHour.quote.and.returnValue(of({ subtotal: 20, discountAmount: 2, total: 18 }));
     tables = jasmine.createSpyObj<CafeTableService>('CafeTableService', ['getFloor']);
     tables.getFloor.and.returnValue(of({ tables: [], summary }));
     TestBed.configureTestingModule({
       providers: [
         { provide: DineInService, useValue: dineIn },
         { provide: CafeTableService, useValue: tables },
-        { provide: MenuService, useValue: {} },
+        { provide: HappyHourCouponService, useValue: happyHour },
+        { provide: MenuService, useValue: { getMenuItems: () => of([menuItem]) } },
         { provide: OutletService, useValue: {
+          getPublicOutlets: () => of([]),
           getSelectedOutletId: () => 'outlet-1',
           getSelectedOutlet: () => ({ isActive: true, settings: { acceptsDineIn: true } })
         } }
       ]
+    });
+    TestBed.overrideComponent(WaiterDineInComponent, {
+      remove: { imports: [WaiterTakeawayComponent] },
+      add: { imports: [TakeawayStubComponent] }
     });
     component = TestBed.runInInjectionContext(() => new WaiterDineInComponent());
     component.tables = [table('T1'), table('T2', 'Existing customer')];
   });
 
   afterEach(() => component.ngOnDestroy());
+
+  it('quotes dine-in pricing, previews savings and submits the reviewed HAPPY10 amounts', () => {
+    component.selectTable('T1');
+    component.addToCart(menuItem);
+    component.happyHourAvailable = true;
+    component.applyHappyHour();
+    expect(happyHour.quote).toHaveBeenCalledWith('outlet-1', [{
+      menuItemId: 'item-1', quantity: 1, selectedVariantName: undefined, selectedAddOnNames: []
+    }], 'dine-in');
+    expect(component.cartTotal).toBe(18);
+    component.submitOrder();
+    expect(dineIn.placeWaiterDineInOrder).toHaveBeenCalledWith(jasmine.objectContaining({
+      couponCode: 'HAPPY10', expectedHappyHourDiscount: 2,
+      expectedHappyHourSubtotal: 20, expectedHappyHourTotal: 18
+    }));
+    expect(component.happyHourDiscount).toBe(0);
+  });
+
+  it('clears HAPPY10 for quantity changes and mutually exclusive staff/family choices', () => {
+    component.selectTable('T1');
+    component.addToCart(menuItem);
+    component.happyHourAvailable = true;
+    component.applyHappyHour();
+    component.changeQuantity(component.cart[0], 1);
+    expect(component.happyHourDiscount).toBe(0);
+    component.changeQuantity(component.cart[0], -1);
+    for (const discount of ['staff', 'family'] as const) {
+      component.applyHappyHour();
+      component.toggleOrderDiscount(discount);
+      expect(component.happyHourDiscount).toBe(0);
+      happyHour.quote.calls.reset();
+      component.applyHappyHour();
+      expect(happyHour.quote).not.toHaveBeenCalled();
+      component.toggleOrderDiscount(discount);
+    }
+  });
+
+  it('blocks expiry, stale prices and submission while a quote is in flight', () => {
+    component.selectTable('T1');
+    component.addToCart(menuItem);
+    component.happyHourAvailable = true;
+    const pending = new Subject<{ subtotal: number; discountAmount: number; total: number }>();
+    happyHour.quote.and.returnValue(pending);
+    component.applyHappyHour();
+    component.submitOrder();
+    expect(dineIn.placeWaiterDineInOrder).not.toHaveBeenCalled();
+    pending.next({ subtotal: 20, discountAmount: 2, total: 18 });
+    component.happyHourAvailable = false;
+    component.submitOrder();
+    expect(component.errorMessage).toContain('expired');
+    expect(dineIn.placeWaiterDineInOrder).not.toHaveBeenCalled();
+    component.happyHourAvailable = true;
+    component.cart[0].menuItem = { ...menuItem, dineInPrice: 25 };
+    expect(component.canSubmit).toBeFalse();
+    component.clearHappyHour();
+    component.applyHappyHour();
+    pending.next({ subtotal: 20, discountAmount: 2, total: 18 });
+    expect(component.happyHourDiscount).toBe(0);
+    expect(component.errorMessage).toContain('prices changed');
+  });
+
+  it('ignores a late quote after switching away and back to the same table', () => {
+    component.selectTable('T1');
+    component.addToCart(menuItem);
+    component.happyHourAvailable = true;
+    const pending = new Subject<{ subtotal: number; discountAmount: number; total: number }>();
+    happyHour.quote.and.returnValue(pending);
+    component.applyHappyHour();
+    component.selectTable('T2');
+    component.selectTable('T1');
+    pending.next({ subtotal: 20, discountAmount: 2, total: 18 });
+    expect(component.happyHourDiscount).toBe(0);
+    expect(component.errorMessage).toContain('changed');
+  });
+
+  it('surfaces combo eligibility and table validation errors without sending an order', () => {
+    component.selectTable('T1');
+    component.addToCart(menuItem);
+    component.happyHourAvailable = true;
+    happyHour.quote.and.returnValue(throwError(() => ({ error: { error: 'HAPPY10 requires eligible non-combo items' } })));
+    component.applyHappyHour();
+    expect(component.errorMessage).toContain('non-combo');
+    expect(component.happyHourDiscount).toBe(0);
+    happyHour.quote.and.returnValue(of({ subtotal: 20, discountAmount: 2, total: 18 }));
+    component.applyHappyHour();
+    dineIn.placeWaiterDineInOrder.and.returnValue(throwError(() => ({ error: { error: 'Resolve existing payments before applying HAPPY10' } })));
+    component.submitOrder();
+    expect(component.errorMessage).toContain('existing payments');
+    expect(component.cart.length).toBe(1);
+  });
+
+  it('renders styled Happy Hour controls that fit the cart and show their disabled state', () => {
+    const fixture = TestBed.createComponent(WaiterDineInComponent);
+    fixture.componentInstance.tables = [table('T1')];
+    fixture.componentInstance.selectTable('T1');
+    fixture.componentInstance.addToCart(menuItem);
+    fixture.detectChanges();
+    const button: HTMLButtonElement = fixture.nativeElement.querySelector('.happy-hour-button');
+    const panel: HTMLElement = button.closest('.happy-hour-panel')!;
+    const discountButtons: NodeListOf<HTMLButtonElement> = fixture.nativeElement.querySelectorAll('.staff-order-button');
+    const staffBounds = discountButtons[0].getBoundingClientRect();
+    const familyBounds = discountButtons[1].getBoundingClientRect();
+    expect(familyBounds.top - staffBounds.bottom).toBeCloseTo(12, 0);
+    expect(button.getBoundingClientRect().top - familyBounds.bottom).toBeCloseTo(12, 0);
+    for (const width of [240, 340]) {
+      panel.style.width = `${width}px`;
+      expect(button.getBoundingClientRect().width).toBeLessThanOrEqual(width + 1);
+      expect(button.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+      expect(button.scrollWidth).toBeLessThanOrEqual(button.clientWidth);
+      expect(getComputedStyle(button).borderRadius).toBe('10px');
+    }
+    fixture.componentInstance.happyHourAvailable = false;
+    fixture.detectChanges();
+    expect(button.disabled).toBeTrue();
+    fixture.destroy();
+  });
 
   it('keeps bill-requested tabs visible while excluding inactive and unavailable tables', () => {
     component.tables = [

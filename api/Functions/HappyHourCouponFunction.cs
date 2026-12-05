@@ -16,13 +16,16 @@ public sealed class HappyHourCouponFunction
     private readonly IOperationsRepository _operations;
     private readonly AuthService _auth;
     private readonly ILogger _log;
+    private readonly TimeProvider _timeProvider;
 
-    public HappyHourCouponFunction(IMenuRepository menu, IOperationsRepository operations, AuthService auth, ILoggerFactory loggerFactory)
+    public HappyHourCouponFunction(IMenuRepository menu, IOperationsRepository operations, AuthService auth, ILoggerFactory loggerFactory,
+        TimeProvider? timeProvider = null)
     {
         _menu = menu;
         _operations = operations;
         _auth = auth;
         _log = loggerFactory.CreateLogger<HappyHourCouponFunction>();
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     [Function("GetHappyHourCouponAvailability")]
@@ -31,7 +34,7 @@ public sealed class HappyHourCouponFunction
     {
         var response = req.CreateResponse(HttpStatusCode.OK);
         response.Headers.Add("Cache-Control", "no-store");
-        await response.WriteAsJsonAsync(new { available = HappyHourCouponPolicy.IsAvailable(DateTime.UtcNow) });
+        await response.WriteAsJsonAsync(new { available = HappyHourCouponPolicy.IsAvailable(_timeProvider.GetUtcNow().UtcDateTime) });
         return response;
     }
 
@@ -45,20 +48,21 @@ public sealed class HappyHourCouponFunction
         {
             var (request, validationError) = await ValidationHelper.ValidateBody<HappyHourCouponQuoteRequest>(req);
             if (validationError != null) return validationError;
-            if (!HappyHourCouponPolicy.IsAvailable(DateTime.UtcNow))
+            if (!HappyHourCouponPolicy.IsAvailable(_timeProvider.GetUtcNow().UtcDateTime))
                 return await Error(req, HttpStatusCode.Conflict, "HAPPY10 is available from 12:00 PM until 4:30 PM IST");
-            if (request.Pricing is not ("web" or "shop"))
-                return await Error(req, HttpStatusCode.BadRequest, "Choose web or shop pricing");
+            if (request.Pricing is not ("web" or "shop" or "dine-in"))
+                return await Error(req, HttpStatusCode.BadRequest, "Choose web, shop or dine-in pricing");
             if (request.Pricing == "web" && request.OrderType is not ("delivery" or "pickup" or "dine-in"))
                 return await Error(req, HttpStatusCode.BadRequest, "Choose a valid order type");
             var (items, subtotal, itemError) = await ShopOrderItemBuilder.BuildAsync(
-                _menu, request.Items, request.OutletId, request.Pricing == "web");
+                _menu, request.Items, request.OutletId, request.Pricing == "web", request.Pricing == "dine-in");
             if (itemError != null) return await Error(req, HttpStatusCode.BadRequest, itemError);
             await HappyHourCouponPolicy.PopulateEligibilityAsync(_menu, request.OutletId, items);
             var discount = HappyHourCouponPolicy.CalculateDiscount(items);
             if (discount <= 0)
                 return await Error(req, HttpStatusCode.BadRequest, "HAPPY10 requires eligible non-combo items");
             decimal? total = null;
+            if (request.Pricing == "dine-in") total = subtotal - discount;
             if (request.Pricing == "web")
             {
                 var menuItems = await _menu.GetMenuItemsByIdsAsync(items.Select(item => item.MenuItemId).Distinct().ToList(), request.OutletId);

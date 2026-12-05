@@ -207,6 +207,19 @@
       </button>
       <p class="staff-order-note" *ngIf="isStaffOrder">Applies only to this round, not other table orders. No coupon or loyalty discount on this round.</p>
       <p class="staff-order-note" *ngIf="isFamilyOrder">30% off this round only. Replaces staff, coupon and loyalty discounts on this round.</p>
+      <div class="happy-hour-panel">
+        <button type="button" class="happy-hour-button" *ngIf="!happyHourDiscount"
+          (click)="applyHappyHour()"
+          [disabled]="!happyHourAvailable || quotingHappyHour || submittingOrder || !selectedTableNumber || !cart.length || isStaffOrder || isFamilyOrder || !!orderingUnavailableReason">
+          <span>{{ quotingHappyHour ? 'Checking HAPPY10...' : 'Apply HAPPY10' }}</span>
+          <small>10% off non-combo items · 12:00–4:30 PM IST</small>
+        </button>
+        <button type="button" class="happy-hour-button selected" *ngIf="happyHourDiscount"
+          [disabled]="submittingOrder" (click)="clearHappyHour()">Remove HAPPY10</button>
+        <p class="happy-hour-note" *ngIf="!happyHourAvailable && !happyHourDiscount">Available daily from 12:00 PM until 4:30 PM IST.</p>
+        <p class="happy-hour-note" *ngIf="happyHourDiscount">Applied when this round is sent. Discounts eligible items on the whole table bill; staff/family rounds are excluded.</p>
+        <p class="happy-hour-warning" *ngIf="happyHourNeedsReview">HAPPY10 expired or the round changed. Remove it or apply it again before sending.</p>
+      </div>
       <div class="cart-discount" *ngIf="isStaffOrder">
         <span>Subtotal ₹{{ cartSubtotal | number:'1.2-2' }}</span>
         <span>Staff discount (20%) −₹{{ staffDiscountAmount | number:'1.2-2' }}</span>
@@ -215,6 +228,10 @@
         <span>Subtotal ₹{{ cartSubtotal | number:'1.2-2' }}</span>
         <span>Family discount (30%) −₹{{ familyDiscountAmount | number:'1.2-2' }}</span>
       </div>
+      <div class="cart-discount" *ngIf="happyHourDiscount">
+        <span>Round subtotal ₹{{ cartSubtotal | number:'1.2-2' }}</span>
+        <span>HAPPY10 −₹{{ happyHourDiscount | number:'1.2-2' }}</span>
+      </div>
       <div class="cart-total">
         <span>Round total</span>
         <strong>₹{{ cartTotal | number:'1.0-2' }}</strong>
@@ -222,7 +239,7 @@
       <button
         type="button"
         class="submit-button"
-        [disabled]="!selectedTableNumber || !cart.length || submittingOrder || !!orderingUnavailableReason"
+        [disabled]="!canSubmit"
         (click)="submitOrder()"
       >
         {{ submittingOrder ? 'Sending…' : 'Send order to kitchen' }}

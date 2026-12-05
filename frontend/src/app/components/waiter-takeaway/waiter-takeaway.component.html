@@ -234,11 +234,14 @@
     </button>
     <p class="staff-order-note" *ngIf="isStaffOrder">20% off this parcel, including packaging. Cannot be combined with coupon or loyalty discounts.</p>
     <p class="staff-order-note" *ngIf="isFamilyOrder">30% off this parcel, including packaging. Replaces staff, coupon and loyalty discounts.</p>
-    <div *ngIf="happyHourAvailable || happyHourDiscount > 0">
-      <button type="button" *ngIf="!happyHourDiscount" (click)="applyHappyHour()"
-        [disabled]="quotingHappyHour || !cart.length || isStaffOrder || isFamilyOrder">Apply HAPPY10 (12:00–4:30 PM IST)</button>
-      <button type="button" *ngIf="happyHourDiscount" (click)="clearHappyHour()">Remove HAPPY10</button>
-      <p *ngIf="happyHourDiscount && !happyHourAvailable">HAPPY10 expired; remove it before proceeding.</p>
+    <div class="happy-hour-panel" *ngIf="happyHourAvailable || happyHourDiscount > 0">
+      <button type="button" class="happy-hour-button" *ngIf="!happyHourDiscount" (click)="applyHappyHour()"
+        [disabled]="submitting || quotingHappyHour || !cart.length || isStaffOrder || isFamilyOrder">
+        <span>{{ quotingHappyHour ? 'Checking HAPPY10...' : 'Apply HAPPY10' }}</span>
+        <small>10% off non-combo items · 12:00–4:30 PM IST</small>
+      </button>
+      <button type="button" class="happy-hour-button selected" *ngIf="happyHourDiscount" [disabled]="submitting" (click)="clearHappyHour()">Remove HAPPY10</button>
+      <p class="happy-hour-warning" *ngIf="happyHourDiscount && !happyHourAvailable">HAPPY10 expired; remove it before proceeding.</p>
     </div>
     <div class="bill-lines">
       <div><span>Items</span><span>₹{{ cartSubtotal | number:'1.0-2' }}</span></div>

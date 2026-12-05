@@ -1,0 +1,66 @@
+@baseUrl = http://localhost:7071/api
+@token = REPLACE_WITH_WAITER_TOKEN
+@outletId = REPLACE_WITH_OUTLET_ID
+@menuItemId = REPLACE_WITH_NON_COMBO_MENU_ITEM_ID
+@orderId = REPLACE_WITH_ORDER_ID
+
+### Availability (12:00 PM inclusive to 4:30 PM exclusive, IST)
+GET {{baseUrl}}/happy-hour-coupon
+
+### Preview table prices, variants/add-ons and non-combo eligibility
+POST {{baseUrl}}/happy-hour-coupon/quote
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "outletId": "{{outletId}}",
+  "pricing": "dine-in",
+  "items": [{ "menuItemId": "{{menuItemId}}", "quantity": 1 }]
+}
+
+### Admin historical correction: retain HAPPY10 and recalculate eligible quantities
+# Use an admin token and replace baseUnitPrice with the corrected historical price.
+PUT {{baseUrl}}/manage/orders/{{orderId}}/reconcile
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "reason": "Correct Happy Hour item quantity",
+  "items": [{
+    "menuItemId": "{{menuItemId}}",
+    "name": "Tea",
+    "quantity": 2,
+    "baseUnitPrice": 100
+  }]
+}
+
+### Send the round; replace expected amounts with the exact quote response
+POST {{baseUrl}}/dine-in/order
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "outletId": "{{outletId}}",
+  "tableNumber": "T1",
+  "orderType": "dine-in",
+  "paymentMethod": "dine_in_tab",
+  "channel": "shop",
+  "couponCode": "HAPPY10",
+  "expectedHappyHourSubtotal": 100,
+  "expectedHappyHourDiscount": 10,
+  "expectedHappyHourTotal": 90,
+  "items": [{ "menuItemId": "{{menuItemId}}", "quantity": 1 }]
+}
+
+### Rejected: HAPPY10 cannot be combined with staff/family pricing
+POST {{baseUrl}}/dine-in/order
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "outletId": "{{outletId}}",
+  "tableNumber": "T1",
+  "couponCode": "HAPPY10",
+  "isStaffOrder": true,
+  "items": [{ "menuItemId": "{{menuItemId}}", "quantity": 1 }]
+}
