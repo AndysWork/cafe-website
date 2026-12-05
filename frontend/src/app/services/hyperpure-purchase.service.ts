@@ -169,8 +169,8 @@ export class HyperpurePurchaseService {
   private readonly http = inject(HttpClient);
   private readonly url = `${environment.apiUrl}/inventory/hyperpure`;
 
-  preview(outletId: string, fileName: string, pdfBase64: string): Observable<HyperpurePurchase> {
-    return this.http.post<HyperpurePurchase>(`${this.url}/preview`, { fileName, pdfBase64 }, this.options(outletId));
+  preview(outletId: string, fileName: string, pdfBase64: string, documentType: 'challan' | 'invoice' = 'challan'): Observable<HyperpurePurchase> {
+    return this.http.post<HyperpurePurchase>(`${this.url}/preview`, { fileName, pdfBase64, documentType }, this.options(outletId));
   }
 
   get(outletId: string, id: string): Observable<HyperpurePurchase> {

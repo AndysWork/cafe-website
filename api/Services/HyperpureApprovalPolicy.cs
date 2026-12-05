@@ -78,8 +78,8 @@ public static class HyperpureApprovalPolicy
         }
         var reasons = lines.Where(l => l.RequiresReview).Select(l => $"Line {l.LineNumber}: {l.Reason}").ToList();
         if (!document.CanConfirm) reasons.Add("Extraction has blocking validation errors; upload a corrected document.");
-        // A delivery challan itself is informational, not another per-row acknowledgment.
-        reasons.AddRange(document.Warnings.Where(w => w.Code != "DELIVERY_CHALLAN").Select(w => w.Message));
+        // The document kind itself is informational, not another per-row acknowledgment.
+        reasons.AddRange(document.Warnings.Where(w => w.Code is not ("DELIVERY_CHALLAN" or "TAX_INVOICE")).Select(w => w.Message));
         return new(document.CanConfirm && reasons.Count == 0, lines, proposed.DistinctBy(i => i.Id).ToList(), reasons);
     }
 

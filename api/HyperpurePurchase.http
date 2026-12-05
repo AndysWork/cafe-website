@@ -12,6 +12,8 @@
 ### Upload means quantities have already been checked and fully received.
 ### Preview never changes stock. All new approvals enter ONLY HyperpureInventory.
 ### approval contains proposedItems and row conversions; uncertain rows hold the whole document.
+### documentType "challan" (default) imports a DELIVERY CHALLAN; "invoice" imports the
+### supplier TAX INVOICE / BILL OF SUPPLY (combined multi-invoice PDFs for one order merge).
 POST {{baseUrl}}/inventory/hyperpure/preview
 Authorization: Bearer {{token}}
 X-CSRF-Token: {{csrfToken}}
@@ -20,7 +22,8 @@ Content-Type: application/json
 
 {
   "fileName": "delivery.pdf",
-  "pdfBase64": "complete-base64-pdf-without-data-url-prefix"
+  "pdfBase64": "complete-base64-pdf-without-data-url-prefix",
+  "documentType": "challan"
 }
 
 ### Recover a durable preview/approval. Legacy confirmed receipts retain stockDestination=main.
@@ -43,7 +46,8 @@ Content-Type: application/json
 ### inventoryId=null uses the row's proposed/new item; inventoryOptions IDs select existing Hyperpure stock.
 ### New items accept corrected unit kg|litre|pc; existing targets require their current unit.
 ### Factor is stock units per invoice unit (e.g. 0.5 kg per 500g pouch).
-### Acknowledge non-DELIVERY_CHALLAN document warnings, e.g. TAX_COMPONENT_DISCREPANCY.
+### Acknowledge document warnings other than the informational DELIVERY_CHALLAN/TAX_INVOICE codes,
+### e.g. TAX_COMPONENT_DISCREPANCY.
 ### Corrected variable-weight decisions are audited for this receipt, never reused for future weights.
 POST {{baseUrl}}/inventory/hyperpure/imports/{{importId}}/confirm
 Authorization: Bearer {{token}}

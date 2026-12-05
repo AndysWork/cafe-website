@@ -55,6 +55,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   activeTab: 'purchases' | 'stock' | 'transfers' | 'insights' = 'purchases';
   file: File | null = null;
   busy: 'preview' | 'confirm' | 'status' | 'recover' | null = null;
+  importType: 'challan' | 'invoice' = 'challan';
   error = '';
   success = '';
   purchase: HyperpurePurchase | null = null;
@@ -281,7 +282,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
     this.success = '';
   }
 
-  async previewPurchase(): Promise<void> {
+  async previewPurchase(documentType: 'challan' | 'invoice' = 'challan'): Promise<void> {
     const file = this.file;
     const outlet = this.outletId;
     if (!file || !outlet || this.busy || this.purchaseRecoveryBlocked) return;
@@ -289,6 +290,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.error = 'Choose a non-empty PDF no larger than 5 MB.';
       return;
     }
+    this.importType = documentType;
     this.busy = 'preview';
     this.error = '';
     this.success = '';
@@ -304,7 +306,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       return;
     }
     if (generation !== this.generation) return;
-    this.api.preview(outlet, file.name, data).pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+    this.api.preview(outlet, file.name, data, documentType).pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
       next: purchase => {
         this.busy = null;
         this.installPurchase(purchase);
@@ -323,7 +325,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       const issue = this.validateReview();
       if (issue) { this.error = issue; return; }
       this.pendingReview = {
-        acknowledgedWarningCodes: this.purchase.document.warnings.filter(w => w.code !== 'DELIVERY_CHALLAN').map(w => w.code),
+        acknowledgedWarningCodes: this.purchase.document.warnings.filter(w => w.code !== 'DELIVERY_CHALLAN' && w.code !== 'TAX_INVOICE').map(w => w.code),
         lines: this.rows.filter(row => row.suggestion.requiresReview).map(row => {
           const target = this.purchase!.inventoryOptions.find(option => option.id === row.inventoryId);
           return {

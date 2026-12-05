@@ -95,6 +95,20 @@ describe('HyperpurePurchaseParserComponent', () => {
     expect(component.file?.name).toBe('purchase.pdf');
   });
 
+  it('imports a supplier invoice with the invoice document type and skips its informational warning', async () => {
+    const component = fixture.componentInstance;
+    api.preview.and.returnValue(of({ ...purchase,
+      document: { ...purchase.document, warnings: [{ code: 'TAX_INVOICE', message: 'Invoice import' }] } }));
+    component.file = new File(['pdf'], 'invoice.pdf', { type: 'application/pdf' });
+    await component.previewPurchase('invoice');
+    expect(api.preview).toHaveBeenCalledOnceWith('one', 'invoice.pdf', jasmine.any(String), 'invoice');
+    expect(component.importType).toBe('invoice');
+    api.confirm.and.returnValue(of({ ...purchase, status: 'confirmed' }));
+    component.confirm();
+    expect(api.confirm).toHaveBeenCalledOnceWith('one', 'preview',
+      jasmine.objectContaining({ acknowledgedWarningCodes: [] }));
+  });
+
   it('records an automatically matched purchase with one approval', async () => {
     const component = fixture.componentInstance;
     api.preview.and.returnValue(of({ ...purchase, approval: {

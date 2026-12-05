@@ -4,8 +4,8 @@ using System.Text.Json.Serialization;
 
 namespace Cafe.Api.Models;
 
-/// <summary>A locally processed, text-based Hyperpure PDF.</summary>
-public sealed record CreateHyperpurePreviewRequest(string FileName, string PdfBase64);
+/// <summary>A locally processed, text-based Hyperpure PDF. DocumentType is "challan" (default) or "invoice".</summary>
+public sealed record CreateHyperpurePreviewRequest(string FileName, string PdfBase64, string? DocumentType = null);
 
 /// <summary>One whole-document approval, with optional overrides for held rows and warning acknowledgments.</summary>
 public sealed record ConfirmHyperpurePurchaseRequest(

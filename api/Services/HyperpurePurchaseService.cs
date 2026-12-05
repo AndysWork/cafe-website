@@ -60,7 +60,12 @@ public sealed partial class HyperpurePurchaseService : IHyperpurePurchaseService
         byte[] bytes;
         try { bytes = Convert.FromBase64String(request.PdfBase64); }
         catch (FormatException) { throw new ArgumentException("PDF data is not valid base64."); }
-        var document = HyperpurePdfParser.Parse(bytes);
+        var document = request.DocumentType switch
+        {
+            null or "" or "challan" => HyperpurePdfParser.Parse(bytes),
+            "invoice" => HyperpureInvoicePdfParser.Parse(bytes),
+            _ => throw new ArgumentException("Document type must be 'challan' or 'invoice'.")
+        };
         var hash = Hash(bytes);
         var id = Hash(Encoding.UTF8.GetBytes($"{outletId}|{document.SupplierGstin}|{document.OrderNumber}"));
         // Document identity protects re-rendered files; the index also protects identical bytes with another identity.
@@ -163,7 +168,7 @@ public sealed partial class HyperpurePurchaseService : IHyperpurePurchaseService
                     review ??= new(source.LineNumber, auto.InventoryId, auto.InventoryUnit, source.InvoiceQuantity,
                         auto.InventoryUnitsPerInvoiceUnit, true, true, null, null);
                     if (review.ReceivedInvoiceQuantity != source.InvoiceQuantity)
-                        throw new ArgumentException($"Line {source.LineNumber}: uploaded challans are fully received; quantity must equal the document quantity.");
+                        throw new ArgumentException($"Line {source.LineNumber}: uploaded documents are fully received; quantity must equal the document quantity.");
                     var unit = review.InventoryUnit;
                     if (unit is not ("kg" or "litre" or "pc"))
                         throw new ArgumentException($"Line {source.LineNumber}: choose stock unit kg, litre or pc.");
@@ -181,7 +186,8 @@ public sealed partial class HyperpurePurchaseService : IHyperpurePurchaseService
                     }
                     resolved.Add(review with { InventoryId = targetId });
                 }
-                var acknowledged = normalized.AcknowledgedWarningCodes!.Append("DELIVERY_CHALLAN").Distinct().ToList();
+                var acknowledged = normalized.AcknowledgedWarningCodes!
+                    .Concat(["DELIVERY_CHALLAN", "TAX_INVOICE"]).Distinct().ToList();
                 var receipt = HyperpureReceiptPolicy.ValidateAndCalculate(import.Document,
                     new(acknowledged, resolved), items, outletId);
                 // Claims are global: uploading the same delivery under another outlet cannot receive it twice.

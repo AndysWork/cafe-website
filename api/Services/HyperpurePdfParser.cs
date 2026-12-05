@@ -9,10 +9,17 @@ namespace Cafe.Api.Services;
 public static class HyperpurePdfParser
 {
     public const int MaximumPdfBytes = 5 * 1024 * 1024;
-    private const string Number = @"[\d,]+(?:\.\d+)?";
-    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+    internal const string Number = @"[\d,]+(?:\.\d+)?";
+    internal const string InvoiceUnit = @"Count|Box|Pack|Tray|Kg|Litre";
+    internal static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
 
     public static HyperpureDocument Parse(byte[] bytes)
+    {
+        var (text, pageCount) = Extract(bytes);
+        return ParseText(text, pageCount);
+    }
+
+    internal static (string Text, int PageCount) Extract(byte[] bytes)
     {
         if (bytes.Length == 0 || bytes.Length > MaximumPdfBytes ||
             !bytes.AsSpan().StartsWith("%PDF-"u8))
@@ -24,7 +31,7 @@ public static class HyperpurePdfParser
             if (pdf.NumberOfPages is < 1 or > 10)
                 throw new ArgumentException("A Hyperpure document must contain 1–10 pages.");
             var pages = pdf.GetPages().Select(page => ContentOrderTextExtractor.GetText(page)).ToArray();
-            return ParseText(string.Join("\n\f\n", pages), pdf.NumberOfPages);
+            return (string.Join("\n\f\n", pages), pdf.NumberOfPages);
         }
         catch (ArgumentException) { throw; }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -37,6 +44,8 @@ public static class HyperpurePdfParser
     {
         if (text.Length > 500_000)
             throw new ArgumentException("PDF text exceeds the supported size.");
+        if (HyperpureInvoicePdfParser.HasInvoiceHeading(text))
+            throw new ArgumentException("This file is a supplier invoice, not a delivery challan. Use the Import invoice option.");
         if (!text.Contains("Hyperpure", StringComparison.OrdinalIgnoreCase) ||
             !text.Contains("DELIVERY CHALLAN", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Only text-based Hyperpure delivery challans are supported.");
@@ -57,42 +66,21 @@ public static class HyperpurePdfParser
 
         var n = Number;
         var pattern = $@"^[ \t]*(?<line>[1-9]\d{{0,2}})\s+(?<name>[^\r\n]+?(?:\r?\n[^\r\n]+?){{0,3}}?)\s+(?<hsn>\d{{6}}\s*\d{{2}})\s+" +
-                      $@"(?<qty>{n})\s+(?<price>{n})\s+(?<unit>Count|Box|Pack|Per\s+piece|Kg|Litre)\s+" +
+                      $@"(?<qty>{n})\s+(?<price>{n})\s+(?<unit>{InvoiceUnit}|Per\s+piece)\s+" +
                       $@"(?<pre>{n})\s+(?<discount>{n})\s+(?<taxable>{n})\s+" +
                       $@"(?<rates>{n}\s*\+\s*{n}\s*\+\s*{n}\s*\+\s*{n})\s+(?<tax>{n})\s+(?<total>{n})(?=\s|$)";
         text = RepairSplitPageHsn(text, pattern);
-        var rows = new List<HyperpureDocumentLine>();
         var rowRegex = new Regex(pattern, RegexOptions.Multiline | RegexOptions.IgnoreCase, RegexTimeout);
-        for (var match = rowRegex.Match(text); match.Success;)
+        var rows = new List<HyperpureDocumentLine>();
+        foreach (var match in CollectRows(text, rowRegex))
         {
-            var lineNumber = int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture);
-            var name = match.Groups["name"];
-            Match? nextRow = null;
-            foreach (Match candidate in Regex.Matches(name.Value, @"(?m)^[ \t]*(?<line>[1-9]\d{0,2})[ \t]+",
-                         RegexOptions.None, RegexTimeout))
-            {
-                if (int.Parse(candidate.Groups["line"].Value, CultureInfo.InvariantCulture) != lineNumber + 1) continue;
-                var index = name.Index + candidate.Index;
-                var possibleRow = rowRegex.Match(text, index);
-                if (possibleRow.Success && possibleRow.Index == index)
-                {
-                    nextRow = possibleRow;
-                    break;
-                }
-            }
-            if (nextRow != null)
-            {
-                match = nextRow;
-                continue;
-            }
             decimal Value(string key) => Money(match.Groups[key].Value);
             rows.Add(new HyperpureDocumentLine(
-                lineNumber,
+                int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture),
                 Regex.Replace(match.Groups["name"].Value, @"\s+", " ", RegexOptions.None, RegexTimeout).Trim(),
                 Regex.Replace(match.Groups["hsn"].Value, @"\s", "", RegexOptions.None, RegexTimeout),
                 Value("qty"), Regex.Replace(match.Groups["unit"].Value, @"\s+", " "),
                 Value("price"), Value("pre"), Value("discount"), Value("taxable"), Value("tax"), Value("total")));
-            match = match.NextMatch();
         }
 
         var totals = Find($@"^Total\s+(?<pre>{n})\s+(?<discount>{n})\s+(?<taxable>{n})\s+(?<tax>{n})\s+(?<total>{n})\s*$");
@@ -118,16 +106,20 @@ public static class HyperpurePdfParser
         if (!valid)
             warnings.Add(new("INCOMPLETE_LINES", "Line numbers are missing, repeated or out of sequence. Import is blocked."));
         decimal Total(string key) => Money(totals.Groups[key].Value);
+        // Hyperpure rounds each line's tax after computing its total, so cross-footed
+        // figures can drift by up to one paisa per line; stated sums must still match exactly.
+        const decimal lineRounding = 0.01m;
+        var totalRounding = lineRounding * Math.Max(rows.Count, 1);
         if (rows.Any(r => r.InvoiceQuantity <= 0 ||
                           Math.Abs(r.InvoiceQuantity * r.UnitPrice - r.PreTaxTotal) > 0.02m ||
                           r.PreTaxTotal - r.Discount != r.TaxableAmount ||
-                          r.TaxableAmount + r.TaxAmount != r.TotalAmount) ||
+                          Math.Abs(r.TaxableAmount + r.TaxAmount - r.TotalAmount) > lineRounding) ||
             rows.Sum(r => r.PreTaxTotal) != Total("pre") ||
             rows.Sum(r => r.Discount) != Total("discount") ||
             rows.Sum(r => r.TaxableAmount) != Total("taxable") ||
             rows.Sum(r => r.TaxAmount) != Total("tax") ||
             rows.Sum(r => r.TotalAmount) != Total("total") ||
-            Total("taxable") + Total("tax") != Total("total"))
+            Math.Abs(Total("taxable") + Total("tax") - Total("total")) > totalRounding)
         {
             valid = false;
             warnings.Add(new("TOTALS_MISMATCH", "Extracted line totals do not reconcile with the document. Import is blocked."));
@@ -138,8 +130,8 @@ public static class HyperpurePdfParser
         if (componentTax != Total("tax"))
             warnings.Add(new("TAX_COMPONENT_DISCREPANCY",
                 $"Tax components total {componentTax:0.00}, but stated tax is {Total("tax"):0.00}. Tax-inclusive line totals are retained without adjustment."));
-        if (Money(taxSummary.Groups["taxable"].Value) != Total("taxable") ||
-            Money(taxSummary.Groups["tax"].Value) != Total("tax"))
+        if (Math.Abs(Money(taxSummary.Groups["taxable"].Value) - Total("taxable")) > totalRounding ||
+            Math.Abs(Money(taxSummary.Groups["tax"].Value) - Total("tax")) > totalRounding)
         {
             valid = false;
             warnings.Add(new("TAX_SUMMARY_MISMATCH", "Tax summary does not match document totals. Import is blocked."));
@@ -149,7 +141,43 @@ public static class HyperpurePdfParser
             cgst, sgst, rows, warnings, valid);
     }
 
-    private static decimal Money(string value) =>
+    /// <summary>Walks table rows, re-anchoring when a wrapped description swallowed the next numbered row.</summary>
+    internal static List<Match> CollectRows(string text, Regex rowRegex)
+    {
+        var matches = new List<Match>();
+        for (var match = rowRegex.Match(text); match.Success;)
+        {
+            var lineNumber = int.Parse(match.Groups["line"].Value, CultureInfo.InvariantCulture);
+            var name = match.Groups["name"];
+            Match? nextRow = null;
+            foreach (Match candidate in Regex.Matches(name.Value, @"(?m)^[ \t]*(?<line>[1-9]\d{0,2})[ \t]+",
+                         RegexOptions.None, RegexTimeout))
+            {
+                if (int.Parse(candidate.Groups["line"].Value, CultureInfo.InvariantCulture) != lineNumber + 1) continue;
+                var index = name.Index + candidate.Index;
+                // A wrapped pack size such as "6 Kg Pack" is not a new numbered row.
+                if (Regex.IsMatch(name.Value[candidate.Index..], @"^[ \t]*[1-9]\d{0,2}[ \t]+(?:kg|gm|g|ml|l|litre|litres|pc|pcs)\b",
+                    RegexOptions.IgnoreCase, RegexTimeout))
+                    continue;
+                var possibleRow = rowRegex.Match(text, index);
+                if (possibleRow.Success && possibleRow.Index == index)
+                {
+                    nextRow = possibleRow;
+                    break;
+                }
+            }
+            if (nextRow != null)
+            {
+                match = nextRow;
+                continue;
+            }
+            matches.Add(match);
+            match = match.NextMatch();
+        }
+        return matches;
+    }
+
+    internal static decimal Money(string value) =>
         decimal.Parse(value.Replace(",", ""), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
 
     private static string RepairSplitPageHsn(string text, string rowPattern)
@@ -164,7 +192,7 @@ public static class HyperpurePdfParser
             var previous = Regex.Matches(pages[i][..prefix.Index], rowPattern,
                 RegexOptions.Multiline | RegexOptions.IgnoreCase, RegexTimeout).Cast<Match>().LastOrDefault();
             var next = Regex.Match(pages[i + 1],
-                $@"\A\s*(?<line>[1-9]\d{{0,2}})[ \t]+(?<name>[^\r\n]+?)[ \t]+(?<suffix>\d{{2}})(?=[ \t]+{Number}[ \t]+{Number}[ \t]+(?:Count|Box|Pack|Per[ \t]+piece|Kg|Litre)\b)",
+                $@"\A\s*(?<line>[1-9]\d{{0,2}})[ \t]+(?<name>[^\r\n]+?)[ \t]+(?<suffix>\d{{2}})(?=[ \t]+{Number}[ \t]+{Number}[ \t]+(?:{InvoiceUnit}|Per[ \t]+piece)\b)",
                 RegexOptions.IgnoreCase, RegexTimeout);
             if (previous == null || !next.Success ||
                 !string.IsNullOrWhiteSpace(pages[i][(previous.Index + previous.Length)..prefix.Index]) ||

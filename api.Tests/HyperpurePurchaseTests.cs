@@ -55,6 +55,101 @@ public class HyperpurePurchaseTests
     }
 
     [Fact]
+    public void Parser_ToleratesPerLinePaisaRoundingInTotalsAndTaxSummary()
+    {
+        // Hyperpure rounds line tax after computing the total, so taxable + tax can
+        // exceed the stated line total by one paisa and the drift accumulates downstream.
+        var text = Text
+            .Replace("+0 9.6 201.6", "+0 9.6 201.59")
+            .Replace("Total 409.04 21.04 388 19.4 407.4", "Total 409.04 21.04 388 19.4 407.39")
+            .Replace("388 0 0 9.71 9.71 19.4", "387.99 0 0 9.71 9.71 19.4");
+        var doc = HyperpurePdfParser.ParseText(text, 2);
+        Assert.True(doc.CanConfirm);
+        Assert.Equal(407.39m, doc.PayableAmount);
+        Assert.False(HyperpurePdfParser.ParseText(text.Replace("9.6 201.59", "9.6 201.49"), 2).CanConfirm);
+    }
+
+    internal const string InvoiceText = """
+        BILL OF SUPPLY Invoice Count: 2
+        Invoice Number
+        ZBSWB27-00000001
+        Order No.
+        TEST-ORDER-002
+        Invoice Date
+        01 Dec 2026
+        Bill From / Shipped From: Zomato Hyperpure Private Limited
+        GSTIN : 19AAAAA0000A1Z5
+        S No. Description of Goods HSN Qty Unit Price UoM Taxable
+        Amount
+        1 Green Capsicum (Mixed Size), 1 Kg 07096090 1 198 Pack 198 0+0+0 0+0+0 198
+        2 Tomato Desi, 1 Kg 07020000 2 47 Pack 94 0+0+0 0+0+0 94
+        Total 292 0 292
+        Page 1 of 1
+        TAX INVOICE Invoice Count: 2
+        Invoice Number
+        ZHPWB27-00000002
+        Order No.
+        TEST-ORDER-002
+        Invoice Date
+        01 Dec 2026
+        GSTIN : 19AAAAA0000A1Z5
+        1 Balasa - Red Peanut Raw, 1 Kg 12024210 1 248 Pack 248 2.5+2.5+0 6.2+6.2+0 260.40
+        2 Veeba - Tomato Ketchup Sachets (Classic),
+        8 gm (Pack of 100) 21032000 4 69 Count 276 2.5+2.5+0 6.9+6.9+0 289.80
+        Total 524 26.2 550.20
+        Page 1 of 1
+        """;
+
+    [Fact]
+    public void InvoiceParser_MergesCombinedInvoiceSectionsAndRenumbersLines()
+    {
+        var doc = HyperpureInvoicePdfParser.ParseText(InvoiceText, 2);
+        Assert.True(doc.CanConfirm);
+        Assert.Equal("TEST-ORDER-002", doc.OrderNumber);
+        Assert.Equal("2026-12-01", doc.InvoiceDate);
+        Assert.Equal("19AAAAA0000A1Z5", doc.SupplierGstin);
+        Assert.Equal(4, doc.Lines.Count);
+        Assert.Equal([1, 2, 3, 4], doc.Lines.Select(l => l.LineNumber));
+        Assert.Equal("Veeba - Tomato Ketchup Sachets (Classic), 8 gm (Pack of 100)", doc.Lines[3].Description);
+        Assert.Equal("21032000", doc.Lines[3].Hsn);
+        Assert.Equal(4m, doc.Lines[3].InvoiceQuantity);
+        Assert.Equal(13.8m, doc.Lines[3].TaxAmount);
+        Assert.Equal(0m, doc.Lines[3].Discount);
+        Assert.Equal(816m, doc.TaxableAmount);
+        Assert.Equal(26.2m, doc.TotalTaxAmount);
+        Assert.Equal(842.20m, doc.PayableAmount);
+        Assert.Equal(13.1m, doc.CgstAmount);
+        Assert.Equal(13.1m, doc.SgstAmount);
+        Assert.Contains(doc.Warnings, w => w.Code == "TAX_INVOICE");
+        var approval = HyperpureApprovalPolicy.Build(doc, Outlet, [], []);
+        Assert.True(approval.CanApprove);
+        Assert.Empty(approval.ReviewReasons);
+    }
+
+    [Theory]
+    [InlineData("276 2.5+2.5+0 6.9+6.9+0 289.80", "276 2.5+2.5+0 6.9+6.9+0 290.80")]
+    [InlineData("Total 524 26.2 550.20", "Total 524 26.2 551.20")]
+    [InlineData("1 Balasa", "2 Balasa")]
+    [InlineData("Invoice Count: 2", "Invoice Count: 3")]
+    public void InvoiceParser_BlocksUnreconciledOrIncompleteExtraction(string from, string to)
+    {
+        Assert.False(HyperpureInvoicePdfParser.ParseText(InvoiceText.Replace(from, to), 2).CanConfirm);
+    }
+
+    [Fact]
+    public void Parsers_RejectTheOppositeDocumentKind()
+    {
+        var invoiceAsChallan = Assert.Throws<ArgumentException>(() => HyperpurePdfParser.ParseText(InvoiceText, 2));
+        Assert.Contains("Import invoice", invoiceAsChallan.Message);
+        var challanAsInvoice = Assert.Throws<ArgumentException>(() => HyperpureInvoicePdfParser.ParseText(Text, 2));
+        Assert.Contains("delivery challan", challanAsInvoice.Message);
+        Assert.Throws<ArgumentException>(() => HyperpureInvoicePdfParser.ParseText(
+            InvoiceText.Replace("\r\n", "\n").Replace(
+                "Order No.\nTEST-ORDER-002\nInvoice Date\n01 Dec 2026\nGSTIN",
+                "Order No.\nTEST-ORDER-003\nInvoice Date\n01 Dec 2026\nGSTIN"), 2));
+    }
+
+    [Fact]
     public void PriceInsights_CompareDistinctPurchasesByDocumentDateAndKeepUnitsSeparate()
     {
         var doc = HyperpurePdfParser.ParseText(Text, 2);
@@ -104,6 +199,35 @@ public class HyperpurePurchaseTests
     }
 
     [Fact]
+    public void Parser_ExtractsTrayUnitAndLeavesUncertainConversionForReview()
+    {
+        var text = Text.Replace("\r\n", "\n").Replace(
+            "Packaging Material\n2 Wooden Fork (Pack of\n100) 441990\n90 4 53.26 Pack",
+            "Chicken & Eggs\n2 Eggs (30 Pcs/ Tray) 441990\n90 4 53.26 Tray");
+        var doc = HyperpurePdfParser.ParseText(text, 2);
+        Assert.True(doc.CanConfirm);
+        var line = doc.Lines[1];
+        Assert.Equal("Eggs (30 Pcs/ Tray)", line.Description);
+        Assert.Equal("Tray", line.InvoiceUnit);
+        Assert.Equal(4m, line.InvoiceQuantity);
+        Assert.Equal(205.8m, line.TotalAmount);
+        var approval = HyperpureApprovalPolicy.Build(doc, Outlet, [], []);
+        Assert.True(approval.Lines[1].RequiresReview);
+    }
+
+    [Fact]
+    public void Parser_ReassemblesHsnSplitAcrossPageBoundaryForTrayUnit()
+    {
+        var text = Text.Replace("\r\n", "\n").Replace(
+            "Packaging Material\n2 Wooden Fork (Pack of\n100) 441990\n90 4 53.26 Pack",
+            "441990\nOrder No: TEST-ORDER-001\nPg 1 of 2\n\f\n2 Eggs (30 Pcs/ Tray) 90 4 53.26 Tray");
+        var doc = HyperpurePdfParser.ParseText(text, 2);
+        Assert.True(doc.CanConfirm);
+        Assert.Equal("44199090", doc.Lines[1].Hsn);
+        Assert.Equal("Tray", doc.Lines[1].InvoiceUnit);
+    }
+
+    [Fact]
     public void Parser_ReassemblesDescriptionAndHsnSplitAcrossPageBoundary()
     {
         var text = Text.Replace("\r\n", "\n").Replace(
@@ -125,6 +249,23 @@ public class HyperpurePurchaseTests
             "Packaging Material\n2 Wooden Fork (Pack of\n100) 441990\n90 4 53.26 Pack",
             "Category\nMixed Peppers, 1.9 - 070960\nOrder No: TEST-ORDER-001\nPg 1 of 2\n\f\n2 2.1 Kg 90 4 53.26 Pack");
         Assert.False(HyperpurePdfParser.ParseText(text, 2).CanConfirm);
+    }
+
+    [Theory]
+    [InlineData("3 Kg Pack")]
+    [InlineData("3 gm Pack")]
+    public void Parser_DoesNotMistakeWrappedPackSizeForNextLine(string size)
+    {
+        var text = Text.Replace("\r\n", "\n").Replace(
+            "2 Wooden Fork (Pack of\n100) 441990",
+            $"2 Product,\n{size}\n441990");
+        var doc = HyperpurePdfParser.ParseText(text, 2);
+
+        Assert.True(doc.CanConfirm);
+        Assert.Equal(2, doc.Lines.Count);
+        Assert.Equal($"Product, {size}", doc.Lines[1].Description);
+        Assert.Equal("44199090", doc.Lines[1].Hsn);
+        Assert.Equal(205.8m, doc.Lines[1].TotalAmount);
     }
 
     [Fact]

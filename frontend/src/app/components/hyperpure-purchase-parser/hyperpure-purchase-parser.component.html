@@ -24,10 +24,11 @@
     <div class="workspace">
       <div>
         <section class="panel upload-panel" aria-labelledby="upload-heading">
-          <div class="section-title"><div><h2 id="upload-heading">Import purchase PDF</h2><p class="hint">Text-based challans only · up to 5 MB · full quantities are treated as received</p></div><button type="button" class="import-button" (click)="uploadOpen = !uploadOpen" [attr.aria-expanded]="uploadOpen">{{ uploadOpen ? 'Close upload' : '＋ Import purchase PDF' }}</button></div>
+          <div class="section-title"><div><h2 id="upload-heading">Import purchase PDF</h2><p class="hint">Text-based challans or tax invoices · up to 5 MB · full quantities are treated as received</p></div><button type="button" class="import-button" (click)="uploadOpen = !uploadOpen" [attr.aria-expanded]="uploadOpen">{{ uploadOpen ? 'Close upload' : '＋ Import purchase PDF' }}</button></div>
           <div class="upload-row" [hidden]="!uploadOpen">
             <label>PDF file <input #fileInput type="file" accept=".pdf,application/pdf" (change)="onFileSelected($event)" [disabled]="!!busy || !!pendingReview || purchaseRecoveryBlocked"></label>
-            <button type="button" class="primary" (click)="previewPurchase()" [disabled]="!file || !outletId || !!busy || !!pendingReview || purchaseRecoveryBlocked">{{ busy === 'preview' ? 'Reading PDF...' : 'Import & review' }}</button>
+            <button type="button" class="primary" (click)="previewPurchase('challan')" [disabled]="!file || !outletId || !!busy || !!pendingReview || purchaseRecoveryBlocked">{{ busy === 'preview' && importType === 'challan' ? 'Reading PDF...' : 'Import & review' }}</button>
+            <button type="button" class="outline" (click)="previewPurchase('invoice')" title="Use the supplier tax invoice when the delivery challan is not available" [disabled]="!file || !outletId || !!busy || !!pendingReview || purchaseRecoveryBlocked">{{ busy === 'preview' && importType === 'invoice' ? 'Reading PDF...' : 'Import invoice' }}</button>
           </div>
           <p class="hint" *ngIf="file">Selected: {{ file.name }}</p>
         </section>
@@ -102,7 +103,7 @@
           <div class="total-band"><span>Challan total</span><strong>{{ current.document.payableAmount | currency:'INR' }}</strong></div>
           <p class="hint">A delivery challan is not a tax invoice.</p>
         </ng-container></ng-template>
-        <ng-template #noChallan><p class="empty">Import a delivery challan to see its details and review items.</p></ng-template>
+        <ng-template #noChallan><p class="empty">Import a delivery challan or tax invoice to see its details and review items.</p></ng-template>
       </aside>
     </div>
   </div>
