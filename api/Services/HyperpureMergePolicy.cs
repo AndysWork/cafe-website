@@ -34,7 +34,7 @@ public static class HyperpureMergePolicy
             RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)).Trim();
     }
 
-    private static string Normalize(Inventory item)
+    public static string Normalize(Inventory item)
     {
         var value = ProductName(item).ToLowerInvariant();
         return Regex.Replace(value, @"[^\p{L}\p{N}.]+", " ",

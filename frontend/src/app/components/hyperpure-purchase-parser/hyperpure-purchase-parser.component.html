@@ -141,12 +141,100 @@
       </div>
     </section>
     <div class="metrics"><div class="metric blue"><span class="metric-icon">▧</span><div><strong>{{ stock ? (stockValue | currency:'INR') : '—' }}</strong><small>Available stock value</small></div></div><div class="metric green"><span class="metric-icon">▣</span><div><strong>{{ stock ? inStockCount : '—' }}</strong><small>Items in stock</small></div></div><div class="metric cyan"><span class="metric-icon">▤</span><div><strong>{{ stock?.items?.length ?? '—' }}</strong><small>Inventory items</small></div></div></div>
-    <section class="panel"><div class="section-title"><div><span class="eyebrow">SUPPLIER STOCK</span><h2>Hyperpure Inventory</h2><p class="hint">Separate outlet stock. Transfer to main inventory before using it there.</p></div><div class="toolbar"><label class="search"><span class="sr-only">Search inventory</span><input type="search" placeholder="Search items..." [(ngModel)]="stockSearch"></label><label><span class="sr-only">Stock status</span><select [(ngModel)]="stockFilter"><option value="all">All stock</option><option value="available">In stock</option><option value="empty">Out of stock</option></select></label></div></div>
-      <div class="actions"><strong>{{ selectedStockIds.size }} selected</strong><button class="primary compact" type="button" (click)="prepareBulkTransfers()" [disabled]="!selectedStockIds.size || bulkTransferBusy || transferBusy || !!pendingTransfer || recoveryBlocked">Transfer selected</button><button class="outline compact" type="button" (click)="exportSelected('stock')" [disabled]="!selectedStockIds.size">Export selected CSV</button></div>
+    <section class="panel"><div class="section-title"><div><span class="eyebrow">SUPPLIER STOCK</span><h2>Hyperpure Inventory</h2><p class="hint">Separate outlet stock. Transfer to main inventory before using it there.</p></div><div class="toolbar"><label class="search"><span class="sr-only">Search inventory</span><input type="search" placeholder="Search items..." [(ngModel)]="stockSearch"></label><label><span class="sr-only">Stock status</span><select [(ngModel)]="stockFilter"><option value="all">All stock</option><option value="available">In stock</option><option value="empty">Out of stock</option></select></label><label><span class="sr-only">Lot history</span><select [(ngModel)]="lotFilter"><option value="all">All lots</option><option value="available">Available lots</option></select></label></div></div>
+      <div class="actions"><strong>{{ selectedStockIds.size }} selected</strong><button class="primary compact" type="button" (click)="prepareBulkTransfers()" [disabled]="!selectedStockIds.size || bulkTransferBusy || transferBusy || !!pendingTransfer || recoveryBlocked">Transfer selected</button><button class="primary compact all-matched-transfer" type="button" (click)="prepareMatchedTransfers()" [disabled]="!inStockCount || bulkTransferBusy || transferBusy || !!pendingTransfer || recoveryBlocked || matchBusy || mergeBusy || !!pendingMerge">Transfer all matched</button><button class="outline compact" type="button" (click)="exportSelected('stock')" [disabled]="!selectedStockIds.size">Export selected CSV</button></div>
+      <div class="detail-block item-creation-review">
+        <h3>AI: build main inventory</h3>
+        <p class="hint">Select Hyperpure items above, then analyze. OpenAI receives product descriptions only, not stock, prices or IDs. Review names and categories before approval. New items start with zero stock; transfer stock separately.</p>
+        <button class="primary compact" type="button" (click)="previewMainItems()" [disabled]="!selectedStockIds.size || selectedStockIds.size > 200 || !!itemBusy || !!pendingItemCreation || itemRecoveryBlocked || bulkTransferBusy || transferBusy || matchBusy || mergeBusy">{{ itemBusy === 'preview' ? 'Analyzing with AI...' : 'AI analyze selected items' }}</button>
+        <div class="notice error" role="alert" *ngIf="itemError">{{ itemError }}</div>
+        <div class="notice success" role="status" *ngIf="itemSuccess">{{ itemSuccess }}</div>
+        <div class="notice" *ngIf="pendingItemCreation">A saved item creation needs recovery. Check status before retrying.<div class="actions"><button class="outline compact" type="button" (click)="checkItemCreationStatus()" [disabled]="!!itemBusy">Check creation status</button><button class="primary compact" type="button" (click)="createMainItems()" [disabled]="!!itemBusy || !itemRetryAllowed || itemRecoveryBlocked">Retry identical creation</button></div></div>
+        <fieldset [disabled]="!!itemBusy || !!pendingItemCreation || itemRecoveryBlocked" *ngIf="itemProposals.length">
+          <div class="table-wrap"><table><thead><tr><th><input type="checkbox" aria-label="Approve all AI item proposals" [checked]="allSelected(approvedItemIds, itemProposalIds)" (change)="selectAll(approvedItemIds, itemProposalIds, $event)"></th><th>Hyperpure description</th><th>Main item name</th><th>Category</th><th>Supplier / unit</th><th>AI reason</th></tr></thead><tbody><tr *ngFor="let item of itemProposals">
+            <td><input type="checkbox" [attr.aria-label]="'Approve ' + item.sourceName" [checked]="approvedItemIds.has(item.sourceId)" (change)="selectOne(approvedItemIds, item.sourceId, $event)"></td>
+            <td>{{ item.sourceName }}</td>
+            <td><input type="text" maxlength="255" [attr.aria-label]="'Main name for ' + item.sourceName" [(ngModel)]="item.name"></td>
+            <td><input type="text" maxlength="100" [attr.aria-label]="'Category for ' + item.sourceName" [(ngModel)]="item.category"></td>
+            <td>{{ item.supplier }}<small>{{ item.unit }}</small></td><td>{{ item.reason }}</td>
+          </tr></tbody></table></div>
+          <p class="hint">Same name, category and unit reuse one main item, even across brands. Its existing supplier is retained; each Hyperpure source keeps its own original label.</p>
+          <div class="actions"><button class="primary compact" type="button" (click)="createMainItems()" [disabled]="!approvedItemIds.size || bulkTransferBusy || transferBusy">Approve &amp; create main items</button></div>
+        </fieldset>
+      </div>
+      <div class="detail-block match-review">
+        <h3>Main inventory matching</h3>
+        <p class="hint">Local name suggestions only, not a guarantee of equivalent ingredients. Review and approve each match. No stock is transferred. Approved matches preselect transfer targets after you load this review.</p>
+        <button class="outline compact" type="button" (click)="loadMainMatches()" [disabled]="matchesLoading || matchBusy || stockLoading || bulkTransferPreparing">{{ matchesLoading ? 'Loading matches...' : 'Review / reload main inventory matches' }}</button>
+        <div class="notice error" role="alert" *ngIf="matchError">{{ matchError }}</div>
+        <div class="notice success" role="status" *ngIf="matchSuccess">{{ matchSuccess }}</div>
+        <div class="table-wrap" *ngIf="mainMatches !== null && filteredMainMatches.length">
+          <table><thead><tr><th>Hyperpure item</th><th>Suggestions / reason</th><th>Main inventory target</th><th>Approval</th></tr></thead>
+            <tbody><tr *ngFor="let match of filteredMainMatches">
+              <td><strong>{{ match.name }}</strong><small>{{ match.unit }}</small></td>
+              <td><p *ngFor="let candidate of match.candidates"><strong>{{ candidate.name }}</strong><small>{{ candidate.reason }}</small></p><span *ngIf="!match.candidates.length">No name match. Choose a same-unit target manually.</span></td>
+              <td><select [attr.aria-label]="'Main inventory match for ' + match.name" [(ngModel)]="matchTargets[match.sourceId]" [disabled]="matchBusy || matchesLoading"><option value="">Select item to review</option><option *ngFor="let option of matchOptions(match)" [value]="option.id">{{ option.name }} ({{ option.unit }})</option></select></td>
+              <td><span class="badge" [class.ok]="!!match.approvedTargetId">{{ match.approvedTargetId ? 'Approved: ' + targetName(match.approvedTargetId) : 'Not approved' }}</span><div class="row-actions"><button class="primary compact" type="button" (click)="saveMainMatch(match)" [disabled]="matchBusy || matchesLoading || bulkTransferBusy || !matchTargets[match.sourceId] || matchTargets[match.sourceId] === match.approvedTargetId">Approve &amp; remember</button><button class="outline compact" type="button" *ngIf="match.approvedTargetId" (click)="saveMainMatch(match, true)" [disabled]="matchBusy || matchesLoading || bulkTransferBusy">Forget match</button></div></td>
+            </tr></tbody>
+          </table>
+        </div>
+        <p class="empty" *ngIf="mainMatches !== null && !filteredMainMatches.length">No matching items in the current stock filter.</p>
+      </div>
       <p class="hint" *ngIf="stockLoading">Loading inventory...</p>
       <div class="notice error" role="alert" *ngIf="stockError">{{ stockError }} <button type="button" class="outline" (click)="loadStock()">Retry</button></div>
       <p class="empty" *ngIf="stock && !filteredStock.length && !stockLoading">No matching Hyperpure inventory items.</p>
-      <div class="table-wrap" *ngIf="filteredStock.length"><table><thead><tr><th><input type="checkbox" aria-label="Select visible stock" [checked]="allSelected(selectedStockIds, visibleStockIds)" (change)="selectAll(selectedStockIds, visibleStockIds, $event)" [disabled]="bulkTransferBusy"></th><th>Item / pack</th><th>Available</th><th>Avg cost incl. tax</th><th>Stock value</th><th>Status</th><th>Actions</th></tr></thead><tbody><tr *ngFor="let item of filteredStock"><td><input type="checkbox" [attr.aria-label]="'Select stock ' + item.name" [checked]="selectedStockIds.has(item.id)" (change)="selectOne(selectedStockIds, item.id, $event)" [disabled]="bulkTransferBusy"></td><td><div class="stock-name"><span class="item-symbol" aria-hidden="true">▧</span><strong>{{ item.name }}</strong></div></td><td>{{ item.currentStock | number:'1.0-4' }} {{ item.unit }}</td><td>{{ item.costPerUnit | currency:'INR':'symbol':'1.2-4' }} / {{ item.unit }}</td><td>{{ item.totalValue | currency:'INR' }}</td><td><span class="badge" [class.ok]="item.currentStock > 0">{{ item.currentStock > 0 ? 'In stock' : 'Out of stock' }}</span></td><td><button class="outline compact" type="button" (click)="chooseTransfer(item)" [disabled]="item.currentStock <= 0 || !!pendingTransfer || recoveryBlocked || transferBusy || bulkTransferBusy">Transfer →</button></td></tr></tbody></table></div>
+      <div class="table-wrap" *ngIf="filteredStock.length">
+        <table>
+          <thead><tr><th><input type="checkbox" aria-label="Select visible stock" [checked]="allSelected(selectedStockIds, visibleStockIds)" (change)="selectAll(selectedStockIds, visibleStockIds, $event)" [disabled]="bulkTransferBusy"></th><th>Item / pack</th><th>Available</th><th>Avg cost incl. tax</th><th>Stock value</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+            <ng-container *ngFor="let item of filteredStock">
+              <tr>
+                <td><input type="checkbox" [attr.aria-label]="'Select stock ' + item.name" [checked]="selectedStockIds.has(item.id)" (change)="selectOne(selectedStockIds, item.id, $event)" [disabled]="bulkTransferBusy"></td>
+                <td><div class="stock-name"><span class="item-symbol" aria-hidden="true">▧</span><strong>{{ item.name }}</strong></div></td>
+                <td>{{ item.currentStock | number:'1.0-4' }} {{ item.unit }}</td>
+                <td>{{ item.costPerUnit | currency:'INR':'symbol':'1.2-4' }} / {{ item.unit }}</td>
+                <td>{{ item.totalValue | currency:'INR' }}</td>
+                <td><span class="badge" [class.ok]="item.currentStock > 0">{{ item.currentStock > 0 ? 'In stock' : 'Out of stock' }}</span></td>
+                <td><div class="row-actions">
+                  <button class="outline compact lot-toggle" type="button" (click)="toggleStockLots(item)"
+                    [attr.aria-expanded]="expandedStockIds.has(item.id)" [attr.aria-controls]="'hyperpure-lots-' + item.id">
+                    {{ expandedStockIds.has(item.id) ? 'Hide lots' : 'View lots' }} ({{ item.batches.length }})
+                  </button>
+                  <button class="outline compact" type="button" (click)="chooseTransfer(item)" [disabled]="item.currentStock <= 0 || !!pendingTransfer || recoveryBlocked || transferBusy || bulkTransferBusy">Transfer →</button>
+                </div></td>
+              </tr>
+              <tr class="lot-row" *ngIf="expandedStockIds.has(item.id)">
+                <td colspan="7">
+                  <section class="lot-details" [id]="'hyperpure-lots-' + item.id" [attr.aria-label]="'Delivery lots for ' + item.name">
+                    <h3>Delivery lots — {{ item.name }}</h3>
+                    <p class="hint">Delivery date is the recorded stock-in date. Lots are shown newest first.</p>
+                    <ng-container *ngIf="lotsFor(item) as lots">
+                      <p class="empty" *ngIf="!lots.length">{{ lotFilter === 'available' && item.batches.length ? 'No available lots. Select All lots to view depleted stock.' : 'No lot records for this item.' }}</p>
+                      <div class="table-wrap" *ngIf="lots.length">
+                        <table class="lot-table">
+                          <caption class="sr-only">Delivery lots for {{ item.name }}</caption>
+                          <thead><tr><th>Delivery date</th><th>Lot / batch</th><th>Purchase reference</th><th>Received</th><th>Remaining</th><th>Cost incl. tax</th><th>Expiry date</th><th>Status</th><th>Action</th></tr></thead>
+                          <tbody><tr *ngFor="let lot of lots">
+                            <td>{{ lot.receivedDate ? (lot.receivedDate | date:'dd MMM yyyy') : 'Not recorded' }}</td>
+                            <td class="lot-reference">{{ lot.batchNumber || lot.id }}</td>
+                            <td class="lot-reference">{{ lot.referenceNumber || 'Not recorded' }}</td>
+                            <td>{{ lot.initialQuantity | number:'1.0-4' }} {{ item.unit }}</td>
+                            <td>{{ lot.remainingQuantity | number:'1.0-4' }} {{ item.unit }}</td>
+                            <td>{{ lot.costPerUnit | currency:'INR':'symbol':'1.2-4' }} / {{ item.unit }}</td>
+                            <td>{{ lot.expiryDate ? (lot.expiryDate | date:'dd MMM yyyy':'+0530') : 'Not recorded' }}</td>
+                            <td><span class="badge" [class.ok]="lot.remainingQuantity > 0">{{ lot.remainingQuantity > 0 ? 'Available' : 'Depleted' }}</span></td>
+                            <td><button class="outline compact lot-transfer" type="button" (click)="chooseTransfer(item, lot.id)" [disabled]="lot.remainingQuantity <= 0 || !!pendingTransfer || recoveryBlocked || transferBusy || bulkTransferBusy">Transfer this lot</button></td>
+                          </tr></tbody>
+                        </table>
+                      </div>
+                    </ng-container>
+                  </section>
+                </td>
+              </tr>
+            </ng-container>
+          </tbody>
+        </table>
+      </div>
     </section>
   </div>
 
@@ -155,7 +243,9 @@
     <div class="workspace">
       <section class="panel"><div class="section-title"><div><span class="eyebrow">STOCK MOVEMENT</span><h2>Transfers</h2><p class="hint">Transfers are processed individually to existing main inventory items with matching units.</p></div><button class="outline" type="button" (click)="setTab('stock')">Browse inventory</button></div>
         <div class="notice error" role="alert" *ngIf="transferError">{{ transferError }}</div><div class="notice success" role="status" *ngIf="transferSuccess">{{ transferSuccess }}</div>
-        <div class="notice" *ngIf="pendingTransfer && !bulkTransferBusy">A transfer needs recovery: {{ pendingTransfer.quantity }} units from {{ pendingTransfer.sourceInventoryId }}.<div class="actions"><button type="button" class="outline" (click)="checkTransferStatus()" [disabled]="transferBusy">Check transfer status</button><button type="button" class="primary" (click)="transfer()" [disabled]="transferBusy || !transferRetryAllowed || recoveryBlocked">Retry identical transfer</button></div></div>
+        <p class="hint" role="status" *ngIf="bulkTransferPreparing">Refreshing stock and approved matches. No transfers have been sent.</p>
+        <p class="hint" *ngIf="bulkTransferSummary">{{ bulkTransferSummary }}</p>
+        <div class="notice" *ngIf="pendingTransfer && !bulkTransferBusy">A transfer needs recovery: {{ pendingTransfer.quantity }} units from {{ pendingTransfer.sourceInventoryId }}. {{ pendingTransfer.sourceBatchId ? 'Selected lot: ' + pendingTransfer.sourceBatchId : 'Allocation: FIFO.' }}<div class="actions"><button type="button" class="outline" (click)="checkTransferStatus()" [disabled]="transferBusy">Check transfer status</button><button type="button" class="primary" (click)="transfer()" [disabled]="transferBusy || !transferRetryAllowed || recoveryBlocked">Retry identical transfer</button></div></div>
         <div class="detail-block bulk-review" *ngIf="bulkTransferRows.length">
           <h3>Bulk transfer review</h3><p class="hint">Choose a target and quantity for each item. Completed items will not be sent again. If interrupted, check transfer history and recover the pending transfer before selecting remaining items again.</p>
           <div class="table-wrap"><table><thead><tr><th>Item / available</th><th>Main inventory item</th><th>Quantity</th><th>Result</th></tr></thead><tbody><tr *ngFor="let row of bulkTransferRows"><td><strong>{{ row.name }}</strong><small>{{ row.source.currentStock | number:'1.0-4' }} {{ row.source.unit }} at selection</small></td><td><select [attr.aria-label]="'Target for ' + row.name" [(ngModel)]="row.targetId" [disabled]="bulkTransferBusy || row.status === 'completed' || row.status === 'unknown'"><option value="">Select item</option><option *ngFor="let option of compatibleTargets(row.source)" [value]="option.id">{{ option.name }} ({{ option.unit }})</option></select></td><td><input type="number" [attr.aria-label]="'Quantity for ' + row.name" min="0" [max]="row.source.currentStock" step="any" [(ngModel)]="row.quantity" [disabled]="bulkTransferBusy || row.status === 'completed' || row.status === 'unknown'"></td><td>{{ row.status }}<small *ngIf="row.message">{{ row.message }}</small></td></tr></tbody></table></div>
@@ -175,7 +265,21 @@
       </section>
       <aside class="panel side-panel"><h2>Transfer to main inventory</h2>
         <ng-container *ngIf="transferSource as source; else noSource"><div class="file-card"><span>▧</span><div><strong>{{ source.name }}</strong><small>Available: {{ source.currentStock | number:'1.0-4' }} {{ source.unit }}</small></div></div>
-          <fieldset [disabled]="!!pendingTransfer || recoveryBlocked || transferBusy || bulkTransferBusy"><label>Main inventory item<select [(ngModel)]="transferTarget"><option value="">Select item</option><option *ngFor="let option of compatibleTargets(source)" [value]="option.id">{{ option.name }} ({{ option.unit }})</option></select></label><label>Quantity ({{ source.unit }})<input type="number" min="0" [max]="source.currentStock" step="any" [(ngModel)]="transferQuantity"></label><label>Notes (optional)<input type="text" maxlength="2000" [(ngModel)]="transferNotes"></label><p class="hint" *ngIf="!compatibleTargets(source).length">Create a main inventory item with the same unit before transferring.</p><button class="primary wide" type="button" (click)="transfer()">Transfer to main inventory</button></fieldset>
+          <fieldset [disabled]="!!pendingTransfer || recoveryBlocked || transferBusy || bulkTransferBusy">
+            <label>Source lot<select [(ngModel)]="transferLotId" (ngModelChange)="transferQuantity = null">
+              <option value="">All available lots (FIFO)</option>
+              <option *ngFor="let lot of source.batches" [value]="lot.id" [disabled]="lot.remainingQuantity <= 0">{{ lot.batchNumber || lot.id }} — {{ lot.remainingQuantity | number:'1.0-4' }} {{ source.unit }}</option>
+            </select></label>
+            <p class="hint" *ngIf="transferLotId">Only this lot will be used; other lots will not cover a shortage.</p>
+            <p class="hint" *ngIf="selectedTransferLot as lot">Stock-in: {{ lot.receivedDate | date:'dd MMM yyyy' }} · Cost: {{ lot.costPerUnit | currency:'INR':'symbol':'1.2-4' }} / {{ source.unit }}</p>
+            <p class="hint">Available for selection: {{ transferAvailable | number:'1.0-4' }} {{ source.unit }}</p>
+            <label>Main inventory item<select [(ngModel)]="transferTarget"><option value="">Select item</option><option *ngFor="let option of compatibleTargets(source)" [value]="option.id">{{ option.name }} ({{ option.unit }})</option></select></label>
+            <label>Quantity ({{ source.unit }})<input type="number" min="0" [max]="transferAvailable" step="any" [(ngModel)]="transferQuantity"></label>
+            <button class="outline compact" type="button" (click)="useFullTransferQuantity()" [disabled]="transferAvailable <= 0">{{ transferLotId ? 'Use full lot quantity' : 'Use full available quantity' }}</button>
+            <label>Notes (optional)<input type="text" maxlength="2000" [(ngModel)]="transferNotes"></label>
+            <p class="hint" *ngIf="!compatibleTargets(source).length">Create a main inventory item with the same unit before transferring.</p>
+            <button class="primary wide" type="button" (click)="transfer()">Transfer to main inventory</button>
+          </fieldset>
         </ng-container><ng-template #noSource><p class="empty">Choose an available stock item to start a transfer.</p></ng-template>
       </aside>
     </div>

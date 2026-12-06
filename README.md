@@ -676,6 +676,104 @@ still need field-by-field review; do not apply a blanket timestamp conversion.
 
 ## Validation Notes
 
+### Hyperpure lot history
+
+In Hyperpure Inventory, **View lots** expands each item's delivery history,
+newest first. Delivery date uses the lot's recorded stock-in date, not the
+invoice date. Receipt approval records this stock-in date; there is no separate
+delivery-date entry. Each lot shows its batch and purchase references, original
+received quantity, remaining quantity, tax-inclusive unit cost, expiry, and
+available/depleted status. **All lots** includes depleted lots; **Available lots**
+shows only lots with remaining stock. Empty-stock items retain their lot history.
+Viewing history is read-only and does not change stock or transfer allocation.
+
+### Hyperpure lot-specific transfers
+
+In **View lots**, choose **Transfer this lot** on an available lot. The transfer
+form shows the lot's stock-in date, unit cost and remaining quantity. Enter a
+partial quantity or choose **Use full lot quantity**, then select a same-unit
+main inventory target and confirm. Only the selected lot is consumed: shortages,
+missing lots and depleted lots are rejected without falling back to other lots.
+Depleted lots cannot be selected for transfer.
+
+The source-lot dropdown also supports **All available lots (FIFO)**, preserving
+existing item-level and bulk transfer allocation. All transfers remain atomic,
+outlet-scoped and cost-preserving, retaining source/target batch IDs in the audit.
+The optional API `sourceBatchId` is part of the persisted recovery request and
+idempotency identity. After an uncertain response, check status and retry only
+the identical saved request. Historical FIFO requests remain compatible.
+Destination stock-in dates still record transfer time; original source receipt
+dates remain visible in Hyperpure lot history.
+
+### AI-generated main inventory definitions
+
+Select Hyperpure inventory items and choose **AI analyze selected items**.
+The existing server-side OpenAI credentials are reused. Optional
+`OpenAI__InventoryModel` overrides the recipe model used by default. Requests
+contain only product descriptions (supplier prefixes are removed locally);
+stock, costs, prices, outlet/item IDs, credentials and code are not sent.
+This uses the configured OpenAI API and may incur its normal usage charges.
+Up to 200 selected items are analyzed in batches of 20. Provider failures or
+invalid responses fail explicitly without creating inventory.
+
+Review and edit the proposed name and category, select the rows to approve,
+then **Approve & create main items**. Brand prefixes before ` - ` become the
+supplier; unbranded items use `Hyperpure`. Food pack/weight/container details
+are removed while meaningful variety is retained. Packaging retains subtype,
+GSM, size/capacity and dimensions, removing purchase pack counts only.
+Examples:
+- `Golden Crown - Salad Oil, 500 ml`: **Oil / Salad Oil / Golden Crown**.
+- `Doctors' Choice - Refined Soyabean Oil, 1 L Pouch (Pack of 12)`:
+  **Oil / Refined Soyabean Oil / Doctors' Choice**.
+- `Kraft Paper Bag (SOS Pouch), 80 GSM (W: 18 X G: 12.5 X H: 27 cm) (Pack of 100)`:
+  **Kraft Paper Bag / SOS Pouch, 80 GSM (W: 18 X G: 12.5 X H: 27 cm) / Hyperpure**.
+
+Approval atomically creates/reuses outlet categories and same-name/category/unit
+main inventory items, links ingredients for the price calculator, and remembers
+approved Hyperpure-to-main matches. New items have **zero stock**; Hyperpure lots
+and purchase history are untouched. Transfer stock separately. Reused main items
+retain their current stock and supplier, even when another brand maps to them.
+Names/categories differing by case reuse existing definitions.
+The audit is stored in `HyperpureItemCreations`. A saved request/key supports
+status checks and identical retries after an uncertain response or reload.
+Source name/unit/supplier changes invalidate approval and require a fresh review.
+
+### Hyperpure main inventory matching
+
+Use **Review / reload main inventory matches** in Hyperpure Inventory to load
+local name suggestions and previously approved matches. Each candidate includes
+a reason; no external AI service or commercial license is required. Suggestions
+reuse the similar-item normalization below and require exactly matching stock
+units. They are never automatically approved. Check ingredient, variety and
+quality, select a suggested or other same-unit main inventory item, then choose
+**Approve & remember**. **Forget match** removes the saved selection.
+
+Approvals are stored per outlet and Hyperpure item in `HyperpureMainMatches`,
+with the approving user and timestamp. Renamed, inactive, merged-source or
+unit-incompatible items invalidate saved matches and must be reviewed again.
+After loading the review, valid approved matches preselect targets in individual
+and selected-item bulk transfer forms. Quantities remain blank and transfers
+still require confirmation. Matching itself never changes stock or lots.
+After an uncertain save/forget response, reload matches before retrying.
+
+### Transfer all approved matched items
+
+**Transfer all matched** refreshes the selected outlet's stock and saved matches,
+then opens the existing bulk transfer review with valid approved targets and
+full remaining item quantities filled in. It includes all available matched
+items, regardless of stock search filters or checkbox selection. It excludes
+empty items and available items without valid approved matches, and reports
+the prepared/excluded counts. Suggestions alone never qualify as approvals.
+
+Review targets and quantities, then confirm **Transfer valid items** to execute.
+Allocation is item-level FIFO, not a single selected lot. Every row remains a
+separate atomic transfer; failures are reported individually. Unknown outcomes
+stop processing, retain the pending request/key and leave later items unattempted.
+Recover that request before continuing. Completed rows are not resent from the
+same review. Reopening **Transfer all matched** uses fresh remaining stock, not
+the original full quantities. Preparation failures and outlet changes never
+start transfers. This does not introduce a server-side bulk job.
+
 ### Hyperpure similar-item review
 
 The Hyperpure Inventory tab has local similar-item analysis (no AI service).

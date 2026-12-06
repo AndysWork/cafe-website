@@ -61,6 +61,8 @@ td label { margin-top: 6px; } td small { display: block; margin-top: 4px; color:
 .empty { padding: 22px 4px; color: #687892; font-size: 13px; }
 .detail-block { padding: 12px; border: 1px solid #cfe4fa; border-radius: 8px; background: #f7fbff; }
 .bulk-review { margin-top: 16px; }
+.item-creation-review, .match-review { margin-top: 16px; }
+.item-creation-review h3 { margin-top: 0; }
 .bulk-review h3 { margin-top: 0; }
 .merge-card { margin-top: 16px; padding: 16px; border: 1px solid #cfe4fa; border-radius: 8px; background: #f7fbff; min-width: 0; container: merge-review / inline-size; }
 .merge-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
@@ -95,6 +97,11 @@ td label { margin-top: 6px; } td small { display: block; margin-top: 4px; color:
 .side-item small { display: block; margin-top: 3px; color: #63728c; font-weight: 400; }
 .side-item > span:last-child { white-space: nowrap; }
 .stock-name { display: flex; align-items: center; gap: 9px; }
+.lot-row > td { padding: 0; background: #f7fbff; }
+.lot-details { padding: 14px; }
+.lot-details h3 { margin: 0; font-size: 14px; }
+.lot-table td { white-space: nowrap; }
+.lot-table .lot-reference { white-space: normal; overflow-wrap: anywhere; }
 .item-symbol { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 7px; background: #e2f2ff; color: #008ad9; font-size: 18px; }
 dl { margin: 0; font-size: 12px; } dl > div { display: flex; justify-content: space-between; gap: 10px; margin: 8px 0; } dt { color: #52627c; } dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-weight: 700; }
 .total-band { display: flex; justify-content: space-between; gap: 10px; padding: 10px; margin-top: 12px; border-radius: 6px; background: #d1f1ff; font-size: 13px; }

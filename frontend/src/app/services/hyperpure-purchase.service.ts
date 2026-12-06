@@ -98,6 +98,9 @@ export interface HyperpureStockBatch {
   remainingQuantity: number;
   costPerUnit: number;
   expiryDate: string | null;
+  initialQuantity: number;
+  receivedDate: string;
+  referenceNumber: string | null;
 }
 export interface HyperpureStockItem {
   id: string;
@@ -112,12 +115,37 @@ export interface HyperpureStock {
   items: HyperpureStockItem[];
   mainInventoryOptions: HyperpureInventoryOption[];
 }
+export interface HyperpureMainMatchItem {
+  sourceId: string;
+  name: string;
+  unit: string;
+  approvedTargetId: string | null;
+  candidates: { targetId: string; name: string; reason: string }[];
+}
+export interface HyperpureItemProposal {
+  sourceId: string;
+  sourceName: string;
+  unit: string;
+  name: string;
+  category: string;
+  supplier: string;
+  reason: string;
+}
+export interface HyperpureItemCreationRequest {
+  idempotencyKey: string;
+  items: HyperpureItemProposal[];
+}
+export interface HyperpureItemCreation {
+  id: string;
+  items: { sourceId: string; targetId: string; name: string; category: string; supplier: string; created: boolean }[];
+}
 export interface HyperpureTransferRequest {
   idempotencyKey: string;
   sourceInventoryId: string;
   targetInventoryId: string;
   quantity: number;
   notes?: string;
+  sourceBatchId?: string;
 }
 export interface HyperpureTransfer {
   id: string;
@@ -207,6 +235,30 @@ export class HyperpurePurchaseService {
 
   stock(outletId: string): Observable<HyperpureStock> {
     return this.http.get<HyperpureStock>(`${this.url}/stock`, this.options(outletId));
+  }
+
+  mainMatches(outletId: string): Observable<{ items: HyperpureMainMatchItem[] }> {
+    return this.http.get<{ items: HyperpureMainMatchItem[] }>(`${this.url}/main-matches`, this.options(outletId));
+  }
+
+  itemProposals(outletId: string, sourceIds: string[]): Observable<{ items: HyperpureItemProposal[] }> {
+    return this.http.post<{ items: HyperpureItemProposal[] }>(`${this.url}/item-proposals`, { sourceIds }, this.options(outletId));
+  }
+
+  createItems(outletId: string, request: HyperpureItemCreationRequest): Observable<HyperpureItemCreation> {
+    return this.http.post<HyperpureItemCreation>(`${this.url}/item-creations`, request, this.options(outletId));
+  }
+
+  itemCreationStatus(outletId: string, key: string): Observable<HyperpureItemCreation> {
+    return this.http.get<HyperpureItemCreation>(`${this.url}/item-creations/${encodeURIComponent(key)}`, this.options(outletId));
+  }
+
+  saveMainMatch(outletId: string, sourceId: string, targetId: string): Observable<void> {
+    return this.http.put<void>(`${this.url}/main-matches/${encodeURIComponent(sourceId)}`, { targetId }, this.options(outletId));
+  }
+
+  clearMainMatch(outletId: string, sourceId: string): Observable<void> {
+    return this.http.delete<void>(`${this.url}/main-matches/${encodeURIComponent(sourceId)}`, this.options(outletId));
   }
 
   transfer(outletId: string, request: HyperpureTransferRequest): Observable<HyperpureTransfer> {

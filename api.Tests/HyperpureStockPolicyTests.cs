@@ -1,5 +1,8 @@
 using Cafe.Api.Models;
 using Cafe.Api.Services;
+using MongoDB.Driver;
+using Moq;
+using System.Text.Json;
 using Xunit;
 
 namespace Cafe.Api.Tests;
@@ -7,6 +10,58 @@ namespace Cafe.Api.Tests;
 public sealed class HyperpureStockPolicyTests
 {
     private const string Outlet = "507f1f77bcf86cd799439011";
+
+    [Fact]
+    public async Task Stock_ExposesStockInDatesAndDepletedLotsWithoutChangingQuantitiesOrCosts()
+    {
+        var item = Stock(2, 10);
+        item.Batches = [
+            new() { Id = "partial", BatchNumber = "ORDER-1/1", ReferenceNumber = "ORDER-1",
+                InitialQuantity = 5, RemainingQuantity = 2, CostPerUnit = 10, PurchasePrice = 50,
+                ReceivedDate = new DateTime(2026, 12, 2, 23, 45, 0, DateTimeKind.Utc) },
+            new() { Id = "depleted", BatchNumber = "ORDER-2/2", ReferenceNumber = "ORDER-2",
+                InitialQuantity = 3, RemainingQuantity = 0, CostPerUnit = 20, PurchasePrice = 60,
+                ReceivedDate = new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Unspecified),
+                ExpiryDate = new DateTime(2027, 1, 5, 0, 0, 0, DateTimeKind.Utc) }
+        ];
+        var source = new Mock<IMongoCollection<Inventory>>();
+        source.Setup(collection => collection.FindAsync(It.IsAny<FilterDefinition<Inventory>>(),
+                It.IsAny<FindOptions<Inventory, Inventory>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Cursor(new[] { item }));
+        var main = new Mock<IMongoCollection<Inventory>>();
+        main.Setup(collection => collection.FindAsync(It.IsAny<FilterDefinition<Inventory>>(),
+                It.IsAny<FindOptions<Inventory, HyperpureInventoryOption>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Cursor(new[] { new HyperpureInventoryOption("target", "Flour", "kg") }));
+        var database = new Mock<IMongoDatabase>();
+        database.Setup(value => value.GetCollection<Inventory>("HyperpureInventory", null)).Returns(source.Object);
+        database.Setup(value => value.GetCollection<Inventory>("Inventory", null)).Returns(main.Object);
+        var service = new HyperpurePurchaseService(database.Object, Mock.Of<IMongoClient>());
+
+        var response = await service.StockAsync(Outlet, CancellationToken.None);
+        var stock = Assert.Single(response.Items);
+        Assert.Equal(2, stock.CurrentStock);
+        Assert.Equal(20, stock.TotalValue);
+        Assert.Equal(2, stock.Batches.Count);
+        Assert.Equal("2026-12-02", stock.Batches[0].ReceivedDate);
+        Assert.Equal(5, stock.Batches[0].InitialQuantity);
+        Assert.Equal("ORDER-1", stock.Batches[0].ReferenceNumber);
+        Assert.Equal("2026-12-05", stock.Batches[1].ReceivedDate);
+        Assert.Equal(0, stock.Batches[1].RemainingQuantity);
+        Assert.Equal(20, stock.Batches[1].CostPerUnit);
+        Assert.Equal(new DateTimeOffset(2027, 1, 5, 0, 0, 0, TimeSpan.Zero), stock.Batches[1].ExpiryDate);
+        Assert.Single(response.MainInventoryOptions);
+        Assert.Equal(2, item.CurrentStock);
+        Assert.Equal(2, item.Batches[0].RemainingQuantity);
+    }
+
+    private static IAsyncCursor<T> Cursor<T>(IEnumerable<T> items)
+    {
+        var cursor = new Mock<IAsyncCursor<T>>();
+        cursor.SetupGet(value => value.Current).Returns(items);
+        cursor.SetupSequence(value => value.MoveNextAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true).ReturnsAsync(false);
+        return cursor.Object;
+    }
 
     [Fact]
     public void Approval_UsesExactPackSizesAndAlreadyReceivedQuantities()
@@ -104,6 +159,71 @@ public sealed class HyperpureStockPolicyTests
         Assert.Equal(3, target.Batches.Count);
         Assert.Equal(now.AddDays(10), target.Batches[1].ExpiryDate);
         Assert.Equal("transfer", target.Batches[1].ReferenceNumber);
+    }
+
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(3)]
+    public void Transfer_SelectedNewerLotPreservesOtherLotsAndCosts(decimal quantity)
+    {
+        var now = DateTime.UtcNow;
+        var source = Stock(5, 10);
+        source.Batches = [
+            new() { Id = "old", BatchNumber = "OLD/1", InitialQuantity = 2, RemainingQuantity = 2,
+                CostPerUnit = 10, PurchasePrice = 20, ReceivedDate = now.AddDays(-2) },
+            new() { Id = "new", BatchNumber = "NEW/1", InitialQuantity = 3, RemainingQuantity = 3,
+                CostPerUnit = 10m / 3m, PurchasePrice = 10, ReceivedDate = now.AddDays(-1), ExpiryDate = now.AddDays(10) }
+        ];
+        source.TotalValue = 30;
+        var target = Stock(0, 0);
+        var line = Assert.Single(HyperpureTransferPolicy.Apply(source, target, quantity, "transfer", now, "new"));
+        Assert.Equal("new", line.SourceBatchId);
+        Assert.Equal(2, source.Batches[0].RemainingQuantity);
+        Assert.Equal(3 - quantity, source.Batches[1].RemainingQuantity);
+        Assert.Equal(5 - quantity, source.CurrentStock);
+        Assert.Equal(quantity, target.CurrentStock);
+        Assert.Equal(30, source.TotalValue + target.TotalValue);
+        var destination = Assert.Single(target.Batches);
+        Assert.Equal("NEW/1", destination.BatchNumber);
+        Assert.Equal(now.AddDays(10), destination.ExpiryDate);
+        Assert.Equal(line.TotalCost, destination.PurchasePrice);
+    }
+
+    [Theory]
+    [InlineData("missing", 1)]
+    [InlineData("depleted", 1)]
+    [InlineData("selected", 3)]
+    [InlineData("duplicate", 1)]
+    public void Transfer_InvalidLotDoesNotFallBackOrMutateEitherInventory(string lotId, decimal quantity)
+    {
+        var source = Stock(6, 10);
+        source.Batches = [
+            new() { Id = "selected", InitialQuantity = 2, RemainingQuantity = 2, CostPerUnit = 10 },
+            new() { Id = "other", InitialQuantity = 2, RemainingQuantity = 2, CostPerUnit = 10 },
+            new() { Id = "depleted", InitialQuantity = 1, RemainingQuantity = 0, CostPerUnit = 10 },
+            new() { Id = "duplicate", InitialQuantity = 1, RemainingQuantity = 1, CostPerUnit = 10 },
+            new() { Id = "duplicate", InitialQuantity = 1, RemainingQuantity = 1, CostPerUnit = 10 }
+        ];
+        var target = Stock(1, 8);
+        Assert.Throws<HyperpureConflictException>(() =>
+            HyperpureTransferPolicy.Apply(source, target, quantity, "ref", DateTime.UtcNow, lotId));
+        Assert.Equal(6, source.CurrentStock);
+        Assert.Equal(2, source.Batches[0].RemainingQuantity);
+        Assert.Equal(2, source.Batches[1].RemainingQuantity);
+        Assert.Equal(1, target.CurrentStock);
+        Assert.Empty(target.Batches);
+    }
+
+    [Fact]
+    public void Transfer_LegacyRequestSerializationStaysCompatibleAndSelectedLotChangesIdentity()
+    {
+        var request = new CreateHyperpureTransferRequest("key", "source", "target", 1);
+        var legacy = JsonSerializer.Serialize(new { request.IdempotencyKey, request.SourceInventoryId,
+            request.TargetInventoryId, request.Quantity, request.Notes });
+        Assert.Equal(legacy, JsonSerializer.Serialize(request));
+        Assert.Equal(legacy, JsonSerializer.Serialize(request with { SourceBatchId = null }));
+        Assert.NotEqual(JsonSerializer.Serialize(request with { SourceBatchId = "one" }),
+            JsonSerializer.Serialize(request with { SourceBatchId = "two" }));
     }
 
     [Fact]

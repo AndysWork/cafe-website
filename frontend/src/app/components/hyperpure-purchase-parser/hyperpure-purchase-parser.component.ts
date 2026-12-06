@@ -2,13 +2,14 @@ import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Subject, Subscription, distinctUntilChanged, map, takeUntil } from 'rxjs';
+import { Subject, Subscription, distinctUntilChanged, forkJoin, map, takeUntil } from 'rxjs';
 import { OutletService } from '../../services/outlet.service';
 import { downloadFile, toCsv } from '../../utils/file-download';
 import {
   HyperpureApprovalLine, HyperpureDocumentLine, HyperpureHistory, HyperpurePurchase, HyperpurePurchaseService, HyperpureReview,
   HyperpureHistoryItem, HyperpurePriceInsight, HyperpureReceiptLine, HyperpureStock, HyperpureStockItem,
-  HyperpureTransferHistory, HyperpureTransferRequest, HyperpureMergeRequest, HyperpureMergeSuggestion
+  HyperpureTransferHistory, HyperpureTransferRequest, HyperpureMergeRequest, HyperpureMergeSuggestion, HyperpureMainMatchItem,
+  HyperpureItemProposal, HyperpureItemCreationRequest
 } from '../../services/hyperpure-purchase.service';
 
 interface ReceiptRow {
@@ -46,6 +47,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   private readonly outletChange$ = new Subject<void>();
   private historyRequest?: Subscription;
   private stockRequest?: Subscription;
+  private matchesRequest?: Subscription;
   private insightsRequest?: Subscription;
   private transfersRequest?: Subscription;
   private generation = 0;
@@ -72,9 +74,24 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   stock: HyperpureStock | null = null;
   stockLoading = false;
   stockError = '';
+  mainMatches: HyperpureMainMatchItem[] | null = null;
+  matchTargets: Record<string, string> = {};
+  matchesLoading = false;
+  matchBusy = false;
+  matchError = '';
+  matchSuccess = '';
+  itemProposals: HyperpureItemProposal[] = [];
+  approvedItemIds = new Set<string>();
+  itemBusy: 'preview' | 'create' | 'status' | null = null;
+  itemError = '';
+  itemSuccess = '';
+  pendingItemCreation: HyperpureItemCreationRequest | null = null;
+  itemRetryAllowed = false;
+  itemRecoveryBlocked = false;
   transferSource: HyperpureStockItem | null = null;
   transferTarget = '';
   transferQuantity: number | null = null;
+  transferLotId = '';
   transferNotes = '';
   transferBusy = false;
   transferError = '';
@@ -85,6 +102,8 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   purchaseSearch = '';
   stockSearch = '';
   stockFilter: 'all' | 'available' | 'empty' = 'all';
+  lotFilter: 'all' | 'available' = 'all';
+  expandedStockIds = new Set<string>();
   uploadOpen = false;
   insightSearch = '';
   transferHistory: HyperpureTransferHistory | null = null;
@@ -101,6 +120,8 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   bulkDeletionUncertain = false;
   bulkDeleteResults: BulkResult[] = [];
   bulkTransferBusy = false;
+  bulkTransferPreparing = false;
+  bulkTransferSummary = '';
   bulkTransferRows: BulkTransferRow[] = [];
   mergeSuggestions: (HyperpureMergeSuggestion & { targetId: string })[] | null = null;
   mergeBusy = false;
@@ -116,6 +137,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       takeUntil(this.destroy$)
     ).subscribe(id => {
       const confirming = this.busy === 'confirm';
+      const preparingTransfers = this.bulkTransferPreparing;
       const batchInterrupted = this.bulkDeleteBusy || this.bulkTransferBusy;
       this.generation++;
       this.outletChange$.next();
@@ -125,6 +147,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.busy = null;
       this.error = confirming
         ? 'The outlet changed during confirmation. Check purchase history for the original outlet before retrying.'
+        : preparingTransfers ? 'The outlet changed while preparing matched transfers. No transfers were sent.'
         : batchInterrupted ? 'The outlet changed during a bulk operation. Check the original outlet for results and recover any pending transfer before retrying.'
         : '';
       this.success = '';
@@ -142,6 +165,20 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.stock = null;
       this.stockLoading = false;
       this.stockError = '';
+      this.mainMatches = null;
+      this.matchTargets = {};
+      this.matchesLoading = false;
+      this.matchBusy = false;
+      this.matchError = '';
+      this.matchSuccess = '';
+      this.itemProposals = [];
+      this.approvedItemIds.clear();
+      this.itemBusy = null;
+      this.itemError = '';
+      this.itemSuccess = '';
+      this.pendingItemCreation = null;
+      this.itemRetryAllowed = false;
+      this.itemRecoveryBlocked = false;
       this.mergeSuggestions = null;
       this.mergeBusy = false;
       this.mergeError = '';
@@ -151,6 +188,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.transferSource = null;
       this.transferTarget = '';
       this.transferQuantity = null;
+      this.transferLotId = '';
       this.transferNotes = '';
       this.transferBusy = false;
       this.transferError = '';
@@ -161,6 +199,8 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.purchaseSearch = '';
       this.stockSearch = '';
       this.stockFilter = 'all';
+      this.lotFilter = 'all';
+      this.expandedStockIds.clear();
       this.uploadOpen = false;
       this.insightSearch = '';
       this.transferHistory = null;
@@ -177,10 +217,13 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
       this.bulkDeletionUncertain = false;
       this.bulkDeleteResults = [];
       this.bulkTransferBusy = false;
+      this.bulkTransferPreparing = false;
+      this.bulkTransferSummary = '';
       this.bulkTransferRows = [];
       if (id) {
         this.restorePendingMerge(id);
         this.restorePendingTransfer(id);
+        this.restorePendingItemCreation(id);
         this.restorePendingPurchase(id);
         this.loadHistory();
         this.loadStock();
@@ -568,7 +611,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
   }
 
   loadStock(): void {
-    if (!this.outletId) return;
+    if (!this.outletId || this.bulkTransferPreparing) return;
     this.stockRequest?.unsubscribe();
     this.stockLoading = true;
     this.stockError = '';
@@ -577,6 +620,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
         this.stock = stock;
         this.retainSelection(this.selectedStockIds, stock.items.map(item => item.id));
         this.stockLoading = false;
+        if (this.mainMatches !== null) this.loadMainMatches();
       },
       error: error => { this.stockLoading = false; this.stockError = this.errorMessage(error, 'Unable to load Hyperpure inventory.'); }
     });
@@ -586,10 +630,230 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
     return this.stock?.mainInventoryOptions.filter(option => option.unit === item.unit) ?? [];
   }
 
-  chooseTransfer(item: HyperpureStockItem): void {
+  get itemProposalIds(): string[] { return this.itemProposals.map(item => item.sourceId); }
+
+  previewMainItems(): void {
+    if (!this.outletId || this.itemBusy || this.pendingItemCreation || this.itemRecoveryBlocked ||
+        this.bulkTransferBusy || this.transferBusy || this.matchBusy || this.mergeBusy) return;
+    const ids = [...this.selectedStockIds];
+    if (!ids.length || ids.length > 200) {
+      this.itemError = 'Select 1-200 Hyperpure inventory items to analyze.';
+      return;
+    }
+    this.itemBusy = 'preview';
+    this.itemError = '';
+    this.itemSuccess = '';
+    this.itemProposals = [];
+    this.approvedItemIds.clear();
+    this.api.itemProposals(this.outletId, ids).pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+      next: result => { this.itemProposals = result.items; this.itemBusy = null; },
+      error: error => { this.itemBusy = null; this.itemError = this.errorMessage(error, 'AI inventory analysis failed. No items were created.'); }
+    });
+  }
+
+  createMainItems(): void {
+    if (!this.outletId || this.itemBusy || this.itemRecoveryBlocked || this.bulkTransferBusy || this.transferBusy) return;
+    if (this.pendingItemCreation && !this.itemRetryAllowed) return;
+    if (!this.pendingItemCreation) {
+      const items = this.itemProposals.filter(item => this.approvedItemIds.has(item.sourceId));
+      if (!items.length || items.some(item => !item.name.trim() || item.name.length > 255 ||
+          !item.category.trim() || item.category.length > 100)) {
+        this.itemError = 'Select reviewed items and provide valid names (up to 255) and categories (up to 100 characters).';
+        return;
+      }
+      if (!window.confirm(`Create or reuse ${items.length} reviewed main inventory item(s), categories and approved matches? New items start with zero stock. Existing same-name/category/unit items retain their supplier. No stock will be transferred.`)) return;
+      const request = { idempotencyKey: crypto.randomUUID(), items: items.map(item => ({ ...item })) };
+      try { sessionStorage.setItem(this.itemCreationStorageKey(this.outletId), JSON.stringify(request)); }
+      catch {
+        this.itemError = 'Cannot save creation recovery information. No creation was sent.';
+        return;
+      }
+      this.pendingItemCreation = request;
+    }
+    this.itemBusy = 'create';
+    this.itemRetryAllowed = false;
+    this.itemError = '';
+    this.api.createItems(this.outletId, this.pendingItemCreation)
+      .pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+        next: result => this.finishItemCreation(`${result.items.filter(item => item.created).length} main item(s) created; ${result.items.filter(item => !item.created).length} reused. Categories and matches saved. No stock transferred.`),
+        error: error => {
+          this.itemBusy = null;
+          this.itemError = `${this.errorMessage(error, 'Creation outcome is unknown.')} Check creation status before retrying the identical saved request.`;
+          if (error instanceof HttpErrorResponse && ([400, 401, 403].includes(error.status) ||
+              (error.status === 409 && error.error?.code === 'ITEM_REVIEW_REQUIRED'))) {
+            if (this.clearPendingItemCreation()) this.itemError = this.errorMessage(error, 'Item creation was rejected.');
+          }
+        }
+      });
+  }
+
+  checkItemCreationStatus(): void {
+    if (!this.outletId || !this.pendingItemCreation || this.itemBusy) return;
+    this.itemBusy = 'status';
+    this.itemError = '';
+    this.api.itemCreationStatus(this.outletId, this.pendingItemCreation.idempotencyKey)
+      .pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+        next: () => this.finishItemCreation('Item creation was already completed. No duplicates were created.'),
+        error: error => {
+          this.itemBusy = null;
+          if (error instanceof HttpErrorResponse && error.status === 404) {
+            this.itemRetryAllowed = true;
+            this.itemError = 'Creation is not recorded yet. Retry only the identical saved request.';
+          } else this.itemError = this.errorMessage(error, 'Cannot check creation status. Do not retry yet.');
+        }
+      });
+  }
+
+  private finishItemCreation(message: string): void {
+    this.itemBusy = null;
+    if (!this.clearPendingItemCreation()) return;
+    this.itemProposals = [];
+    this.approvedItemIds.clear();
+    this.itemSuccess = message;
+    this.loadStock();
+    this.loadMainMatches();
+  }
+
+  private clearPendingItemCreation(): boolean {
+    try {
+      sessionStorage.removeItem(this.itemCreationStorageKey(this.outletId!));
+      this.pendingItemCreation = null;
+      this.itemRetryAllowed = false;
+      return true;
+    } catch {
+      this.itemRecoveryBlocked = true;
+      this.itemError = 'Cannot clear the saved creation request. Check status before creating more items.';
+      return false;
+    }
+  }
+
+  private restorePendingItemCreation(outletId: string): void {
+    try {
+      const saved = sessionStorage.getItem(this.itemCreationStorageKey(outletId));
+      if (!saved) return;
+      const value: unknown = JSON.parse(saved);
+      if (!this.isSavedItemCreation(value)) throw new Error('Invalid saved item creation');
+      this.pendingItemCreation = value;
+      this.itemError = 'A previous item creation needs a status check before creating more items.';
+    } catch {
+      this.itemRecoveryBlocked = true;
+      this.itemError = 'Cannot read saved item creation recovery information. Resolve it before creating items.';
+    }
+  }
+
+  private isSavedItemCreation(value: unknown): value is HyperpureItemCreationRequest {
+    return typeof value === 'object' && value !== null &&
+      'idempotencyKey' in value && typeof value.idempotencyKey === 'string' &&
+      'items' in value && Array.isArray(value.items) && value.items.length > 0 && value.items.length <= 200 &&
+      value.items.every((item: unknown) => typeof item === 'object' && item !== null &&
+        ['sourceId', 'sourceName', 'unit', 'name', 'category', 'supplier', 'reason']
+          .every(key => key in item && typeof Reflect.get(item, key) === 'string'));
+  }
+
+  private itemCreationStorageKey(outletId: string): string { return `hyperpure.pendingItemCreation.${outletId}`; }
+
+  loadMainMatches(): void {
+    if (!this.outletId || this.matchBusy || this.bulkTransferPreparing) return;
+    this.matchesRequest?.unsubscribe();
+    this.mainMatches = null;
+    this.matchTargets = {};
+    this.matchesLoading = true;
+    this.matchError = '';
+    this.matchesRequest = this.api.mainMatches(this.outletId)
+      .pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+        next: result => {
+          this.mainMatches = result.items;
+          this.matchTargets = Object.fromEntries(result.items.map(item => [item.sourceId, item.approvedTargetId || '']));
+          this.matchesLoading = false;
+        },
+        error: error => {
+          this.matchesLoading = false;
+          this.matchError = this.errorMessage(error, 'Unable to load main inventory matches.');
+        }
+      });
+  }
+
+  get filteredMainMatches(): HyperpureMainMatchItem[] {
+    const ids = new Set(this.filteredStock.map(item => item.id));
+    return (this.mainMatches ?? []).filter(item => ids.has(item.sourceId));
+  }
+
+  matchOptions(item: HyperpureMainMatchItem) {
+    return this.stock?.mainInventoryOptions.filter(option => option.unit === item.unit) ?? [];
+  }
+
+  saveMainMatch(item: HyperpureMainMatchItem, clear = false): void {
+    if (!this.outletId || this.matchBusy || this.matchesLoading || this.bulkTransferBusy) return;
+    const target = this.matchOptions(item).find(option => option.id === this.matchTargets[item.sourceId]);
+    if (!clear && !target) {
+      this.matchError = 'Choose a main inventory item with the same stock unit.';
+      return;
+    }
+    if (!window.confirm(clear ? `Forget the approved match for ${item.name}? No stock will change.`
+      : `Remember ${item.name} as ${target!.name} (${item.unit})? Check ingredient, variety and quality. No stock will be transferred.`)) return;
+    this.matchBusy = true;
+    this.matchError = '';
+    this.matchSuccess = '';
+    const request = clear ? this.api.clearMainMatch(this.outletId, item.sourceId)
+      : this.api.saveMainMatch(this.outletId, item.sourceId, target!.id);
+    request.pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+      next: () => {
+        this.matchBusy = false;
+        this.matchSuccess = clear ? 'Match forgotten. Stock is unchanged.' : 'Match approved and remembered. Stock is unchanged.';
+        this.loadMainMatches();
+      },
+      error: error => {
+        this.matchBusy = false;
+        this.mainMatches = null;
+        this.matchError = `${this.errorMessage(error, 'Match update failed or its outcome is unknown.')} Reload matches to check the saved selection before retrying. No stock was transferred.`;
+      }
+    });
+  }
+
+  private approvedMatchTarget(item: HyperpureStockItem): string {
+    const match = this.mainMatches?.find(value => value.sourceId === item.id && value.name === item.name && value.unit === item.unit);
+    if (!match?.approvedTargetId) return '';
+    return this.compatibleTargets(item).some(target => target.id === match.approvedTargetId) ? match.approvedTargetId : '';
+  }
+
+  toggleStockLots(item: HyperpureStockItem): void {
+    if (this.expandedStockIds.has(item.id)) this.expandedStockIds.delete(item.id);
+    else this.expandedStockIds.add(item.id);
+  }
+
+  lotsFor(item: HyperpureStockItem) {
+    return item.batches.filter(batch => this.lotFilter === 'all' || batch.remainingQuantity > 0)
+      .sort((left, right) => (right.receivedDate || '').localeCompare(left.receivedDate || '')
+        || left.id.localeCompare(right.id));
+  }
+
+  get selectedTransferLot() {
+    return this.stock?.items.find(item => item.id === this.transferSource?.id)?.batches.find(lot => lot.id === this.transferLotId);
+  }
+
+  get transferAvailable(): number {
+    const source = this.stock?.items.find(item => item.id === this.transferSource?.id);
+    return this.transferLotId ? this.selectedTransferLot?.remainingQuantity ?? 0 : source?.currentStock ?? 0;
+  }
+
+  useFullTransferQuantity(): void {
     if (this.pendingTransfer || this.recoveryBlocked || this.transferBusy || this.bulkTransferBusy) return;
+    if (this.transferAvailable <= 0) {
+      this.transferError = 'No stock is available for this selection. Refresh inventory and select an available lot.';
+      return;
+    }
+    this.transferQuantity = this.transferAvailable;
+  }
+
+  chooseTransfer(item: HyperpureStockItem, lotId = ''): void {
+    if (this.pendingTransfer || this.recoveryBlocked || this.transferBusy || this.bulkTransferBusy) return;
+    if (lotId && !item.batches.some(lot => lot.id === lotId && lot.remainingQuantity > 0)) {
+      this.transferError = 'The selected lot is unavailable. Refresh inventory before transferring.';
+      return;
+    }
     this.transferSource = item;
-    this.transferTarget = '';
+    this.transferLotId = lotId;
+    this.transferTarget = this.approvedMatchTarget(item);
     this.transferQuantity = null;
     this.transferNotes = '';
     this.transferError = '';
@@ -602,18 +866,20 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
     if (!this.outletId || this.transferBusy || this.bulkTransferBusy || this.recoveryBlocked) return;
     if (this.pendingTransfer && !this.transferRetryAllowed) return;
     if (!this.pendingTransfer) {
-      const source = this.transferSource;
+      const source = this.stock?.items.find(item => item.id === this.transferSource?.id);
       const target = this.stock?.mainInventoryOptions.find(option => option.id === this.transferTarget);
       const quantity = this.transferQuantity;
       if (!source || !target || target.unit !== source.unit || quantity === null ||
-          !Number.isFinite(quantity) || quantity <= 0 || quantity > source.currentStock) {
-        this.transferError = 'Choose a compatible main inventory item and a quantity within available stock.';
+          !Number.isFinite(quantity) || quantity <= 0 || quantity > this.transferAvailable) {
+        this.transferError = 'Choose a compatible main inventory item and a quantity within available stock for the selected lot or FIFO.';
         return;
       }
-      if (!window.confirm(`Transfer ${quantity} ${source.unit} of ${source.name} to ${target.name} in main inventory?`)) return;
+      const allocation = this.transferLotId ? `lot ${this.selectedTransferLot?.batchNumber || this.transferLotId}` : 'available lots using FIFO';
+      if (!window.confirm(`Transfer ${quantity} ${source.unit} of ${source.name} from ${allocation} to ${target.name} in main inventory?`)) return;
       const request: HyperpureTransferRequest = {
         idempotencyKey: crypto.randomUUID(), sourceInventoryId: source.id,
-        targetInventoryId: target.id, quantity, ...(this.transferNotes.trim() ? { notes: this.transferNotes.trim() } : {})
+        targetInventoryId: target.id, quantity, ...(this.transferNotes.trim() ? { notes: this.transferNotes.trim() } : {}),
+        ...(this.transferLotId ? { sourceBatchId: this.transferLotId } : {})
       };
       try {
         sessionStorage.setItem(this.transferStorageKey(this.outletId), JSON.stringify(request));
@@ -671,6 +937,7 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
     if (row) { row.status = 'completed'; row.message = message; this.selectedStockIds.delete(row.id); }
     this.transferSource = null;
     this.transferQuantity = null;
+    this.transferLotId = '';
     this.transferTarget = '';
     this.transferNotes = '';
     this.transferSuccess = message;
@@ -704,11 +971,17 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
           ('notes' in value && typeof value.notes !== 'string')) {
         throw new Error('Invalid saved transfer');
       }
+      if ('sourceBatchId' in value && (typeof value.sourceBatchId !== 'string' ||
+          !value.sourceBatchId.trim() || value.sourceBatchId.length > 200)) {
+        throw new Error('Invalid saved source lot');
+      }
       const notes = 'notes' in value && typeof value.notes === 'string' ? value.notes : undefined;
+      const sourceBatchId = 'sourceBatchId' in value && typeof value.sourceBatchId === 'string' ? value.sourceBatchId : undefined;
       this.pendingTransfer = {
         idempotencyKey: value.idempotencyKey, sourceInventoryId: value.sourceInventoryId,
         targetInventoryId: value.targetInventoryId, quantity: value.quantity,
-        ...(notes !== undefined ? { notes } : {})
+        ...(notes !== undefined ? { notes } : {}),
+        ...(sourceBatchId !== undefined ? { sourceBatchId } : {})
       };
       this.transferError = 'A previous transfer needs a status check before another transfer can be made.';
     } catch {
@@ -810,8 +1083,55 @@ export class HyperpurePurchaseParserComponent implements OnInit, OnDestroy {
 
   prepareBulkTransfers(): void {
     if (this.bulkTransferBusy || this.transferBusy || this.pendingTransfer || this.recoveryBlocked) return;
-    this.bulkTransferRows = (this.stock?.items ?? []).filter(item => this.selectedStockIds.has(item.id)).map(item => ({
-      id: item.id, name: item.name, source: item, targetId: '', quantity: null, status: 'not attempted', message: ''
+    this.buildBulkTransferReview((this.stock?.items ?? []).filter(item => this.selectedStockIds.has(item.id)));
+  }
+
+  prepareMatchedTransfers(): void {
+    if (!this.outletId || this.bulkTransferBusy || this.transferBusy || this.pendingTransfer ||
+        this.recoveryBlocked || this.matchBusy || this.mergeBusy || this.pendingMerge) return;
+    this.stockRequest?.unsubscribe();
+    this.matchesRequest?.unsubscribe();
+    this.stockLoading = false;
+    this.matchesLoading = false;
+    this.bulkTransferBusy = true;
+    this.bulkTransferPreparing = true;
+    this.bulkTransferRows = [];
+    this.bulkTransferSummary = '';
+    this.transferError = '';
+    this.transferSuccess = '';
+    this.activeTab = 'transfers';
+    forkJoin({ stock: this.api.stock(this.outletId), matches: this.api.mainMatches(this.outletId) })
+      .pipe(takeUntil(this.outletChange$), takeUntil(this.destroy$)).subscribe({
+        next: ({ stock, matches }) => {
+          this.stock = stock;
+          this.stockError = '';
+          this.matchError = '';
+          this.matchSuccess = '';
+          this.mainMatches = matches.items;
+          this.matchTargets = Object.fromEntries(matches.items.map(item => [item.sourceId, item.approvedTargetId || '']));
+          this.retainSelection(this.selectedStockIds, stock.items.map(item => item.id));
+          this.bulkTransferBusy = false;
+          this.bulkTransferPreparing = false;
+          const available = stock.items.filter(item => item.currentStock > 0);
+          const matched = available.filter(item => this.approvedMatchTarget(item));
+          this.buildBulkTransferReview(matched, true);
+          const excluded = available.length - matched.length;
+          this.bulkTransferSummary = `${matched.length} approved matched item(s) prepared with full available quantities. ${excluded} available item(s) excluded because they have no valid approved match. Search and selection filters do not limit this action.`;
+          if (!matched.length) this.transferError = 'No available items have a valid approved main inventory match. Review and approve matches in Hyperpure Inventory first. No transfers were sent.';
+        },
+        error: error => {
+          this.bulkTransferBusy = false;
+          this.bulkTransferPreparing = false;
+          this.transferError = this.errorMessage(error, 'Unable to refresh stock and approved matches. No transfer review was prepared and no stock was moved.');
+        }
+      });
+  }
+
+  private buildBulkTransferReview(items: HyperpureStockItem[], fullQuantity = false): void {
+    this.bulkTransferSummary = '';
+    this.bulkTransferRows = items.map(item => ({
+      id: item.id, name: item.name, source: item, targetId: this.approvedMatchTarget(item),
+      quantity: fullQuantity ? item.currentStock : null, status: 'not attempted', message: ''
     }));
     if (!this.bulkTransferRows.length) return;
     this.activeTab = 'transfers';

@@ -18,7 +18,7 @@ describe('HyperpurePurchaseService', () => {
 
   it('pins stock and recoverable transfers to the selected outlet', () => {
     const request: HyperpureTransferRequest = {
-      idempotencyKey: 'key-1', sourceInventoryId: 'source', targetInventoryId: 'target', quantity: 2
+      idempotencyKey: 'key-1', sourceInventoryId: 'source', targetInventoryId: 'target', quantity: 2, sourceBatchId: 'selected-lot'
     };
     service.stock('outlet-1').subscribe();
     const stock = http.expectOne(`${environment.apiUrl}/inventory/hyperpure/stock`);
@@ -36,6 +36,42 @@ describe('HyperpurePurchaseService', () => {
     const status = http.expectOne(`${environment.apiUrl}/inventory/hyperpure/transfers/key-1`);
     expect(status.request.headers.get('X-Outlet-Id')).toBe('outlet-1');
     status.flush({});
+  });
+
+  it('scopes AI preview and recoverable item creation requests to the selected outlet', () => {
+    const url = `${environment.apiUrl}/inventory/hyperpure`;
+    service.itemProposals('one', ['source']).subscribe();
+    const preview = http.expectOne(`${url}/item-proposals`);
+    expect(preview.request.headers.get('X-Outlet-Id')).toBe('one');
+    expect(preview.request.body).toEqual({ sourceIds: ['source'] });
+    preview.flush({ items: [] });
+    service.createItems('one', { idempotencyKey: 'key', items: [] }).subscribe();
+    const create = http.expectOne(`${url}/item-creations`);
+    expect(create.request.headers.get('X-Outlet-Id')).toBe('one');
+    create.flush({ id: 'creation', items: [] });
+    service.itemCreationStatus('one', 'key').subscribe();
+    const status = http.expectOne(`${url}/item-creations/key`);
+    expect(status.request.headers.get('X-Outlet-Id')).toBe('one');
+    status.flush({ id: 'creation', items: [] });
+  });
+
+  it('loads, approves and forgets outlet-scoped matches without calling transfer endpoints', () => {
+    const url = `${environment.apiUrl}/inventory/hyperpure/main-matches`;
+    service.mainMatches('one').subscribe();
+    const analysis = http.expectOne(url);
+    expect(analysis.request.headers.get('X-Outlet-Id')).toBe('one');
+    analysis.flush({ items: [] });
+    service.saveMainMatch('one', 'source', 'target').subscribe();
+    const save = http.expectOne(`${url}/source`);
+    expect(save.request.method).toBe('PUT');
+    expect(save.request.body).toEqual({ targetId: 'target' });
+    expect(save.request.headers.get('X-Outlet-Id')).toBe('one');
+    save.flush(null, { status: 204, statusText: 'No Content' });
+    service.clearMainMatch('one', 'source').subscribe();
+    const clear = http.expectOne(`${url}/source`);
+    expect(clear.request.method).toBe('DELETE');
+    expect(clear.request.headers.get('X-Outlet-Id')).toBe('one');
+    clear.flush(null, { status: 204, statusText: 'No Content' });
   });
 
   it('sends the purchase version and outlet when deleting a challan', () => {

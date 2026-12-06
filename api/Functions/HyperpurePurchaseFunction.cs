@@ -113,6 +113,83 @@ public sealed class HyperpurePurchaseFunction(
         Execute(req, async (outlet, _) => await Json(req, HttpStatusCode.OK,
             await purchases.StockAsync(outlet, ct), ct), ct);
 
+    [Function("PreviewHyperpureMainItems")]
+    [OpenApiOperation("PreviewHyperpureMainItems", tags: new[] { "Inventory" }, Summary = "Use configured OpenAI to propose simplified names and categories. No inventory changes.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiRequestBody("application/json", typeof(HyperpureItemPreviewRequest), Required = true)]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(HyperpureItemPreviewResponse))]
+    public Task<HttpResponseData> PreviewMainItems(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "inventory/hyperpure/item-proposals")] HttpRequestData req,
+        CancellationToken ct) =>
+        Execute(req, async (outlet, _) => await Json(req, HttpStatusCode.OK,
+            await purchases.PreviewItemsAsync(await ReadJson<HyperpureItemPreviewRequest>(req, 20000, ct), outlet, ct), ct), ct);
+
+    [Function("CreateHyperpureMainItems")]
+    [OpenApiOperation("CreateHyperpureMainItems", tags: new[] { "Inventory" }, Summary = "Approve zero-stock main items, categories and source matches atomically. Never transfers stock.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiRequestBody("application/json", typeof(HyperpureItemCreationRequest), Required = true)]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(HyperpureItemCreationResponse))]
+    public Task<HttpResponseData> CreateMainItems(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "inventory/hyperpure/item-creations")] HttpRequestData req,
+        CancellationToken ct) =>
+        Execute(req, async (outlet, user) => await Json(req, HttpStatusCode.OK,
+            await purchases.CreateItemsAsync(await ReadJson<HyperpureItemCreationRequest>(req, 500000, ct), outlet, user, ct), ct), ct);
+
+    [Function("GetHyperpureMainItemCreation")]
+    [OpenApiOperation("GetHyperpureMainItemCreation", tags: new[] { "Inventory" }, Summary = "Recover an approved item creation using its saved key.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiParameter("key", In = ParameterLocation.Path, Required = true, Type = typeof(string))]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(HyperpureItemCreationResponse))]
+    public Task<HttpResponseData> GetMainItemCreation(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "inventory/hyperpure/item-creations/{key}")] HttpRequestData req,
+        string key, CancellationToken ct) =>
+        Execute(req, async (outlet, _) =>
+        {
+            var result = await purchases.GetItemCreationAsync(key, outlet, ct);
+            return result == null ? await Json(req, HttpStatusCode.NotFound, new { error = "Item creation not recorded." }, ct)
+                : await Json(req, HttpStatusCode.OK, result, ct);
+        }, ct);
+
+    [Function("GetHyperpureMainMatches")]
+    [OpenApiOperation("GetHyperpureMainMatches", tags: new[] { "Inventory" }, Summary = "Local main inventory suggestions and valid approved matches; no stock changes.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(HyperpureMainMatchResponse))]
+    public Task<HttpResponseData> MainMatches(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "inventory/hyperpure/main-matches")] HttpRequestData req,
+        CancellationToken ct) =>
+        Execute(req, async (outlet, _) => await Json(req, HttpStatusCode.OK,
+            await purchases.MainMatchesAsync(outlet, ct), ct), ct);
+
+    [Function("SaveHyperpureMainMatch")]
+    [OpenApiOperation("SaveHyperpureMainMatch", tags: new[] { "Inventory" }, Summary = "Remember one explicitly approved main inventory match without transferring stock.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiParameter("sourceId", In = ParameterLocation.Path, Required = true, Type = typeof(string))]
+    [OpenApiRequestBody("application/json", typeof(UpdateHyperpureMainMatchRequest), Required = true)]
+    [OpenApiResponseWithoutBody(HttpStatusCode.NoContent)]
+    public Task<HttpResponseData> SaveMainMatch(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "put", Route = "inventory/hyperpure/main-matches/{sourceId}")] HttpRequestData req,
+        string sourceId, CancellationToken ct) =>
+        Execute(req, async (outlet, user) =>
+        {
+            var input = await ReadJson<UpdateHyperpureMainMatchRequest>(req, 1000, ct);
+            await purchases.SaveMainMatchAsync(sourceId, input.TargetId, outlet, user, ct);
+            return req.CreateResponse(HttpStatusCode.NoContent);
+        }, ct);
+
+    [Function("ClearHyperpureMainMatch")]
+    [OpenApiOperation("ClearHyperpureMainMatch", tags: new[] { "Inventory" }, Summary = "Forget an approved main inventory match without changing stock.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiParameter("sourceId", In = ParameterLocation.Path, Required = true, Type = typeof(string))]
+    [OpenApiResponseWithoutBody(HttpStatusCode.NoContent)]
+    public Task<HttpResponseData> ClearMainMatch(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "delete", Route = "inventory/hyperpure/main-matches/{sourceId}")] HttpRequestData req,
+        string sourceId, CancellationToken ct) =>
+        Execute(req, async (outlet, _) =>
+        {
+            await purchases.ClearMainMatchAsync(sourceId, outlet, ct);
+            return req.CreateResponse(HttpStatusCode.NoContent);
+        }, ct);
+
     [Function("AnalyzeHyperpureMerges")]
     [OpenApiOperation("AnalyzeHyperpureMerges", tags: new[] { "Inventory" }, Summary = "Locally suggest similar inventory names without changing stock.")]
     [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
@@ -150,7 +227,7 @@ public sealed class HyperpurePurchaseFunction(
         }, ct);
 
     [Function("TransferHyperpureStock")]
-    [OpenApiOperation("TransferHyperpureStock", tags: new[] { "Inventory" }, Summary = "Idempotent atomic same-unit transfer from supplier to main stock.")]
+    [OpenApiOperation("TransferHyperpureStock", tags: new[] { "Inventory" }, Summary = "Idempotent atomic same-unit transfer from one selected supplier lot, or FIFO when sourceBatchId is omitted.")]
     [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
     [OpenApiRequestBody("application/json", typeof(CreateHyperpureTransferRequest), Required = true)]
     [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(HyperpureTransferResponse))]
@@ -230,6 +307,10 @@ public sealed class HyperpurePurchaseFunction(
         {
             return await Json(req, HttpStatusCode.NotFound, new { error = "Import or inventory item not found for this outlet." }, ct);
         }
+        catch (HyperpureItemReviewException ex)
+        {
+            return await Json(req, HttpStatusCode.Conflict, new { error = ex.Message, code = "ITEM_REVIEW_REQUIRED" }, ct);
+        }
         catch (HyperpureConflictException ex)
         {
             return await Json(req, HttpStatusCode.Conflict, new { error = ex.Message }, ct);
@@ -237,6 +318,20 @@ public sealed class HyperpurePurchaseFunction(
         catch (HyperpureUnavailableException ex)
         {
             return await Json(req, HttpStatusCode.ServiceUnavailable, new { error = ex.Message }, ct);
+        }
+        catch (RecipeStudioException ex)
+        {
+            logger.LogWarning("Hyperpure inventory AI failed with status {StatusCode}.", ex.StatusCode);
+            return await Json(req, (HttpStatusCode)ex.StatusCode, new { error = ex.Message }, ct);
+        }
+        catch (HttpRequestException)
+        {
+            logger.LogWarning("Hyperpure inventory AI provider connection failed.");
+            return await Json(req, HttpStatusCode.BadGateway, new { error = "Unable to reach inventory AI. No items were created." }, ct);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return await Json(req, HttpStatusCode.GatewayTimeout, new { error = "Inventory AI timed out. No items were created." }, ct);
         }
         catch (MongoException)
         {

@@ -38,6 +38,54 @@ public sealed record HyperpureDocument(
 /// <summary>An available, outlet-scoped inventory mapping target.</summary>
 public sealed record HyperpureInventoryOption(string Id, string Name, string Unit);
 
+/// <summary>Selected Hyperpure items to analyze, without changing stock.</summary>
+public sealed record HyperpureItemPreviewRequest(List<string> SourceIds);
+/// <summary>An editable AI naming/category proposal; supplier is derived from the original label.</summary>
+public sealed record HyperpureItemProposal(string SourceId, string SourceName, string Unit,
+    string Name, string Category, string Supplier, string Reason);
+/// <summary>AI proposals that require explicit approval before main items are created.</summary>
+public sealed record HyperpureItemPreviewResponse(List<HyperpureItemProposal> Items);
+/// <summary>Reviewed item definitions. Identical retries use the same key.</summary>
+public sealed record HyperpureItemCreationRequest(string IdempotencyKey, List<HyperpureItemProposal> Items);
+/// <summary>Created or reused zero-stock main item and its approved source match.</summary>
+public sealed record HyperpureCreatedItem(string SourceId, string TargetId, string Name,
+    string Category, string Supplier, bool Created);
+/// <summary>Durable, outlet-scoped item creation result. No stock is transferred.</summary>
+public sealed record HyperpureItemCreationResponse(string Id, List<HyperpureCreatedItem> Items);
+public sealed class HyperpureItemCreationAudit
+{
+    [BsonId] public string Id { get; set; } = "";
+    public string OutletId { get; set; } = "";
+    public string RequestHash { get; set; } = "";
+    public HyperpureItemCreationRequest Request { get; set; } = null!;
+    public HyperpureItemCreationResponse Result { get; set; } = null!;
+    public string ApprovedBy { get; set; } = "";
+    public DateTimeOffset ApprovedAt { get; set; }
+}
+
+/// <summary>A same-unit main inventory candidate requiring human review.</summary>
+public sealed record HyperpureMainMatchCandidate(string TargetId, string Name, string Reason);
+/// <summary>Suggestions and a previously approved, still-valid main inventory match.</summary>
+public sealed record HyperpureMainMatchItem(string SourceId, string Name, string Unit,
+    string? ApprovedTargetId, List<HyperpureMainMatchCandidate> Candidates);
+/// <summary>Outlet-scoped local matching analysis; no stock is changed.</summary>
+public sealed record HyperpureMainMatchResponse(List<HyperpureMainMatchItem> Items);
+/// <summary>Explicit approval of one main inventory target.</summary>
+public sealed record UpdateHyperpureMainMatchRequest(string TargetId);
+
+public sealed class HyperpureMainMatch
+{
+    [BsonId] public string Id { get; set; } = "";
+    public string OutletId { get; set; } = "";
+    public string SourceId { get; set; } = "";
+    public string TargetId { get; set; } = "";
+    public string SourceName { get; set; } = "";
+    public string TargetName { get; set; } = "";
+    public string Unit { get; set; } = "";
+    public string ApprovedBy { get; set; } = "";
+    public DateTimeOffset ApprovedAt { get; set; }
+}
+
 /// <summary>An outlet inventory snapshot shown during merge review.</summary>
 public sealed record HyperpureMergeCandidate(string Id, string Name, string Unit,
     decimal CurrentStock, decimal TotalValue);
@@ -97,12 +145,14 @@ public sealed record HyperpureStockResponse(List<HyperpureStockItem> Items, List
 /// <summary>Supplier stock valued at tax-inclusive batch costs.</summary>
 public sealed record HyperpureStockItem(string Id, string Name, string Unit, decimal CurrentStock,
     decimal CostPerUnit, decimal TotalValue, List<HyperpureStockBatch> Batches);
-/// <summary>A supplier stock batch.</summary>
+/// <summary>A supplier lot, including depleted stock. ReceivedDate is its recorded stock-in date (yyyy-MM-dd).</summary>
 public sealed record HyperpureStockBatch(string Id, string? BatchNumber, decimal RemainingQuantity,
-    decimal CostPerUnit, DateTimeOffset? ExpiryDate);
-/// <summary>Transfer quantity in matching source and target units. Persist the key before sending.</summary>
+    decimal CostPerUnit, DateTimeOffset? ExpiryDate, decimal InitialQuantity, string ReceivedDate,
+    string? ReferenceNumber);
+/// <summary>Transfer matching units from one optional source lot, or FIFO when omitted. Persist the complete request before sending.</summary>
 public sealed record CreateHyperpureTransferRequest(string IdempotencyKey, string SourceInventoryId,
-    string TargetInventoryId, decimal Quantity, string? Notes = null);
+    string TargetInventoryId, decimal Quantity, string? Notes = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SourceBatchId = null);
 /// <summary>A committed atomic transfer; identical retries return this original audit.</summary>
 public sealed record HyperpureTransferResponse(string Id, string IdempotencyKey, string OutletId,
     string SourceInventoryId, string TargetInventoryId, decimal Quantity, string Unit, decimal TotalCost,

@@ -15,6 +15,12 @@ public interface IHyperpurePurchaseService
     Task<HyperpurePreviewResponse> ConfirmAsync(string id, string outletId, string userId, ConfirmHyperpurePurchaseRequest request, CancellationToken ct);
     Task DeleteAsync(string id, string outletId, string userId, DateTimeOffset confirmedAt, CancellationToken ct);
     Task<HyperpureStockResponse> StockAsync(string outletId, CancellationToken ct);
+    Task<HyperpureMainMatchResponse> MainMatchesAsync(string outletId, CancellationToken ct);
+    Task SaveMainMatchAsync(string sourceId, string targetId, string outletId, string userId, CancellationToken ct);
+    Task ClearMainMatchAsync(string sourceId, string outletId, CancellationToken ct);
+    Task<HyperpureItemPreviewResponse> PreviewItemsAsync(HyperpureItemPreviewRequest request, string outletId, CancellationToken ct);
+    Task<HyperpureItemCreationResponse> CreateItemsAsync(HyperpureItemCreationRequest request, string outletId, string userId, CancellationToken ct);
+    Task<HyperpureItemCreationResponse?> GetItemCreationAsync(string key, string outletId, CancellationToken ct);
     Task<HyperpureTransferResponse> TransferAsync(CreateHyperpureTransferRequest request, string outletId, string userId, CancellationToken ct);
     Task<HyperpureTransferResponse?> GetTransferAsync(string key, string outletId, CancellationToken ct);
     Task<HyperpureTransferHistoryResponse> TransferHistoryAsync(string outletId, int page, int pageSize, CancellationToken ct);
@@ -40,10 +46,15 @@ public sealed partial class HyperpurePurchaseService : IHyperpurePurchaseService
     private readonly IMongoCollection<HyperpureMapping> _mappings;
     private readonly IMongoCollection<HyperpureTransfer> _transfers;
     private readonly IMongoCollection<HyperpureMergeAudit> _merges;
+    private readonly IMongoCollection<HyperpureMainMatch> _mainMatches;
+    private readonly IMongoCollection<InventoryCategory> _mainCategories;
+    private readonly IMongoCollection<HyperpureItemCreationAudit> _itemCreations;
+    private readonly IAiInventoryNaming? _naming;
 
-    public HyperpurePurchaseService(IMongoDatabase database, IMongoClient client)
+    public HyperpurePurchaseService(IMongoDatabase database, IMongoClient client, IAiInventoryNaming? naming = null)
     {
         _client = client;
+        _naming = naming;
         _imports = database.GetCollection<HyperpurePurchaseImport>("HyperpurePurchaseImports");
         _inventory = database.GetCollection<Inventory>("HyperpureInventory");
         _transactions = database.GetCollection<InventoryTransaction>("HyperpureInventoryTransactions");
@@ -52,6 +63,9 @@ public sealed partial class HyperpurePurchaseService : IHyperpurePurchaseService
         _mappings = database.GetCollection<HyperpureMapping>("HyperpureMappings");
         _transfers = database.GetCollection<HyperpureTransfer>("HyperpureTransfers");
         _merges = database.GetCollection<HyperpureMergeAudit>("HyperpureMerges");
+        _mainMatches = database.GetCollection<HyperpureMainMatch>("HyperpureMainMatches");
+        _mainCategories = database.GetCollection<InventoryCategory>("InventoryCategories");
+        _itemCreations = database.GetCollection<HyperpureItemCreationAudit>("HyperpureItemCreations");
         _ingredients = database.GetCollection<Ingredient>("Ingredients");
         _claims = database.GetCollection<BsonDocument>("HyperpurePurchaseClaims");
     }

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Globalization;
 using Cafe.Api.Models;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -25,9 +26,10 @@ public sealed partial class HyperpurePurchaseService
         var targets = await _mainInventory.Find(i => i.OutletId == outletId && i.IsActive)
             .Project(i => new HyperpureInventoryOption(i.Id!, i.IngredientName, i.Unit)).ToListAsync(ct);
         return new(items.Select(i => new HyperpureStockItem(i.Id!, i.IngredientName, i.Unit,
-            i.CurrentStock, i.CostPerUnit, i.TotalValue, i.Batches.Where(b => b.RemainingQuantity > 0)
+            i.CurrentStock, i.CostPerUnit, i.TotalValue, i.Batches
                 .Select(b => new HyperpureStockBatch(b.Id, b.BatchNumber, b.RemainingQuantity, b.CostPerUnit,
-                    b.ExpiryDate.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(b.ExpiryDate.Value, DateTimeKind.Utc)) : null))
+                    b.ExpiryDate.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(b.ExpiryDate.Value, DateTimeKind.Utc)) : null,
+                    b.InitialQuantity, b.ReceivedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), b.ReferenceNumber))
                 .ToList())).ToList(), targets);
     }
 
@@ -54,6 +56,8 @@ public sealed partial class HyperpurePurchaseService
             !ObjectId.TryParse(request.TargetInventoryId, out _) ||
             request.Quantity is <= 0 or > 1_000_000_000 || request.Notes?.Length > 2000)
             throw new ArgumentException("Choose valid inventory IDs, a positive quantity and notes up to 2000 characters.");
+        if (request.SourceBatchId != null && (string.IsNullOrWhiteSpace(request.SourceBatchId) || request.SourceBatchId.Length > 200))
+            throw new ArgumentException("Choose a valid source lot ID up to 200 characters, or omit it for FIFO.");
         var requestHash = Hash(JsonSerializer.SerializeToUtf8Bytes(request));
         using var session = await _client.StartSessionAsync(cancellationToken: ct);
         try
@@ -76,7 +80,7 @@ public sealed partial class HyperpurePurchaseService
                 var now = MongoService.GetIstNow();
                 var sourceBefore = source.CurrentStock;
                 var targetBefore = target.CurrentStock;
-                var allocations = HyperpureTransferPolicy.Apply(source, target, request.Quantity, id, now);
+                var allocations = HyperpureTransferPolicy.Apply(source, target, request.Quantity, id, now, request.SourceBatchId);
                 var total = allocations.Sum(l => l.TotalCost);
                 var receipt = new HyperpureTransferResponse(id, request.IdempotencyKey, outletId,
                     source.Id!, target.Id!, request.Quantity, source.Unit, total, userId,
@@ -135,18 +139,29 @@ public sealed partial class HyperpurePurchaseService
 public static class HyperpureTransferPolicy
 {
     public static List<HyperpureTransferLine> Apply(Inventory source, Inventory target, decimal quantity,
-        string reference, DateTime now)
+        string reference, DateTime now, string? sourceBatchId = null)
     {
         if (quantity <= 0 || source.OutletId != target.OutletId || !source.IsActive || !target.IsActive ||
             string.IsNullOrWhiteSpace(source.Unit) || source.Unit != target.Unit)
             throw new ArgumentException("Transfer requires active stock in the same outlet with exactly matching units. No conversion is inferred.");
         Check(source, false);
-        Check(target, true);
         if (source.CurrentStock < quantity)
             throw new HyperpureConflictException("Insufficient Hyperpure stock.");
+        if (sourceBatchId != null)
+        {
+            if (string.IsNullOrWhiteSpace(sourceBatchId))
+                throw new ArgumentException("Choose a source lot ID or omit it for FIFO.");
+            var selected = source.Batches.Where(b => b.Id == sourceBatchId).ToList();
+            if (selected.Count != 1)
+                throw new HyperpureConflictException("The selected source lot is missing or ambiguous. Refresh stock before transferring.");
+            if (selected[0].RemainingQuantity < quantity)
+                throw new HyperpureConflictException("Insufficient stock in the selected lot. No other lots will be used.");
+        }
+        Check(target, true);
         var remaining = quantity;
         var result = new List<HyperpureTransferLine>();
-        foreach (var batch in source.Batches.Where(b => b.RemainingQuantity > 0).OrderBy(b => b.ReceivedDate).ThenBy(b => b.Id))
+        foreach (var batch in source.Batches.Where(b => b.RemainingQuantity > 0 && (sourceBatchId == null || b.Id == sourceBatchId))
+            .OrderBy(b => b.ReceivedDate).ThenBy(b => b.Id))
         {
             var amount = Math.Min(batch.RemainingQuantity, remaining);
             var before = Value(batch);
