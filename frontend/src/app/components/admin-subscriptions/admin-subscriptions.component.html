@@ -65,6 +65,74 @@
       <footer class="pagination"><span>Showing {{ firstRow }} – {{ lastRow }} of <b>{{ filteredPlans.length }} plans</b></span><div><button type="button" class="icon-button" aria-label="Previous page" [disabled]="page <= 1" (click)="page = page - 1">‹</button><span class="page-number">{{ page }}</span><button type="button" class="icon-button" aria-label="Next page" [disabled]="page >= pageCount" (click)="page = page + 1">›</button><select aria-label="Plans per page" [(ngModel)]="pageSize" (ngModelChange)="page = 1"><option [ngValue]="10">10 / page</option><option [ngValue]="20">20 / page</option><option [ngValue]="50">50 / page</option></select></div></footer>
       <p class="metric-note">Revenue is confirmed subscription payments this IST calendar month. Subscribers counts active or paused paid customers per plan.</p>
 
+      <section class="panel subscriber-journeys" aria-labelledby="subscriber-journeys-heading">
+        <header class="panel-heading"><h2 id="subscriber-journeys-heading">Active Subscribers Journey</h2><button type="button" class="secondary" [disabled]="loadingSubscribers" (click)="loadSubscribers()">Refresh Subscribers</button></header>
+        <p class="metric-note">Active and paused paid subscribers in the selected outlet. Delivery totals use staff confirmations, not elapsed days.</p>
+        <form class="subscriber-filters" (ngSubmit)="filterSubscribers()">
+          <label class="search-field"><svg class="icon"><use href="#sp-search"/></svg><input type="search" aria-label="Search subscribers" placeholder="Customer, phone or plan..." maxlength="100" [(ngModel)]="subscriberSearch" name="subscriberSearch"></label>
+          <select aria-label="Filter subscriber status" [(ngModel)]="subscriberStatus" name="subscriberStatus"><option value="">Active and paused</option><option value="active">Active</option><option value="paused">Paused</option></select>
+          <button type="submit" class="secondary" [disabled]="loadingSubscribers">Search</button>
+        </form>
+        <p *ngIf="loadingSubscribers" role="status">Loading subscribers...</p>
+        <p *ngIf="subscribersError" class="notice error" role="alert">{{ subscribersError }} <button type="button" class="text-button" (click)="loadSubscribers()">Retry</button></p>
+        <ng-container *ngIf="subscribers as data">
+          <div class="table-wrap subscriber-table"><table>
+            <caption class="sr-only">Subscriber journey summaries for the selected outlet</caption>
+            <thead><tr><th>Subscriber / Plan</th><th>Status</th><th>Delivered</th><th>Feedback / Rating</th><th>Changes</th><th>Journey</th></tr></thead>
+            <tbody>
+              <tr *ngFor="let subscriber of data.subscribers">
+                <td><strong>{{ subscriber.customerName || 'Customer' }}</strong><small>{{ subscriber.customerPhone }}</small><small>{{ subscriber.planName }}</small><small>#{{ subscriber.subscriptionId.slice(-6) }}</small></td>
+                <td><span class="subscriber-status" [class.paused]="subscriber.status === 'paused'">{{ subscriber.status }}</span></td>
+                <td>{{ subscriber.deliveredCount }} / {{ subscriber.scheduledCount }} baskets</td>
+                <td>{{ subscriber.feedbackCount }} feedback<small>{{ subscriber.averageMealRating == null ? 'NA' : (subscriber.averageMealRating | number:'1.0-2') + '/5 average' }}</small></td>
+                <td><small>{{ subscriber.rescheduleCount }} timing changes · {{ subscriber.pausesUsed }} pauses</small><small>{{ subscriber.swapsUsed }} swaps · {{ subscriber.nextWeekChangedDays }} next-week changed days</small></td>
+                <td><button type="button" class="secondary" [attr.aria-label]="'View journey for ' + (subscriber.customerName || subscriber.planName)" (click)="viewJourney(subscriber)">View Journey</button></td>
+              </tr>
+              <tr *ngIf="!data.subscribers.length"><td colspan="6" class="empty">No current subscribers match these filters.</td></tr>
+            </tbody>
+          </table></div>
+          <footer class="pagination"><span>{{ data.total }} subscribers · Page {{ subscriberPage }} of {{ subscriberPageCount }}</span><div><button type="button" class="secondary" aria-label="Previous subscriber page" [disabled]="subscriberPage <= 1 || loadingSubscribers" (click)="changeSubscriberPage(-1)">Previous</button><button type="button" class="secondary" aria-label="Next subscriber page" [disabled]="subscriberPage >= subscriberPageCount || loadingSubscribers" (click)="changeSubscriberPage(1)">Next</button></div></footer>
+        </ng-container>
+
+        <section *ngIf="selectedSubscriberId" class="journey-detail" aria-labelledby="journey-heading">
+          <header class="panel-heading"><h3 id="journey-heading" #journeyHeading tabindex="-1">{{ journey?.summary?.customerName || 'Subscriber' }} Journey</h3><div class="journey-actions"><button type="button" class="secondary" [disabled]="loadingJourney" (click)="refreshJourney()">Refresh Journey</button><button type="button" class="secondary" (click)="closeJourney()">Close</button></div></header>
+          <p *ngIf="loadingJourney" role="status">Loading subscriber journey...</p>
+          <p *ngIf="journeyError" class="notice error" role="alert">{{ journeyError }} <button type="button" class="text-button" (click)="refreshJourney()">Retry</button></p>
+          <ng-container *ngIf="journey as details">
+            <p><strong>{{ details.summary.planName }}</strong> · {{ details.summary.status }} · {{ details.summary.customerPhone }}</p>
+            <p class="metric-note">{{ details.startDate }} to {{ formatSubscriptionLastDay(details.endDate) }} · Usual window: {{ details.usualTimeSlot }} (IST)</p>
+            <p class="metric-note">{{ details.address }} · Delivery days: {{ details.deliveryDays.length ? details.deliveryDays.join(', ') : 'Everyday' }}</p>
+            <div class="journey-stats">
+              <article><strong>{{ details.summary.deliveredCount }} / {{ details.summary.scheduledCount }}</strong><span>Confirmed baskets</span></article>
+              <article><strong>{{ details.summary.feedbackCount }}</strong><span>Meal feedback</span></article>
+              <article><strong>{{ details.summary.averageMealRating == null ? 'NA' : (details.summary.averageMealRating | number:'1.0-2') + '/5' }}</strong><span>Average meal rating</span></article>
+              <article><strong>{{ details.summary.rescheduleCount }}</strong><span>Applied timing changes</span></article>
+            </div>
+            <div class="journey-meta-grid">
+              <article><h4>Pauses</h4><p>{{ details.summary.pausesUsed }} used · {{ details.pausesRemaining }} remaining · {{ details.totalDaysPaused }} days consumed</p><p *ngIf="details.pauseEndsAt">Currently paused until {{ details.pauseEndsAt | date:'dd MMM yyyy, h:mm a':'+0530' }} IST</p><ul><li *ngFor="let started of details.pauseStarts">Started {{ started | date:'dd MMM yyyy, h:mm a':'+0530' }} IST</li></ul><p *ngIf="!details.pauseStarts.length" class="metric-note">{{ details.summary.pausesUsed ? 'Legacy pause start was not recorded.' : 'No pauses recorded.' }}</p></article>
+              <article><h4>Swaps &amp; Weekly Ratings</h4><p>{{ details.summary.swapsUsed }} weekly swaps used · {{ details.summary.nextWeekChangedDays }} next-week changed days</p><ul><li *ngFor="let week of details.swapWeeks">Swap used in week starting {{ week }}</li><li *ngFor="let rating of details.weeklyRatings">Week starting {{ rating.weekStart }}: {{ rating.rating == null ? 'NA' : rating.rating + '/5' }}</li></ul><p *ngIf="!details.weeklyRatings.length" class="metric-note">No weekly ratings recorded.</p></article>
+            </div>
+            <nav class="journey-tabs" aria-label="Subscriber journey views"><button type="button" class="secondary" [class.selected]="journeyTab === 'all'" [attr.aria-pressed]="journeyTab === 'all'" (click)="journeyTab = 'all'">All Meals</button><button type="button" class="secondary" [class.selected]="journeyTab === 'delivered'" [attr.aria-pressed]="journeyTab === 'delivered'" (click)="journeyTab = 'delivered'">Delivered &amp; Feedback</button><button type="button" class="secondary" [class.selected]="journeyTab === 'changes'" [attr.aria-pressed]="journeyTab === 'changes'" (click)="journeyTab = 'changes'">Changes &amp; Pauses</button><button type="button" class="secondary" [class.selected]="journeyTab === 'next-week'" [attr.aria-pressed]="journeyTab === 'next-week'" (click)="journeyTab = 'next-week'">Next Week</button></nav>
+            <div class="table-wrap journey-table"><table>
+              <caption class="sr-only">Meals, delivery confirmations, feedback and changes in this subscriber journey</caption>
+              <thead><tr><th>Date (IST)</th><th>Meal Basket</th><th>Delivery Window</th><th>Delivery</th><th>Feedback</th><th>Changes</th></tr></thead>
+              <tbody><tr *ngFor="let day of journeyDays">
+                <td>{{ day.date }}<small *ngIf="day.date === details.today">Today</small></td><td>{{ basketLabel(day.items) || 'No meal basket' }}</td><td>{{ day.timeSlot }}</td>
+                <td>{{ day.deliveredAt ? 'Confirmed' : day.paused ? 'Skipped during pause' : details.summary.status === 'paused' ? 'Planned (subscription paused)' : day.date < details.today ? 'Not confirmed' : 'Scheduled' }}<small *ngIf="day.deliveredAt">{{ day.deliveredAt | date:'dd MMM, h:mm a':'+0530' }} IST</small></td>
+                <td>{{ day.rating == null ? 'NA' : day.rating + '/5' }}<small>{{ day.feedbackTags.join(', ') }}</small><p *ngIf="day.feedback">{{ day.feedback }}</p></td>
+                <td>
+                  <details *ngIf="day.deliveryTimeChanges.length"><summary>{{ day.deliveryTimeChanges.length }} timing change(s)</summary><ul><li *ngFor="let change of day.deliveryTimeChanges">{{ change.previousTimeSlot }} → {{ change.timeSlot }}<small>{{ change.changedAt | date:'dd MMM, h:mm a':'+0530' }} IST · Applied</small></li></ul></details>
+                  <details *ngIf="day.basketChanges.length"><summary>{{ day.basketChanges.length }} basket change(s)</summary><ul><li *ngFor="let change of day.basketChanges"><strong>{{ change.kind === 'swap' ? 'Swap' : 'Customization' }}</strong><small>{{ change.changedAt | date:'dd MMM, h:mm a':'+0530' }} IST</small>{{ basketLabel(change.previousItems) }} → {{ basketLabel(change.items) }}</li></ul></details>
+                  <span *ngIf="day.legacyBasketChange">Earlier modified basket; original action not recorded.</span>
+                  <span *ngIf="!day.deliveryTimeChanges.length && !day.basketChanges.length && !day.legacyBasketChange">No recorded changes</span>
+                </td>
+              </tr><tr *ngIf="!journeyDays.length"><td colspan="6" class="empty">No meals in this journey view.</td></tr></tbody>
+            </table></div>
+            <p class="metric-note">Timing changes apply immediately; there is no pending approval queue. Explicit swap/customization details are recorded going forward. Older modified baskets and swap-week usage remain visible without inventing missing action timestamps.</p>
+          </ng-container>
+        </section>
+      </section>
+
       <section class="panel meal-deliveries">
         <header class="panel-heading"><h2>Today's Meal Deliveries (IST)</h2><button type="button" class="secondary" [disabled]="loadingDeliveries || confirmingDeliveryId !== null" (click)="loadMealDeliveries()">Refresh</button></header>
         <p class="metric-note">Confirm only after the customer's complete basket has been delivered. This updates their meal history and nutrition progress.</p>

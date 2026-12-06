@@ -71,6 +71,29 @@ h2 small { font-size: 12px; }
 .panel { padding: 16px; border-radius: 12px; border: 1px solid var(--border); background: linear-gradient(130deg, #fff, #fafbff); box-shadow: 0 2px 5px #2b237b0d; min-width: 0; }
 .panel > h2, .panel-heading { margin-bottom: 13px; }
 .meal-deliveries { margin-top: 20px; }
+.subscriber-journeys { margin-top: 20px; }
+.subscriber-journeys > .panel-heading, .subscriber-journeys .pagination { flex-wrap: wrap; gap: 8px; }
+.subscriber-filters, .journey-actions, .journey-tabs { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+.subscriber-filters .search-field { flex: 1 1 180px; }
+.subscriber-table table { min-width: 720px; }
+.subscriber-status { display: inline-block; border-radius: 14px; padding: 4px 9px; background: #e5f9eb; color: #15713a; text-transform: capitalize; }
+.subscriber-status.paused { background: #fff2d9; color: #895c08; }
+.journey-detail { margin-top: 18px; padding-top: 18px; border-top: 2px solid var(--border); }
+.journey-detail .panel-heading { flex-wrap: wrap; }
+.journey-detail h3 { margin: 0; }
+.journey-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 15px 0; }
+.journey-stats article, .journey-meta-grid article { padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: #f6f4ff; min-width: 0; overflow-wrap: anywhere; }
+.journey-stats strong, .journey-stats span { display: block; }
+.journey-stats strong { font-size: 18px; margin-bottom: 5px; }
+.journey-stats span { color: var(--muted); font-size: 11px; }
+.journey-meta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.journey-meta-grid h4 { margin-bottom: 8px; }
+.journey-detail ul { padding-left: 17px; margin: 8px 0; }
+.journey-detail li { margin-bottom: 6px; }
+.journey-tabs .selected { border-color: #9f70ff; background: #eee5ff; }
+.journey-table table { min-width: 820px; table-layout: fixed; }
+.journey-table td { vertical-align: top; overflow-wrap: anywhere; }
+.journey-table summary { cursor: pointer; color: var(--purple); margin-bottom: 5px; }
 .meal-delivery-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 0; border-top: 1px solid var(--border); margin-top: 10px; }
 .meal-delivery-row > div { min-width: 0; flex: 1 1 240px; overflow-wrap: anywhere; }
 .meal-delivery-row p, .meal-delivery-row li { font-size: 12px; margin-top: 4px; }

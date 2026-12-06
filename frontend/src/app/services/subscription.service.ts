@@ -183,6 +183,67 @@ export interface SubscriptionMealDelivery {
   meal: SubscriptionMealDay;
 }
 
+export interface SubscriptionJourneySummary {
+  subscriptionId: string;
+  customerName: string | null;
+  customerPhone: string | null;
+  planName: string;
+  status: CustomerSubscription['status'];
+  deliveredCount: number;
+  scheduledCount: number;
+  feedbackCount: number;
+  averageMealRating?: number | null;
+  rescheduleCount: number;
+  pausesUsed: number;
+  swapsUsed: number;
+  nextWeekChangedDays: number;
+}
+
+export interface SubscriptionJourneyPage {
+  subscribers: SubscriptionJourneySummary[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface SubscriptionJourneyItem {
+  menuItemId: string;
+  name: string;
+  quantity: number;
+}
+
+export interface SubscriptionJourneyDay {
+  date: string;
+  items: SubscriptionJourneyItem[];
+  timeSlot: string;
+  deliveredAt: string | null;
+  paused: boolean;
+  rating?: number | null;
+  feedbackTags: string[];
+  feedback: string | null;
+  deliveryTimeChanges: { previousTimeSlot: string; timeSlot: string; changedAt: string }[];
+  basketChanges: { kind: string; changedAt: string; previousItems: SubscriptionJourneyItem[]; items: SubscriptionJourneyItem[] }[];
+  legacyBasketChange: boolean;
+}
+
+export interface SubscriptionJourney {
+  summary: SubscriptionJourneySummary;
+  today: string;
+  nextWeekStart: string;
+  startDate: string;
+  endDate: string;
+  usualTimeSlot: string;
+  address: string | null;
+  deliveryDays: string[];
+  days: SubscriptionJourneyDay[];
+  weeklyRatings: { weekStart: string; rating: number }[];
+  swapWeeks: string[];
+  pauseStarts: string[];
+  pauseEndsAt: string | null;
+  totalDaysPaused: number;
+  pausesRemaining: number;
+}
+
 export interface SubscriptionOverview {
   totalSubscriptions: number;
   newSubscriptionsThisMonth: number;
@@ -321,6 +382,17 @@ export class SubscriptionService {
   getMealDeliveries(): Observable<SubscriptionMealDelivery[]> {
     return this.http.get<SubscriptionMealDelivery[]>(`${this.apiUrl}/manage/subscriptions/meals/today`)
       .pipe(catchError(handleServiceError('SubscriptionService.getMealDeliveries')));
+  }
+
+  getSubscriberJourneys(page: number, pageSize: number, search: string, status: string): Observable<SubscriptionJourneyPage> {
+    return this.http.get<SubscriptionJourneyPage>(`${this.apiUrl}/manage/subscriptions/journeys`, {
+      params: { page, pageSize, search, status }
+    }).pipe(catchError(handleServiceError('SubscriptionService.getSubscriberJourneys')));
+  }
+
+  getSubscriberJourney(id: string): Observable<SubscriptionJourney> {
+    return this.http.get<SubscriptionJourney>(`${this.apiUrl}/manage/subscriptions/${id}/journey`)
+      .pipe(catchError(handleServiceError('SubscriptionService.getSubscriberJourney')));
   }
 
   confirmMealDelivery(delivery: SubscriptionMealDelivery): Observable<{ message: string }> {

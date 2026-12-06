@@ -124,6 +124,61 @@ public sealed class SubscriptionMealFunction(IOperationsRepository subscriptions
             return response;
         });
 
+    [Function("GetSubscriptionJourneys")]
+    [OpenApiOperation("GetSubscriptionJourneys", tags: new[] { "Subscriptions" }, Summary = "Page through active and paused paid subscriber journeys in the selected outlet.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiParameter("page", In = ParameterLocation.Query, Required = false, Type = typeof(int))]
+    [OpenApiParameter("pageSize", In = ParameterLocation.Query, Required = false, Type = typeof(int))]
+    [OpenApiParameter("search", In = ParameterLocation.Query, Required = false, Type = typeof(string))]
+    [OpenApiParameter("status", In = ParameterLocation.Query, Required = false, Type = typeof(string))]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(SubscriptionJourneyPage))]
+    public Task<HttpResponseData> Journeys(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "manage/subscriptions/journeys")] HttpRequestData req,
+        CancellationToken cancellationToken) => Respond(req, async () =>
+    {
+        var (allowed, _, _, error) = await AuthorizationHelper.ValidateAdminRole(req, auth);
+        if (!allowed) return error!;
+        var outlet = await Outlet(req);
+        int Number(string key, int fallback, int maximum)
+        {
+            var value = req.Query[key];
+            return value == null ? fallback : int.TryParse(value, out var number) && number >= 1 && number <= maximum
+                ? number : throw SubscriptionMealPolicy.Invalid($"Choose a valid {key} between 1 and {maximum}.");
+        }
+        var page = Number("page", 1, 1_000_000);
+        var pageSize = Number("pageSize", 20, 100);
+        var search = req.Query["search"]?.Trim() ?? string.Empty;
+        var status = req.Query["status"] ?? string.Empty;
+        if (search.Length > 100 || status is not ("" or "active" or "paused"))
+            throw SubscriptionMealPolicy.Invalid("Search up to 100 characters and choose active, paused or all current subscribers.");
+        var result = await subscriptions.GetSubscriptionJourneyPageAsync(outlet, page, pageSize, search, status,
+            MongoService.GetIstNow(), cancellationToken);
+        var response = req.CreateResponse(HttpStatusCode.OK);
+        response.Headers.Add("Cache-Control", "private, no-store");
+        await response.WriteAsJsonAsync(result, cancellationToken);
+        return response;
+    });
+
+    [Function("GetSubscriptionJourney")]
+    [OpenApiOperation("GetSubscriptionJourney", tags: new[] { "Subscriptions" }, Summary = "Read confirmed deliveries, feedback, pauses and recorded meal changes for a paid subscriber.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiParameter("id", In = ParameterLocation.Path, Required = true, Type = typeof(string))]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(SubscriptionJourney))]
+    public Task<HttpResponseData> Journey(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "manage/subscriptions/{id}/journey")] HttpRequestData req,
+        string id, CancellationToken cancellationToken) => Respond(req, async () =>
+    {
+        var (allowed, _, _, error) = await AuthorizationHelper.ValidateAdminRole(req, auth);
+        if (!allowed) return error!;
+        var outlet = await Outlet(req);
+        var journey = await subscriptions.GetSubscriptionJourneyAsync(outlet, id, MongoService.GetIstNow(), cancellationToken)
+            ?? throw new SubscriptionMealException(HttpStatusCode.NotFound, "Subscriber journey not found in this outlet.");
+        var response = req.CreateResponse(HttpStatusCode.OK);
+        response.Headers.Add("Cache-Control", "private, no-store");
+        await response.WriteAsJsonAsync(journey, cancellationToken);
+        return response;
+    });
+
     private Task<HttpResponseData> Handle(HttpRequestData req, string id, bool staff,
         Func<CustomerSubscription, string, Task<HttpResponseData>> action) => Respond(req, async () =>
     {

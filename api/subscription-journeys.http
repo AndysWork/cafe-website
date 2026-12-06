@@ -1,0 +1,24 @@
+@baseUrl = http://localhost:7071/api
+@adminToken = REPLACE_WITH_ADMIN_TOKEN
+@outletId = REPLACE_WITH_SELECTED_OUTLET_ID
+@subscriptionId = REPLACE_WITH_SUBSCRIPTION_ID
+
+### Active and paused paid subscribers in the selected outlet
+GET {{baseUrl}}/manage/subscriptions/journeys?page=1&pageSize=20&search=&status=
+Authorization: Bearer {{adminToken}}
+X-Outlet-Id: {{outletId}}
+
+### Search paused subscribers by customer name, phone or plan
+GET {{baseUrl}}/manage/subscriptions/journeys?page=1&pageSize=20&search=Lunch&status=paused
+Authorization: Bearer {{adminToken}}
+X-Outlet-Id: {{outletId}}
+
+### Full journey with confirmed deliveries, feedback, ratings and recorded changes
+GET {{baseUrl}}/manage/subscriptions/{{subscriptionId}}/journey
+Authorization: Bearer {{adminToken}}
+X-Outlet-Id: {{outletId}}
+
+### Invalid pagination is explicitly rejected
+GET {{baseUrl}}/manage/subscriptions/journeys?page=0&pageSize=20
+Authorization: Bearer {{adminToken}}
+X-Outlet-Id: {{outletId}}

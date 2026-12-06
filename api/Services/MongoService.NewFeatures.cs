@@ -1004,6 +1004,36 @@ public partial class MongoService : IOperationsRepository
         return await RefreshSubscriptionPausesAsync(subscriptions);
     }
 
+    public async Task<SubscriptionJourneyPage> GetSubscriptionJourneyPageAsync(string outletId, int page, int pageSize,
+        string search, string status, DateTime now, CancellationToken cancellationToken = default)
+    {
+        var filters = Builders<CustomerSubscription>.Filter;
+        var filter = filters.Eq(sub => sub.OutletId, outletId) & filters.Eq(sub => sub.PaymentStatus, "paid")
+            & (filters.Eq(sub => sub.Status, "paused") | (filters.Eq(sub => sub.Status, "active") & filters.Gt(sub => sub.EndDate, now)));
+        if (status.Length > 0) filter &= filters.Eq(sub => sub.Status, status);
+        if (search.Length > 0)
+        {
+            var pattern = new BsonRegularExpression(System.Text.RegularExpressions.Regex.Escape(search), "i");
+            filter &= filters.Or(filters.Regex(sub => sub.CustomerName, pattern),
+                filters.Regex(sub => sub.CustomerPhone, pattern), filters.Regex(sub => sub.PlanName, pattern));
+        }
+        var total = await _customerSubscriptions.CountDocumentsAsync(filter, cancellationToken: cancellationToken);
+        var subscribers = await _customerSubscriptions.Find(filter).SortByDescending(sub => sub.CreatedAt).ThenBy(sub => sub.Id)
+            .Skip((page - 1) * pageSize).Limit(pageSize).ToListAsync(cancellationToken);
+        return new(subscribers.Select(sub => SubscriptionJourneyPolicy.Summary(sub, now)).ToList(), total, page, pageSize);
+    }
+
+    public async Task<SubscriptionJourney?> GetSubscriptionJourneyAsync(string outletId, string id, DateTime now,
+        CancellationToken cancellationToken = default)
+    {
+        var filters = Builders<CustomerSubscription>.Filter;
+        var identity = filters.Eq("_id", id);
+        if (ObjectId.TryParse(id, out var objectId)) identity |= filters.Eq("_id", objectId);
+        var sub = await _customerSubscriptions.Find(identity & filters.Eq(s => s.OutletId, outletId)
+            & filters.Eq(s => s.PaymentStatus, "paid")).FirstOrDefaultAsync(cancellationToken);
+        return sub == null ? null : SubscriptionJourneyPolicy.Journey(sub, now);
+    }
+
     public async Task<CustomerSubscription?> GetCustomerSubscriptionByIdAsync(string id)
     {
         if (string.IsNullOrWhiteSpace(id)) return null;

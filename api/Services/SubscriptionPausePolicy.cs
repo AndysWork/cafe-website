@@ -92,7 +92,7 @@ public static class SubscriptionPausePolicy
             SubscriptionTerms.ForExistingSubscription(sub.DurationDays).MaxPauseDays);
     }
 
-    private static DateTime PauseStartedAt(CustomerSubscription sub)
+    public static DateTime PauseStartedAt(CustomerSubscription sub)
     {
         var started = sub.PausedAt ?? sub.UpdatedAt;
         // Old pauses stored IST wall time; new pauses store UTC with an explicit UTC deadline.

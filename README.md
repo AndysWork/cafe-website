@@ -626,6 +626,26 @@ outbox processor and its retry/dead-letter monitoring; the default processing
 interval is 90 seconds. Admins see the effective window in **Today's Meal Deliveries**.
 Request examples are in [subscription-delivery-rescheduling.http](api/subscription-delivery-rescheduling.http).
 
+**Subscription Plans > Active Subscribers Journey** lists active and paused paid
+subscribers for the selected outlet, with server-side search, status filtering and
+pagination. **View Journey** shows staff-confirmed basket totals, meal feedback,
+average meal ratings, weekly ratings, applied delivery timing changes (old/new
+windows and timestamps), pause starts/current deadline/days consumed, weekly swap
+usage and next week's meal baskets. The journey can be filtered to deliveries,
+changes/pauses or next week. These are read-only admin endpoints with outlet access
+checks; no payment internals or customer account records are returned.
+Paused dates are distinguished from deliveries, and missing confirmations or
+ratings are not invented.
+Missing or omitted meal/average ratings display **NA**, rather than an empty or
+`undefined/5` score. Swaps and actual next-week basket changes now save
+timestamped before/after snapshots with the existing revision-checked subscription
+write. Repeated customizations retain earlier records; unchanged baskets do not
+create a customization event. Older swap-week usage and modified baskets remain
+visible, but missing historical action types/timestamps and individual pause
+resume times are not fabricated. Rescheduling remains an immediately applied
+change, not an admin approval request. Examples are in
+[subscription-journeys.http](api/subscription-journeys.http).
+
 Admins/managers confirm today's complete basket under **Subscription Plans >
 Today's Meal Deliveries (IST)**, after delivery. Outlet access and the displayed
 basket revision are checked on the server. Completion and nutrition progress count

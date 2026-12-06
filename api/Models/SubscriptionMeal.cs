@@ -10,6 +10,7 @@ public sealed class SubscriptionMealDay
     public string? DeliveredBy { get; set; }
     public string? DeliveryTimeSlot { get; set; }
     public List<SubscriptionDeliveryTimeChange> DeliveryTimeChanges { get; set; } = new();
+    public List<SubscriptionBasketChange> BasketChanges { get; set; } = new();
     public SubscriptionMealNutrition? Nutrition { get; set; }
     public int? Rating { get; set; }
     public List<string> FeedbackTags { get; set; } = new();
@@ -20,6 +21,10 @@ public sealed record SubscriptionMealNutrition(decimal? Calories, decimal? Prote
     decimal? CarbohydratesGrams, decimal? FatGrams, decimal? FibreGrams);
 
 public sealed record SubscriptionWeekRating(string WeekStart, int Rating);
+
+/// <summary>Records an explicit swap or customization with the previous and resulting basket.</summary>
+public sealed record SubscriptionBasketChange(string Kind, DateTimeOffset ChangedAt,
+    List<SubscriptionItem> PreviousItems, List<SubscriptionItem> Items);
 
 /// <summary>Changes only today's delivery window using the displayed subscription revision.</summary>
 public sealed record RescheduleSubscriptionDeliveryRequest

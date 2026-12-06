@@ -768,6 +768,58 @@ public sealed class SubscriptionPauseTests
         Assert.Equal(HttpStatusCode.Forbidden, (await function.Deliveries(unauthorizedBranch)).StatusCode);
     }
 
+    [Fact]
+    public async Task SubscriberJourneyEndpointsRequireAdminsAndScopeEveryReadToTheAuthorizedOutlet()
+    {
+        var repository = new Mock<IOperationsRepository>();
+        var (_, auth) = CreateFunction(repository);
+        var outlets = new Mock<IOutletRepository>();
+        outlets.Setup(r => r.GetOutletByIdAsync(It.IsAny<string>(), It.IsAny<bool>()))
+            .ReturnsAsync((string id, bool _) => new Outlet { Id = id, IsActive = true });
+        var function = new SubscriptionMealFunction(repository.Object, Mock.Of<ISubscriptionMealService>(), auth,
+            NullLogger<SubscriptionMealFunction>.Instance, Mock.Of<IUserRepository>(), Mock.Of<IStaffRepository>(), outlets.Object);
+        foreach (var role in new[] { "user", "manager", "anonymous" })
+        {
+            var expected = role == "anonymous" ? HttpStatusCode.Unauthorized : HttpStatusCode.Forbidden;
+            Assert.Equal(expected, (await function.Journeys(Request(new { }, auth, role), default)).StatusCode);
+            Assert.Equal(expected, (await function.Journey(Request(new { }, auth, role), "sub", default)).StatusCode);
+        }
+        repository.Verify(r => r.GetSubscriptionJourneyPageAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(),
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
+        repository.Verify(r => r.GetSubscriptionJourneyAsync(It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
+        repository.Setup(r => r.GetSubscriptionJourneyPageAsync("branch", 2, 20, "Lunch", "paused",
+            It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync(new SubscriptionJourneyPage(new(), 0, 2, 20));
+        var request = Request(new { }, auth, "admin");
+        request.Headers.Add("X-Outlet-Id", "branch");
+        request.Query["page"] = "2"; request.Query["search"] = "Lunch"; request.Query["status"] = "paused";
+        var page = await function.Journeys(request, default);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("no-store", Assert.Single(page.Headers.GetValues("Cache-Control")));
+        repository.Verify(r => r.GetSubscriptionJourneyPageAsync("branch", 2, 20, "Lunch", "paused",
+            It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Once);
+        var missing = Request(new { }, auth, "admin");
+        missing.Headers.Add("X-Outlet-Id", "other");
+        Assert.Equal(HttpStatusCode.NotFound, (await function.Journey(missing, "sub", default)).StatusCode);
+        repository.Verify(r => r.GetSubscriptionJourneyAsync("other", "sub", It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Once);
+        var subscriber = Active(MongoService.GetIstNow());
+        subscriber.OutletId = "branch";
+        subscriber.PaymentStatus = "paid";
+        repository.Setup(r => r.GetSubscriptionJourneyAsync("branch", subscriber.Id!, It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SubscriptionJourneyPolicy.Journey(subscriber, MongoService.GetIstNow()));
+        var detail = await function.Journey(request, subscriber.Id!, default);
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        detail.Body.Position = 0;
+        using var payload = await JsonDocument.ParseAsync(detail.Body);
+        Assert.Equal(subscriber.Id, payload.RootElement.GetProperty("summary").GetProperty("subscriptionId").GetString());
+        Assert.False(payload.RootElement.TryGetProperty("userId", out _));
+        Assert.False(payload.RootElement.TryGetProperty("amountPaid", out _));
+        request.Query["page"] = "0";
+        Assert.Equal(HttpStatusCode.BadRequest, (await function.Journeys(request, default)).StatusCode);
+        request.Query["page"] = "1"; request.Query["status"] = "cancelled";
+        Assert.Equal(HttpStatusCode.BadRequest, (await function.Journeys(request, default)).StatusCode);
+    }
+
     private static object PlanAssignmentPayload(bool isPrivate, string[]? assignedUserIds) => new
     {
         name = "Assigned plan", durationDays = 7, price = 700, isPrivate, assignedUserIds,

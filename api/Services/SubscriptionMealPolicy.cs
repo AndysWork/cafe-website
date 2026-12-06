@@ -73,7 +73,10 @@ public static class SubscriptionMealPolicy
         if (original < 0 || replacement == null || day.Items.Any(item => item.MenuItemId == request.ToMenuItemId))
             throw Invalid("Choose a different meal from your purchased basket that is not already scheduled that day.");
         day.Items = day.Items.Select(Copy).ToList();
+        var previous = day.Items.Select(Copy).ToList();
         day.Items[original] = Copy(replacement);
+        day.BasketChanges.Add(new("swap", new DateTimeOffset(IstDateHelper.IstWallTimeToUtc(now)),
+            previous, day.Items.Select(Copy).ToList()));
         SaveDay(sub, day);
         sub.MealSwapWeeks.Add(week);
     }
@@ -95,7 +98,12 @@ public static class SubscriptionMealPolicy
                 throw Invalid("Only next week's scheduled, undelivered meals can be customized; keep the same basket size.");
             var items = selection.MenuItemIds.Select(id => sub.Items.FirstOrDefault(item => item.MenuItemId == id)
                 ?? throw Invalid("Select meals only from your purchased subscription.")).Select(Copy).ToList();
-            replacements.Add(new SubscriptionMealDay { Date = day.Date, Items = items });
+            var changes = new List<SubscriptionBasketChange>(day.BasketChanges);
+            if (!SameBasket(day.Items, items))
+                changes.Add(new("customize", new DateTimeOffset(IstDateHelper.IstWallTimeToUtc(now)),
+                    day.Items.Select(Copy).ToList(), items.Select(Copy).ToList()));
+            replacements.Add(new SubscriptionMealDay { Date = day.Date, Items = items, BasketChanges = changes,
+                DeliveryTimeSlot = day.DeliveryTimeSlot, DeliveryTimeChanges = new(day.DeliveryTimeChanges) });
         }
         Dictionary<string, int> Totals(IEnumerable<SubscriptionMealDay> days) => days.SelectMany(day => day.Items)
             .GroupBy(item => item.MenuItemId).ToDictionary(group => group.Key, group => group.Sum(item => item.DailyQuantity));
@@ -111,4 +119,8 @@ public static class SubscriptionMealPolicy
         sub.MealDays.RemoveAll(existing => existing.Date == day.Date);
         sub.MealDays.Add(day);
     }
+
+    public static bool SameBasket(List<SubscriptionItem> first, List<SubscriptionItem> second) =>
+        first.Select(item => (item.MenuItemId, item.DailyQuantity)).OrderBy(item => item.MenuItemId)
+            .SequenceEqual(second.Select(item => (item.MenuItemId, item.DailyQuantity)).OrderBy(item => item.MenuItemId));
 }

@@ -5,7 +5,9 @@ import { Subscription } from 'rxjs';
 import { distinctUntilChanged, filter } from 'rxjs/operators';
 import {
   CustomerSubscription, getSubscriptionPlanSellingPrice, SUBSCRIPTION_TERMS, SubscriptionItem, SubscriptionMenuSet,
-  SubscriptionOverview, SubscriptionPlan, SubscriptionService, SubscriptionMealDelivery
+  SubscriptionOverview, SubscriptionPlan, SubscriptionService, SubscriptionMealDelivery,
+  SubscriptionJourney, SubscriptionJourneySummary, SubscriptionJourneyPage, SubscriptionJourneyItem,
+  SubscriptionJourneyDay, formatSubscriptionLastDay
 } from '../../services/subscription.service';
 import { MenuItem, MenuService } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
@@ -47,8 +49,13 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
   private outletSub?: Subscription;
   private requests = new Subscription();
   private actions = new Subscription();
+  private subscribersRequest?: Subscription;
+  private journeyRequest?: Subscription;
   @ViewChild('editorHeading') set editorHeading(element: ElementRef<HTMLElement> | undefined) {
     element?.nativeElement.focus({ preventScroll: true });
+  }
+  @ViewChild('journeyHeading') set journeyHeading(element: ElementRef<HTMLElement> | undefined) {
+    element?.nativeElement.focus();
   }
 
   plans: SubscriptionPlan[] = [];
@@ -61,6 +68,18 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
   loadingDeliveries = false;
   deliveryError = '';
   confirmingDeliveryId: string | null = null;
+  subscribers: SubscriptionJourneyPage | null = null;
+  loadingSubscribers = false;
+  subscribersError = '';
+  subscriberSearch = '';
+  subscriberStatus = '';
+  subscriberPage = 1;
+  journey: SubscriptionJourney | null = null;
+  selectedSubscriberId = '';
+  loadingJourney = false;
+  journeyError = '';
+  journeyTab: 'all' | 'delivered' | 'changes' | 'next-week' = 'all';
+  readonly formatSubscriptionLastDay = formatSubscriptionLastDay;
   menuItems: MenuItem[] = [];
   menuSets: SubscriptionMenuSet[] = [];
   users: AdminUserSummary[] = [];
@@ -124,6 +143,8 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
     this.requests.unsubscribe();
     this.actions.unsubscribe();
     this.usersRequest?.unsubscribe();
+    this.subscribersRequest?.unsubscribe();
+    this.journeyRequest?.unsubscribe();
   }
 
   private getEmpty(): PlanForm {
@@ -149,6 +170,9 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
     this.loadOverview();
     this.loadPendingPayments();
     this.loadMealDeliveries();
+    this.closeJourney();
+    this.subscriberPage = 1;
+    this.loadSubscribers();
     this.loadingMenuItems = true;
     this.requests.add(this.menuService.getMenuItems().subscribe({
       next: items => {
@@ -194,12 +218,77 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
       error: () => { this.loadingDeliveries = false; this.deliveryError = 'Meal deliveries could not be loaded. Please retry.'; this.uiStore.error(this.deliveryError); }
     }));
   }
+
+  loadSubscribers(): void {
+    this.subscribersRequest?.unsubscribe();
+    this.subscribers = null;
+    this.loadingSubscribers = true;
+    this.subscribersError = '';
+    this.subscribersRequest = this.subscriptionService.getSubscriberJourneys(
+      this.subscriberPage, 20, this.subscriberSearch.trim(), this.subscriberStatus).subscribe({
+      next: subscribers => { this.subscribers = subscribers; this.loadingSubscribers = false; },
+      error: error => {
+        this.loadingSubscribers = false;
+        this.subscribersError = error?.error?.error || 'Subscriber journeys could not be loaded. Please retry.';
+        this.uiStore.error(this.subscribersError);
+      }
+    });
+  }
+
+  filterSubscribers(): void { this.subscriberPage = 1; this.closeJourney(); this.loadSubscribers(); }
+  get subscriberPageCount(): number { return Math.max(1, Math.ceil((this.subscribers?.total || 0) / 20)); }
+  changeSubscriberPage(delta: number): void {
+    this.subscriberPage += delta;
+    this.closeJourney();
+    this.loadSubscribers();
+  }
+  viewJourney(subscriber: SubscriptionJourneySummary): void {
+    this.closeJourney();
+    this.selectedSubscriberId = subscriber.subscriptionId;
+    this.refreshJourney();
+  }
+  refreshJourney(): void {
+    if (!this.selectedSubscriberId) return;
+    this.journeyRequest?.unsubscribe();
+    this.journey = null;
+    this.journeyError = '';
+    this.loadingJourney = true;
+    this.journeyRequest = this.subscriptionService.getSubscriberJourney(this.selectedSubscriberId).subscribe({
+      next: journey => { this.journey = journey; this.loadingJourney = false; },
+      error: error => {
+        this.loadingJourney = false;
+        this.journeyError = error?.error?.error || 'This subscriber journey is unavailable. Please retry.';
+        this.uiStore.error(this.journeyError);
+      }
+    });
+  }
+  closeJourney(): void {
+    this.journeyRequest?.unsubscribe();
+    this.journey = null;
+    this.selectedSubscriberId = '';
+    this.loadingJourney = false;
+    this.journeyError = '';
+    this.journeyTab = 'all';
+  }
+  basketLabel(items: SubscriptionJourneyItem[]): string { return items.map(item => `${item.name} × ${item.quantity}`).join(', '); }
+  get journeyDays(): SubscriptionJourneyDay[] {
+    const journey = this.journey;
+    if (!journey) return [];
+    const nextWeekEnd = new Date(`${journey.nextWeekStart}T00:00:00Z`);
+    nextWeekEnd.setUTCDate(nextWeekEnd.getUTCDate() + 7);
+    return journey.days.filter(day => this.journeyTab === 'all' || (this.journeyTab === 'delivered' && !!day.deliveredAt)
+      || (this.journeyTab === 'changes' && (day.paused || day.legacyBasketChange || day.basketChanges.length > 0 || day.deliveryTimeChanges.length > 0))
+      || (this.journeyTab === 'next-week' && day.date >= journey.nextWeekStart && day.date < nextWeekEnd.toISOString().slice(0, 10)));
+  }
   confirmMealDelivery(delivery: SubscriptionMealDelivery): void {
     if (this.confirmingDeliveryId || delivery.meal.deliveredAtUtc || delivery.status !== 'active') return;
     if (!confirm(`Confirm delivery of ${delivery.customerName || 'this customer'}'s meal basket? This updates their meal and nutrition progress.`)) return;
     this.confirmingDeliveryId = delivery.subscriptionId;
     this.actions.add(this.subscriptionService.confirmMealDelivery(delivery).subscribe({
-      next: response => { this.confirmingDeliveryId = null; this.uiStore.success(response.message); this.loadMealDeliveries(); },
+      next: response => {
+        this.confirmingDeliveryId = null; this.uiStore.success(response.message); this.loadMealDeliveries(); this.loadSubscribers();
+        if (this.selectedSubscriberId === delivery.subscriptionId) this.refreshJourney();
+      },
       error: error => {
         this.confirmingDeliveryId = null;
         this.uiStore.error(error?.error?.error || 'Failed to confirm meal delivery');
@@ -217,6 +306,7 @@ export class AdminSubscriptionsComponent implements OnInit, OnDestroy {
         this.uiStore.success(response.message);
         this.loadPendingPayments();
         this.loadOverview();
+        this.loadSubscribers();
       },
       error: () => { this.confirmingPaymentId = null; this.uiStore.error('Failed to confirm subscription payment'); }
     }));
