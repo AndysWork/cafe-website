@@ -735,6 +735,23 @@ public sealed class SubscriptionPauseTests
         Assert.Equal(HttpStatusCode.Unauthorized, (await function.Get(Request(new { }, auth, "anonymous"), "sub")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await function.Get(Request(new { }, auth, userId: "other"), "sub")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await function.Swap(Request(new { }, auth, userId: "other"), "sub")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await function.RescheduleDelivery(Request(new { }, auth, "anonymous"), "sub", default)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await function.RescheduleDelivery(Request(new { }, auth, userId: "other"), "sub", default)).StatusCode);
+        meals.Verify(m => m.RescheduleDelivery(It.IsAny<CustomerSubscription>(),
+            It.IsAny<RescheduleSubscriptionDeliveryRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await function.RescheduleDelivery(Request(new { date = "2026-12-01", timeSlot = "", revision = -1 }, auth), "sub", default)).StatusCode);
+        meals.Setup(m => m.RescheduleDelivery(It.IsAny<CustomerSubscription>(),
+            It.IsAny<RescheduleSubscriptionDeliveryRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SubscriptionMealDashboard("2026-12-01", "2026-11-30", "2026-12-07", 1, new(), null, 3));
+        Assert.Equal(HttpStatusCode.OK, (await function.RescheduleDelivery(
+            Request(new { date = "2026-12-01", timeSlot = "7:30 PM - 9:00 PM (Dinner)", revision = 2 }, auth), "sub", default)).StatusCode);
+        meals.Verify(m => m.RescheduleDelivery(It.Is<CustomerSubscription>(s => s.UserId == UserId),
+            It.Is<RescheduleSubscriptionDeliveryRequest>(r => r.Date == "2026-12-01"
+                && r.TimeSlot == "7:30 PM - 9:00 PM (Dinner)" && r.Revision == 2),
+            It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal(HttpStatusCode.Forbidden, (await function.Confirm(Request(new { date = "2026-12-01" }, auth), "sub")).StatusCode);
         var wrongOutlet = Request(new { date = "2026-12-01" }, auth, "admin");
         wrongOutlet.Headers.Add("X-Outlet-Id", "other");

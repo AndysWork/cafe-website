@@ -6,6 +6,9 @@ using Cafe.Api.Services;
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Azure.Functions.Worker.Http;
 using Microsoft.Extensions.Logging;
+using Microsoft.Azure.WebJobs.Extensions.OpenApi.Core.Attributes;
+using Microsoft.Azure.WebJobs.Extensions.OpenApi.Core.Enums;
+using Microsoft.OpenApi.Models;
 
 namespace Cafe.Api.Functions;
 
@@ -27,6 +30,29 @@ public sealed class SubscriptionMealFunction(IOperationsRepository subscriptions
             if (error != null) return error;
             await meals.Swap(sub, request);
             return await Dashboard(req, sub);
+        });
+
+    [Function("RescheduleSubscriptionDelivery")]
+    [OpenApiOperation("RescheduleSubscriptionDelivery", tags: new[] { "Subscriptions" },
+        Summary = "Change today's delivery to another future configured IST window before the current window's two-hour cutoff.")]
+    [OpenApiSecurity("bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
+    [OpenApiParameter("id", In = ParameterLocation.Path, Required = true, Type = typeof(string))]
+    [OpenApiRequestBody("application/json", typeof(RescheduleSubscriptionDeliveryRequest), Required = true)]
+    [OpenApiResponseWithBody(HttpStatusCode.OK, "application/json", typeof(SubscriptionMealDashboard))]
+    [OpenApiResponseWithBody(HttpStatusCode.BadRequest, "application/json", typeof(object), Description = "Ineligible day, cutoff or delivery window.")]
+    [OpenApiResponseWithBody(HttpStatusCode.Conflict, "application/json", typeof(object), Description = "Subscription revision changed; refresh before retrying.")]
+    public Task<HttpResponseData> RescheduleDelivery(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "subscriptions/{id}/meals/reschedule-delivery")]
+        HttpRequestData req, string id, CancellationToken cancellationToken) =>
+        Handle(req, id, false, async (sub, _) =>
+        {
+            var (request, error) = await ValidationHelper.ValidateBody<RescheduleSubscriptionDeliveryRequest>(req);
+            if (error != null) return error;
+            var dashboard = await meals.RescheduleDelivery(sub, request, cancellationToken);
+            var response = req.CreateResponse(HttpStatusCode.OK);
+            response.Headers.Add("Cache-Control", "private, no-store");
+            await response.WriteAsJsonAsync(dashboard, cancellationToken);
+            return response;
         });
 
     [Function("CustomizeSubscriptionWeek")]
@@ -90,7 +116,7 @@ public sealed class SubscriptionMealFunction(IOperationsRepository subscriptions
             {
                 var day = SubscriptionMealPolicy.Schedule(sub).FirstOrDefault(day => day.Date == SubscriptionMealPolicy.DateKey(today));
                 if (day != null) result.Add(new(sub.Id!, sub.PlanName, sub.CustomerName, sub.CustomerPhone,
-                    sub.DeliveryAddress, sub.DeliveryTimeSlot, sub.Status, sub.Revision, day));
+                    sub.DeliveryAddress, SubscriptionDeliveryPolicy.EffectiveTimeSlot(sub, day), sub.Status, sub.Revision, day));
             }
             var response = req.CreateResponse(HttpStatusCode.OK);
             response.Headers.Add("Cache-Control", "private, no-store");

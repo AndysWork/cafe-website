@@ -96,6 +96,8 @@ public interface IOperationsRepository
     Task<CustomerSubscription?> GetCustomerSubscriptionByIdAsync(string id);
     Task<List<CustomerSubscription>> GetSubscriptionDeliveryCandidatesAsync(string outletId, DateTime date);
     Task<bool> UpdateCustomerSubscriptionAsync(string id, CustomerSubscription sub);
+    Task<CustomerSubscription> RescheduleSubscriptionDeliveryAsync(CustomerSubscription sub,
+        RescheduleSubscriptionDeliveryRequest request, CancellationToken cancellationToken = default);
     Task<int> ResumeDueSubscriptionPausesAsync(DateTime now);
     Task<SubscriptionOverviewResponse> GetSubscriptionOverviewAsync(string outletId);
     Task<List<SubscriptionMenuSet>> GetSubscriptionMenuSetsAsync(string outletId);

@@ -41,6 +41,11 @@ button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3p
 .meal-date { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; font-size: 12px; }
 .meal-date > span { color: #53687a; font-size: 11px; }
 .meal-date .delivered { color: #117824; }
+.delivery-window { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+.delivery-window strong { overflow-wrap: anywhere; }
+.delivery-window .lime-button { margin-top: 0; }
+.delivery-window + .hint { margin-bottom: 12px; }
+.delivery-reschedule-panel select { width: 100%; }
 .meal-card-body { display: grid; grid-template-columns: minmax(0, 1fr) 205px; gap: 20px; }
 .meal-basket { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .meal-item { display: flex; align-items: center; gap: 16px; min-width: 0; }

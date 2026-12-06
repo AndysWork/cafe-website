@@ -302,6 +302,14 @@ public class OutboxProcessorFunction
                     throw new InvalidOperationException("Order status email delivery failed.");
                 break;
 
+            case "SubscriptionDeliveryEmailAdmin":
+                var deliveryEmail = JsonSerializer.Deserialize<SubscriptionDeliveryEmailPayload>(message.Payload)
+                    ?? throw new InvalidOperationException("Subscription delivery email payload is missing.");
+                if (!await _email.SendMessageEmailAsync(
+                    deliveryEmail.Email, deliveryEmail.Username, deliveryEmail.Subject, deliveryEmail.Content))
+                    throw new InvalidOperationException("Subscription delivery email failed.");
+                break;
+
             case "StatusUpdateNotification":
                 var statusNotif = JsonSerializer.Deserialize<StatusUpdateNotificationPayload>(message.Payload);
                 if (statusNotif != null)

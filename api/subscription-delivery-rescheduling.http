@@ -1,0 +1,30 @@
+@baseUrl = http://localhost:7071/api
+@token = REPLACE_WITH_CUSTOMER_TOKEN
+@subscriptionId = REPLACE_WITH_OWN_SUBSCRIPTION_ID
+@today = 2026-12-06
+
+### Read today's current window, cutoff, alternatives and revision
+GET {{baseUrl}}/subscriptions/{{subscriptionId}}/meals
+Authorization: Bearer {{token}}
+
+### Change only today's window; use the date, available slot and revision from the dashboard
+POST {{baseUrl}}/subscriptions/{{subscriptionId}}/meals/reschedule-delivery
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "date": "{{today}}",
+  "timeSlot": "7:30 PM - 9:00 PM (Dinner)",
+  "revision": 0
+}
+
+### Invalid future day is rejected, even if it has a meal
+POST {{baseUrl}}/subscriptions/{{subscriptionId}}/meals/reschedule-delivery
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "date": "2099-01-01",
+  "timeSlot": "7:30 PM - 9:00 PM (Dinner)",
+  "revision": 0
+}

@@ -14,6 +14,8 @@ public interface ISubscriptionMealService
     Task Confirm(CustomerSubscription sub, ConfirmSubscriptionMealRequest request, string staffId);
     Task Feedback(CustomerSubscription sub, SubscriptionMealFeedbackRequest request);
     Task RateWeek(CustomerSubscription sub, RateSubscriptionWeekRequest request);
+    Task<SubscriptionMealDashboard> RescheduleDelivery(CustomerSubscription sub,
+        RescheduleSubscriptionDeliveryRequest request, CancellationToken cancellationToken = default);
 }
 
 public sealed class SubscriptionMealService(IOperationsRepository subscriptions, IPricingRepository pricing) : ISubscriptionMealService
@@ -28,8 +30,13 @@ public sealed class SubscriptionMealService(IOperationsRepository subscriptions,
         var week = DateKey(WeekStart(now));
         return new(DateKey(now), week, DateKey(WeekStart(now).AddDays(7)),
             sub.MealSwapWeeks.Contains(week) ? 0 : 1, meals,
-            sub.WeekRatings.FirstOrDefault(rating => rating.WeekStart == week)?.Rating, sub.Revision);
+            sub.WeekRatings.FirstOrDefault(rating => rating.WeekStart == week)?.Rating, sub.Revision,
+            SubscriptionDeliveryPolicy.Availability(sub, now));
     }
+
+    public async Task<SubscriptionMealDashboard> RescheduleDelivery(CustomerSubscription sub,
+        RescheduleSubscriptionDeliveryRequest request, CancellationToken cancellationToken = default) =>
+        await Dashboard(await subscriptions.RescheduleSubscriptionDeliveryAsync(sub, request, cancellationToken));
 
     private static SubscriptionMealNutrition Nutrition(CustomerSubscription sub, SubscriptionMealDay day, List<MenuItemRecipe> recipes)
     {

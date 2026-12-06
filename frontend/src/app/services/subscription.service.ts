@@ -142,6 +142,8 @@ export interface SubscriptionMealDay {
   date: string;
   items: SubscriptionItem[];
   deliveredAtUtc?: string | null;
+  deliveryTimeSlot?: string | null;
+  deliveryTimeChanges?: { previousTimeSlot: string; timeSlot: string; changedAt: string }[];
   nutrition?: SubscriptionMealNutrition | null;
   rating?: number | null;
   feedbackTags: string[];
@@ -156,6 +158,17 @@ export interface SubscriptionMealDashboard {
   meals: SubscriptionMealDay[];
   weeklyRating: number | null;
   revision: number;
+  deliveryRescheduling?: {
+    currentTimeSlot: string | null;
+    cutoffAt: string | null;
+    availableSlots: SubscriptionDeliverySlot[];
+    unavailableReason: string | null;
+  };
+}
+
+export interface SubscriptionDeliverySlot {
+  timeSlot: string;
+  startsAt: string;
 }
 
 export interface SubscriptionMealDelivery {
@@ -282,6 +295,12 @@ export class SubscriptionService {
   swapMeal(id: string, date: string, fromMenuItemId: string, toMenuItemId: string): Observable<SubscriptionMealDashboard> {
     return this.http.post<SubscriptionMealDashboard>(`${this.apiUrl}/subscriptions/${id}/meals/swap`, { date, fromMenuItemId, toMenuItemId })
       .pipe(catchError(handleServiceError('SubscriptionService.swapMeal')));
+  }
+
+  rescheduleDelivery(id: string, date: string, timeSlot: string, revision: number): Observable<SubscriptionMealDashboard> {
+    return this.http.post<SubscriptionMealDashboard>(`${this.apiUrl}/subscriptions/${id}/meals/reschedule-delivery`,
+      { date, timeSlot, revision })
+      .pipe(catchError(handleServiceError('SubscriptionService.rescheduleDelivery')));
   }
 
   customizeWeek(id: string, days: { date: string; menuItemIds: string[] }[]): Observable<SubscriptionMealDashboard> {

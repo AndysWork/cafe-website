@@ -28,12 +28,13 @@ describe('My subscription dashboard', () => {
         { date: '2026-12-10', items: [mealB], feedbackTags: [] }
       ]
     };
-    api = jasmine.createSpyObj<SubscriptionService>('SubscriptionService', ['getMealDashboard', 'swapMeal', 'customizeWeek', 'saveMealFeedback', 'rateWeek']);
+    api = jasmine.createSpyObj<SubscriptionService>('SubscriptionService', ['getMealDashboard', 'swapMeal', 'customizeWeek', 'saveMealFeedback', 'rateWeek', 'rescheduleDelivery']);
     api.getMealDashboard.and.returnValue(of(dashboard));
     api.swapMeal.and.returnValue(of({ ...dashboard, swapsRemaining: 0 }));
     api.customizeWeek.and.returnValue(of(dashboard));
     api.saveMealFeedback.and.returnValue(of(dashboard));
     api.rateWeek.and.returnValue(of({ ...dashboard, weeklyRating: 4 }));
+    api.rescheduleDelivery.and.returnValue(of(dashboard));
     ui = jasmine.createSpyObj<UIStore>('UIStore', ['success', 'error']);
     await TestBed.configureTestingModule({
       imports: [MySubscriptionDashboardComponent],
@@ -142,7 +143,93 @@ describe('My subscription dashboard', () => {
     expect(fixture.nativeElement.querySelector('.progress-stats')).toBeNull();
   });
 
+  function enableRescheduling(): void {
+    component.subscription = { ...subscription, deliveryTimeSlot: '3.00 PM to 4.30 PM (Pre Workout Punch)' };
+    dashboard.deliveryRescheduling = {
+      currentTimeSlot: component.subscription.deliveryTimeSlot!,
+      cutoffAt: '2026-12-01T13:00:00+05:30', unavailableReason: null,
+      availableSlots: [
+        { timeSlot: '12:30 PM - 2:00 PM (Lunch)', startsAt: '2026-12-01T12:30:00+05:30' },
+        { timeSlot: '4:30 PM - 6:00 PM (Evening Snacks)', startsAt: '2026-12-01T16:30:00+05:30' },
+        { timeSlot: '7:30 PM - 9:00 PM (Dinner)', startsAt: '2026-12-01T19:30:00+05:30' }
+      ]
+    };
+  }
+
+  it('reschedules today using the displayed revision and updates only the returned day', () => {
+    jasmine.clock().install();
+    try {
+      jasmine.clock().mockDate(new Date('2026-12-01T12:00:00+05:30'));
+      enableRescheduling();
+      fixture.detectChanges();
+      const root: HTMLElement = fixture.nativeElement;
+      expect(root.querySelector<HTMLButtonElement>('.reschedule-delivery-button')!.disabled).toBeFalse();
+      component.openRescheduling();
+      component.deliverySlot = '7:30 PM - 9:00 PM (Dinner)';
+      api.rescheduleDelivery.and.returnValue(of({
+        ...dashboard, revision: 2,
+        meals: dashboard.meals.map(day => day.date === dashboard.today ? { ...day, deliveryTimeSlot: component.deliverySlot } : day),
+        deliveryRescheduling: { ...dashboard.deliveryRescheduling!, currentTimeSlot: component.deliverySlot, cutoffAt: '2026-12-01T17:30:00+05:30' }
+      }));
+      component.rescheduleDelivery();
+      expect(api.rescheduleDelivery).toHaveBeenCalledOnceWith('sub', '2026-12-01', '7:30 PM - 9:00 PM (Dinner)', 1);
+      expect(component.panel).toBeNull();
+      expect(component.dashboard?.revision).toBe(2);
+      fixture.detectChanges();
+      expect(root.querySelector('.delivery-window')?.textContent).toContain('Dinner');
+      component.tab = 'upcoming';
+      fixture.detectChanges();
+      expect(root.querySelector('.delivery-window')?.textContent).toContain('Pre Workout Punch');
+    } finally { jasmine.clock().uninstall(); }
+  });
+
+  it('enforces the current cutoff including its exact boundary and filters windows that have started', () => {
+    jasmine.clock().install();
+    try {
+      enableRescheduling();
+      jasmine.clock().mockDate(new Date('2026-12-01T13:00:00+05:30'));
+      expect(component.canRescheduleDelivery).toBeTrue();
+      expect(component.deliverySlots.map(slot => slot.timeSlot)).not.toContain('12:30 PM - 2:00 PM (Lunch)');
+      component.deliverySlot = '12:30 PM - 2:00 PM (Lunch)';
+      component.rescheduleDelivery();
+      expect(api.rescheduleDelivery).not.toHaveBeenCalled();
+      jasmine.clock().mockDate(new Date('2026-12-01T13:00:00.001+05:30'));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.reschedule-delivery-button').disabled).toBeTrue();
+      component.deliverySlot = '7:30 PM - 9:00 PM (Dinner)';
+      component.rescheduleDelivery();
+      expect(api.rescheduleDelivery).not.toHaveBeenCalled();
+    } finally { jasmine.clock().uninstall(); }
+  });
+
+  it('disables rescheduling for unavailable or paused deliveries and keeps the draft on server conflict', () => {
+    jasmine.clock().install();
+    try {
+      jasmine.clock().mockDate(new Date('2026-12-01T12:00:00+05:30'));
+      enableRescheduling();
+      component.openRescheduling();
+      component.deliverySlot = '7:30 PM - 9:00 PM (Dinner)';
+      api.rescheduleDelivery.and.returnValue(throwError(() => ({ error: { error: 'This subscription changed. Refresh and try again.' } })));
+      component.rescheduleDelivery();
+      expect(component.panel).toBe('reschedule');
+      expect(component.deliverySlot).toContain('Dinner');
+      expect(component.dashboard?.revision).toBe(1);
+      expect(component.saving).toBeFalse();
+      expect(ui.success).not.toHaveBeenCalled();
+      expect(ui.error).toHaveBeenCalledWith('This subscription changed. Refresh and try again.');
+      component.subscription = { ...component.subscription, status: 'paused' };
+      expect(component.canRescheduleDelivery).toBeFalse();
+      component.subscription = { ...component.subscription, status: 'active' };
+      dashboard.deliveryRescheduling!.unavailableReason = "Today's delivery has already been confirmed.";
+      fixture.detectChanges();
+      expect(component.canRescheduleDelivery).toBeFalse();
+      expect(fixture.nativeElement.querySelector('.reschedule-delivery-button').disabled).toBeTrue();
+    } finally { jasmine.clock().uninstall(); }
+  });
+
   it('keeps cards, action buttons and rating controls within narrow and wide dashboard panels', () => {
+    enableRescheduling();
+    component.panel = 'reschedule';
     for (const width of [320, 458, 960]) {
       const host: HTMLElement = fixture.nativeElement;
       host.style.width = `${width}px`;

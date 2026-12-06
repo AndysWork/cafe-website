@@ -42,6 +42,21 @@
   <p *ngIf="error" class="dashboard-notice error" role="alert">{{ error }} <button type="button" (click)="load()">Retry</button></p>
 
   <ng-container *ngIf="dashboard as data">
+    <section class="glass-card action-panel delivery-reschedule-panel" *ngIf="panel === 'reschedule'">
+      <h3>Reschedule today's delivery</h3>
+      <p>Current window: <strong>{{ data.deliveryRescheduling?.currentTimeSlot }}</strong></p>
+      <p>Changes close at <strong>{{ data.deliveryRescheduling?.cutoffAt | date:'h:mm a':'+0530' }} IST</strong>, two hours before the current window starts. Choose any other window that starts later today.</p>
+      <p>Only today's delivery changes. Future deliveries keep your usual window. Admins receive an in-app alert and an email.</p>
+      <p *ngIf="deliveryReschedulingReason" class="dashboard-notice" role="status">{{ deliveryReschedulingReason }}</p>
+      <label>New delivery window (IST)<select [(ngModel)]="deliverySlot" [disabled]="!canRescheduleDelivery">
+        <option value="">Choose a delivery window</option>
+        <option *ngFor="let slot of deliverySlots" [value]="slot.timeSlot">{{ slot.timeSlot }}</option>
+      </select></label>
+      <div class="panel-controls">
+        <button type="button" class="lime-button" [disabled]="!canRescheduleDelivery || !deliverySlot" (click)="rescheduleDelivery()">{{ saving ? 'Saving...' : 'Confirm Delivery Time' }}</button>
+        <button type="button" class="refresh-button" [disabled]="saving" (click)="panel = null">Cancel</button>
+      </div>
+    </section>
     <section class="glass-card action-panel" *ngIf="panel === 'swap'">
       <h3>Swap a meal <small>One per IST week</small></h3><p>Choose another item from your purchased basket. Swaps do not change your subscription price.</p>
       <p *ngIf="!swapChoices.length" class="dashboard-notice">Every item in your purchased basket is already scheduled on this day. There is no different meal to swap in.</p>
@@ -60,6 +75,11 @@
     <p *ngIf="!visibleMeals.length" class="glass-card no-meals">{{ tab === 'history' ? 'No staff-confirmed meal deliveries yet.' : tab === 'today' ? 'No meal is scheduled for today.' : 'No upcoming meals in this subscription.' }}</p>
     <section class="glass-card meal-card" *ngFor="let day of visibleMeals">
       <header class="meal-date"><b>{{ day.date === data.today ? "Today's Meal" : dateLabel(day.date) }}</b><span [class.delivered]="day.deliveredAtUtc">{{ day.deliveredAtUtc ? '✓ Delivery confirmed' : 'Awaiting delivery confirmation' }}</span></header>
+      <div class="delivery-window">
+        <p>Delivery window: <strong>{{ day.deliveryTimeSlot || subscription.deliveryTimeSlot || 'Not specified' }}</strong> (IST)</p>
+        <button *ngIf="day.date === data.today && !day.deliveredAtUtc" type="button" class="lime-button reschedule-delivery-button" [disabled]="!canRescheduleDelivery" (click)="openRescheduling()" [attr.aria-expanded]="panel === 'reschedule'">Reschedule Delivery</button>
+      </div>
+      <p *ngIf="day.date === data.today && !day.deliveredAtUtc" class="hint">{{ deliveryReschedulingReason || 'Reschedule until ' + (data.deliveryRescheduling?.cutoffAt | date:'h:mm a':'+0530') + ' IST. Only today is affected.' }}</p>
       <div class="meal-card-body"><div class="meal-basket"><article class="meal-item" *ngFor="let item of day.items"><img *ngIf="image(item); else mealFallback" [src]="image(item)" alt=""><ng-template #mealFallback><span class="meal-photo-placeholder" aria-hidden="true">🍱</span></ng-template><div><h3>{{ item.menuItemName }}</h3><p>{{ description(item) }}</p><span class="quantity-pill">{{ item.dailyQuantity }} {{ item.dailyQuantity === 1 ? 'serving' : 'servings' }}</span><span class="veg-pill" *ngIf="item.isVeg === true">❧ Vegetarian</span></div></article></div>
         <aside class="nutrition-card" aria-label="Meal basket nutrition"><h4>Nutrition <small>per basket</small></h4><div *ngFor="let nutrient of nutrients" class="nutrient-row"><span><i aria-hidden="true">{{ nutrient.icon }}</i>{{ nutrient.label }}</span><strong>{{ day.nutrition?.[nutrient.key] == null ? '—' : (day.nutrition![nutrient.key] | number:'1.0-1') }}<small *ngIf="day.nutrition?.[nutrient.key] != null"> {{ nutrient.unit }}</small></strong></div><p>Saved recipe estimates. Missing or outdated values are unavailable.</p></aside>
       </div>

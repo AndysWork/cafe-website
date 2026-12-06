@@ -116,4 +116,26 @@ public sealed class OutboxEmailTests
         email.Verify(service => service.SendOrderConfirmationEmailAsync(
             "test@example.test", "Customer", "order", 100, It.IsAny<List<OrderItem>>()), Times.Once);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SubscriptionDeliveryEmailsUseOperationalMessagesAndFailuresTriggerRetry(bool sent)
+    {
+        var email = new Mock<IEmailService>();
+        email.Setup(service => service.SendMessageEmailAsync("admin@example.test", "Admin", "Delivery changed", "Lunch to dinner"))
+            .ReturnsAsync(sent);
+        var processor = new OutboxProcessorFunction(null!, null!, email.Object, null!, null!, null!, null!, null!,
+            null!, null!, null!, null!, null!, NullLogger<OutboxProcessorFunction>.Instance);
+        var method = typeof(OutboxProcessorFunction).GetMethod("ProcessMessageAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var message = new OutboxMessage
+        {
+            EventType = "SubscriptionDeliveryEmailAdmin",
+            Payload = JsonSerializer.Serialize(new SubscriptionDeliveryEmailPayload("admin@example.test", "Admin", "Delivery changed", "Lunch to dinner"))
+        };
+        var delivery = (Task)method.Invoke(processor, new object[] { message })!;
+        if (sent) await delivery;
+        else await Assert.ThrowsAsync<InvalidOperationException>(() => delivery);
+        email.Verify(service => service.SendMessageEmailAsync("admin@example.test", "Admin", "Delivery changed", "Lunch to dinner"), Times.Once);
+    }
 }

@@ -1030,6 +1030,14 @@ public partial class MongoService : IOperationsRepository
     {
         if (string.IsNullOrWhiteSpace(id) || sub == null) return false;
         sub.UpdatedAt = GetIstNow();
+        var filter = SubscriptionRevisionFilter(id, sub.Revision);
+        sub.Revision++;
+        var result = await _customerSubscriptions.ReplaceOneAsync(filter, sub);
+        return result.ModifiedCount > 0;
+    }
+
+    private static FilterDefinition<CustomerSubscription> SubscriptionRevisionFilter(string id, int revision)
+    {
         var cleanId = id.Trim();
         var filter = Builders<CustomerSubscription>.Filter.Eq("_id", cleanId);
         if (ObjectId.TryParse(cleanId, out var objId))
@@ -1037,12 +1045,73 @@ public partial class MongoService : IOperationsRepository
             filter = Builders<CustomerSubscription>.Filter.Or(filter, Builders<CustomerSubscription>.Filter.Eq("_id", objId));
         }
         var revisions = Builders<CustomerSubscription>.Filter;
-        filter &= sub.Revision == 0
+        filter &= revision == 0
             ? revisions.Or(revisions.Eq(s => s.Revision, 0), revisions.Exists("revision", false))
-            : revisions.Eq(s => s.Revision, sub.Revision);
-        sub.Revision++;
-        var result = await _customerSubscriptions.ReplaceOneAsync(filter, sub);
-        return result.ModifiedCount > 0;
+            : revisions.Eq(s => s.Revision, revision);
+        return filter;
+    }
+
+    private readonly TimeProvider _subscriptionDeliveryClock = TimeProvider.System;
+
+    public async Task<CustomerSubscription> RescheduleSubscriptionDeliveryAsync(CustomerSubscription sub,
+        RescheduleSubscriptionDeliveryRequest request, CancellationToken cancellationToken = default)
+    {
+        using var session = await _client.StartSessionAsync(cancellationToken: cancellationToken);
+        return await session.WithTransactionAsync(async (transaction, token) =>
+        {
+            var filter = SubscriptionRevisionFilter(sub.Id!, request.Revision)
+                & Builders<CustomerSubscription>.Filter.Eq(s => s.UserId, sub.UserId)
+                & Builders<CustomerSubscription>.Filter.Eq(s => s.OutletId, sub.OutletId);
+            var current = await _customerSubscriptions.Find(transaction, filter).FirstOrDefaultAsync(token)
+                ?? throw new SubscriptionMealException(System.Net.HttpStatusCode.Conflict,
+                    "This subscription changed. Refresh and try again.");
+            var admins = await _users.Find(transaction, user => user.IsActive
+                && (user.Role == "admin" || user.Roles.Contains("admin"))).ToListAsync(token);
+            if (admins.Count == 0 || admins.All(admin => string.IsNullOrWhiteSpace(admin.Email)))
+                throw new InvalidOperationException("Admin email recipients must be configured before rescheduling delivery.");
+            var now = _subscriptionDeliveryClock.GetUtcNow().ToOffset(TimeSpan.FromHours(5.5)).DateTime;
+            var change = SubscriptionDeliveryPolicy.Reschedule(current, request, now);
+            current.UpdatedAt = now;
+            current.Revision++;
+            var updated = await _customerSubscriptions.ReplaceOneAsync(transaction, filter, current, cancellationToken: token);
+            if (updated.ModifiedCount != 1)
+                throw new SubscriptionMealException(System.Net.HttpStatusCode.Conflict,
+                    "This subscription changed. Refresh and try again.");
+
+            const string title = "Subscription delivery time changed";
+            var content = $"{current.CustomerName ?? "Customer"} changed today's delivery for {current.PlanName} "
+                + $"(subscription {current.Id}, outlet {current.OutletId}) on {request.Date} (IST) "
+                + $"from {change.PreviousTimeSlot} to {change.TimeSlot}. "
+                + $"Phone: {current.CustomerPhone ?? "Not provided"}. Address: {current.DeliveryAddress ?? "Not provided"}.";
+            var utcNow = Helpers.IstDateHelper.IstWallTimeToUtc(now);
+            var notifications = admins.Select(admin => new AppNotification
+            {
+                UserId = admin.Id!, Type = "system", Title = title, Message = content,
+                CreatedAt = utcNow, CreatedAtIsUtc = true, ActionUrl = "/admin/subscriptions",
+                Data = new() { ["subscriptionId"] = current.Id!, ["outletId"] = current.OutletId,
+                    ["date"] = request.Date, ["previousTimeSlot"] = change.PreviousTimeSlot, ["timeSlot"] = change.TimeSlot }
+            }).ToList();
+            await _notifications.InsertManyAsync(transaction, notifications, cancellationToken: token);
+            var emails = new List<OutboxMessage>();
+            foreach (var admin in admins)
+            {
+                if (string.IsNullOrWhiteSpace(admin.Email))
+                {
+                    _logger.LogWarning("Admin {AdminId} has no email address for subscription delivery alerts", admin.Id);
+                    continue;
+                }
+                emails.Add(new OutboxMessage
+                {
+                    EventType = "SubscriptionDeliveryEmailAdmin", AggregateType = "CustomerSubscription", AggregateId = current.Id!,
+                    Payload = System.Text.Json.JsonSerializer.Serialize(
+                        new SubscriptionDeliveryEmailPayload(admin.Email, admin.GetDisplayName(), title, content)),
+                    CreatedAt = utcNow, NextRetryAt = utcNow
+                });
+            }
+            await _database.GetCollection<OutboxMessage>("OutboxMessages")
+                .InsertManyAsync(transaction, emails, cancellationToken: token);
+            return current;
+        }, new TransactionOptions(readConcern: ReadConcern.Snapshot, writeConcern: WriteConcern.WMajority), cancellationToken);
     }
 
     public async Task<int> ResumeDueSubscriptionPausesAsync(DateTime now)

@@ -27,6 +27,91 @@ public sealed class SubscriptionMealTests
     };
 
     [Fact]
+    public void DeliveryReschedulingAcceptsTheExactTwoHourCutoffAndChangesOnlyToday()
+    {
+        var sub = Active();
+        sub.DeliveryTimeSlot = "3.00 PM to 4.30 PM (Pre Workout Punch)";
+        var cutoff = Now.Date.AddHours(13);
+        var availability = SubscriptionDeliveryPolicy.Availability(sub, cutoff);
+        Assert.Equal(new DateTimeOffset(cutoff, TimeSpan.FromHours(5.5)), availability.CutoffAt);
+        Assert.DoesNotContain(availability.AvailableSlots, slot => slot.StartsAt <= availability.CutoffAt);
+        Assert.DoesNotContain(availability.AvailableSlots, slot => slot.TimeSlot == sub.DeliveryTimeSlot);
+        var change = SubscriptionDeliveryPolicy.Reschedule(sub,
+            new() { Date = DateKey(Now), TimeSlot = "7:30 PM - 9:00 PM (Dinner)" }, cutoff);
+        var restored = BsonSerializer.Deserialize<CustomerSubscription>(sub.ToBson());
+        var today = Meal(restored, DateKey(Now));
+        Assert.Equal("7:30 PM - 9:00 PM (Dinner)", SubscriptionDeliveryPolicy.EffectiveTimeSlot(restored, today));
+        Assert.Equal(change, Assert.Single(today.DeliveryTimeChanges));
+        Assert.Equal("a", Assert.Single(today.Items).MenuItemId);
+        Assert.Null(today.DeliveredAtUtc);
+        Assert.Equal(sub.DeliveryTimeSlot, SubscriptionDeliveryPolicy.EffectiveTimeSlot(restored, Meal(restored, DateKey(Now.AddDays(1)))));
+        Assert.Equal("3.00 PM to 4.30 PM (Pre Workout Punch)", restored.DeliveryTimeSlot);
+
+        var fresh = Active();
+        fresh.DeliveryTimeSlot = sub.DeliveryTimeSlot;
+        var error = Assert.Throws<SubscriptionMealException>(() => SubscriptionDeliveryPolicy.Reschedule(fresh,
+            new() { Date = DateKey(Now), TimeSlot = "7:30 PM - 9:00 PM (Dinner)" }, cutoff.AddTicks(1)));
+        Assert.Equal(HttpStatusCode.BadRequest, error.Status);
+        Assert.Empty(fresh.MealDays);
+    }
+
+    [Fact]
+    public void DeliveryCutoffUsesCurrentOverrideAndEarlierFutureWindowsNeedNotHaveTwoHoursNotice()
+    {
+        var sub = Active();
+        sub.DeliveryTimeSlot = "3.00 PM to 4.30 PM (Pre Workout Punch)";
+        SubscriptionDeliveryPolicy.Reschedule(sub,
+            new() { Date = DateKey(Now), TimeSlot = "7:30 PM - 9:00 PM (Dinner)" }, Now);
+        var later = Now.Date.AddHours(16);
+        Assert.Equal(new DateTimeOffset(Now.Date.AddHours(17.5), TimeSpan.FromHours(5.5)),
+            SubscriptionDeliveryPolicy.Availability(sub, later).CutoffAt);
+        SubscriptionDeliveryPolicy.Reschedule(sub,
+            new() { Date = DateKey(Now), TimeSlot = "4:30 PM - 6:00 PM (Evening Snacks)" }, later);
+        Assert.Equal(2, Meal(sub, DateKey(Now)).DeliveryTimeChanges.Count);
+        Assert.NotNull(SubscriptionDeliveryPolicy.Availability(sub, later).UnavailableReason);
+    }
+
+    [Theory]
+    [InlineData("2026-12-02", "7:30 PM - 9:00 PM (Dinner)", 0)]
+    [InlineData("2026-11-30", "7:30 PM - 9:00 PM (Dinner)", 0)]
+    [InlineData("2026-12-01", "8:00 AM - 9:30 AM (Breakfast)", 0)]
+    [InlineData("2026-12-01", "3.00 PM to 4.30 PM (Pre Workout Punch)", 0)]
+    [InlineData("2026-12-01", "10:00 PM - 11:00 PM", 0)]
+    [InlineData("2026-12-01", "7:30 PM - 9:00 PM (Dinner)", 1)]
+    public void DeliveryReschedulingRejectsOtherDatesPastCurrentUnconfiguredWindowsAndStaleRevisions(string date, string slot, int revision)
+    {
+        var sub = Active();
+        sub.DeliveryTimeSlot = "3.00 PM to 4.30 PM (Pre Workout Punch)";
+        var before = sub.ToBson();
+        Assert.Throws<SubscriptionMealException>(() => SubscriptionDeliveryPolicy.Reschedule(sub,
+            new() { Date = date, TimeSlot = slot, Revision = revision }, Now));
+        Assert.Equal(before, sub.ToBson());
+    }
+
+    [Theory]
+    [InlineData("paused")]
+    [InlineData("unpaid")]
+    [InlineData("delivered")]
+    [InlineData("unscheduled")]
+    [InlineData("invalid-window")]
+    public void DeliveryReschedulingRejectsUnavailableMeals(string scenario)
+    {
+        var sub = Active();
+        sub.DeliveryTimeSlot = "3.00 PM to 4.30 PM (Pre Workout Punch)";
+        switch (scenario)
+        {
+            case "paused": sub.Status = "paused"; break;
+            case "unpaid": sub.PaymentStatus = "pending"; break;
+            case "delivered": sub.MealDays.Add(new() { Date = DateKey(Now), Items = BaseItems(sub, Now), DeliveredAtUtc = DateTime.UtcNow }); break;
+            case "unscheduled": sub.MealPausedDates.Add(DateKey(Now)); break;
+            case "invalid-window": sub.DeliveryTimeSlot = "Unknown"; break;
+        }
+        Assert.Empty(SubscriptionDeliveryPolicy.Availability(sub, Now).AvailableSlots);
+        Assert.Throws<SubscriptionMealException>(() => SubscriptionDeliveryPolicy.Reschedule(sub,
+            new() { Date = DateKey(Now), TimeSlot = "7:30 PM - 9:00 PM (Dinner)" }, Now));
+    }
+
+    [Fact]
     public void ScheduleHonoursBothDeliveryAndItemWeekdaysAndDoesNotInventDeliveryHistory()
     {
         var sub = Active();

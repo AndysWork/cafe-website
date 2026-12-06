@@ -8,6 +8,8 @@ public sealed class SubscriptionMealDay
     public List<SubscriptionItem> Items { get; set; } = new();
     public DateTime? DeliveredAtUtc { get; set; }
     public string? DeliveredBy { get; set; }
+    public string? DeliveryTimeSlot { get; set; }
+    public List<SubscriptionDeliveryTimeChange> DeliveryTimeChanges { get; set; } = new();
     public SubscriptionMealNutrition? Nutrition { get; set; }
     public int? Rating { get; set; }
     public List<string> FeedbackTags { get; set; } = new();
@@ -18,6 +20,26 @@ public sealed record SubscriptionMealNutrition(decimal? Calories, decimal? Prote
     decimal? CarbohydratesGrams, decimal? FatGrams, decimal? FibreGrams);
 
 public sealed record SubscriptionWeekRating(string WeekStart, int Rating);
+
+/// <summary>Changes only today's delivery window using the displayed subscription revision.</summary>
+public sealed record RescheduleSubscriptionDeliveryRequest
+{
+    [Required] public string Date { get; init; } = string.Empty;
+    [Required, StringLength(100)] public string TimeSlot { get; init; } = string.Empty;
+    [Range(0, int.MaxValue)] public int Revision { get; init; }
+}
+
+/// <summary>Records a customer's delivery timing change for one scheduled day.</summary>
+public sealed record SubscriptionDeliveryTimeChange(string PreviousTimeSlot, string TimeSlot, DateTimeOffset ChangedAt);
+
+/// <summary>A configured delivery window that has not yet started today.</summary>
+public sealed record SubscriptionDeliverySlot(string TimeSlot, DateTimeOffset StartsAt);
+
+/// <summary>Today's effective delivery window, rescheduling deadline and available alternatives.</summary>
+public sealed record SubscriptionDeliveryRescheduling(string? CurrentTimeSlot, DateTimeOffset? CutoffAt,
+    List<SubscriptionDeliverySlot> AvailableSlots, string? UnavailableReason);
+
+public sealed record SubscriptionDeliveryEmailPayload(string Email, string Username, string Subject, string Content);
 
 /// <summary>Replaces one scheduled basket item using an item already purchased.</summary>
 public sealed record SwapSubscriptionMealRequest
@@ -60,7 +82,8 @@ public sealed record RateSubscriptionWeekRequest
 
 /// <summary>Customer meal schedule with saved recipe estimates and actual delivery confirmations.</summary>
 public sealed record SubscriptionMealDashboard(string Today, string WeekStart, string NextWeekStart,
-    int SwapsRemaining, List<SubscriptionMealDay> Meals, int? WeeklyRating, int Revision);
+    int SwapsRemaining, List<SubscriptionMealDay> Meals, int? WeeklyRating, int Revision,
+    SubscriptionDeliveryRescheduling? DeliveryRescheduling = null);
 
 /// <summary>Today's subscription basket requiring confirmation by an outlet administrator or manager.</summary>
 public sealed record SubscriptionMealDelivery(string SubscriptionId, string PlanName, string? CustomerName,

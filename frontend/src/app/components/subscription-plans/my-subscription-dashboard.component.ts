@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Observable, Subscription } from 'rxjs';
 import {
   CustomerSubscription, SubscriptionItem, SubscriptionMealDashboard, SubscriptionMealDay,
-  SubscriptionMealNutrition, SubscriptionPlan, SubscriptionService, formatSubscriptionLastDay
+  SubscriptionMealNutrition, SubscriptionDeliverySlot, SubscriptionPlan, SubscriptionService, formatSubscriptionLastDay
 } from '../../services/subscription.service';
 import { MenuItem } from '../../services/menu.service';
 import { UIStore } from '../../store/ui.store';
@@ -36,7 +36,8 @@ export class MySubscriptionDashboardComponent implements OnChanges, OnDestroy {
   error = '';
   saving = false;
   tab: 'today' | 'upcoming' | 'history' = 'today';
-  panel: 'pause' | 'details' | 'swap' | 'customize' | null = null;
+  panel: 'pause' | 'details' | 'swap' | 'customize' | 'reschedule' | null = null;
+  deliverySlot = '';
   swapDate = '';
   swapFrom = '';
   swapTo = '';
@@ -104,6 +105,33 @@ export class MySubscriptionDashboardComponent implements OnChanges, OnDestroy {
   }
   get progress(): number { return this.dashboard?.meals.length ? Math.round(this.delivered.length / this.dashboard.meals.length * 100) : 0; }
   get canChange(): boolean { return this.subscription.status === 'active' && !this.processing && !this.saving; }
+  get deliverySlots(): SubscriptionDeliverySlot[] {
+    return this.dashboard?.deliveryRescheduling?.availableSlots.filter(slot => Date.parse(slot.startsAt) > Date.now()) || [];
+  }
+  get deliveryReschedulingReason(): string {
+    const delivery = this.dashboard?.deliveryRescheduling;
+    if (!delivery) return 'Refresh to check available delivery windows.';
+    if (delivery.unavailableReason) return delivery.unavailableReason;
+    if (!delivery.cutoffAt || Date.now() > Date.parse(delivery.cutoffAt))
+      return 'Rescheduling closes two hours before the currently scheduled delivery window starts.';
+    return this.deliverySlots.length ? '' : 'No other delivery windows are available later today.';
+  }
+  get canRescheduleDelivery(): boolean { return this.canChange && !this.deliveryReschedulingReason; }
+  openRescheduling(): void {
+    if (!this.canRescheduleDelivery) { this.ui.error(this.deliveryReschedulingReason || 'Delivery changes are currently unavailable.'); return; }
+    this.deliverySlot = '';
+    this.panel = 'reschedule';
+  }
+  rescheduleDelivery(): void {
+    const dashboard = this.dashboard;
+    if (!this.subscription.id || !dashboard || !this.canRescheduleDelivery
+      || !this.deliverySlots.some(slot => slot.timeSlot === this.deliverySlot)) {
+      this.ui.error(this.deliveryReschedulingReason || 'Select an available delivery window for today.');
+      return;
+    }
+    this.save(this.api.rescheduleDelivery(this.subscription.id, dashboard.today, this.deliverySlot, dashboard.revision),
+      "Today's delivery time updated. Admin alerts have been saved and email notifications queued.");
+  }
   get pauseOptions(): number[] { return Array.from({ length: this.subscription.maxPauseDays || 0 }, (_, i) => i + 1); }
   get heroImage(): string | undefined {
     return this.plans.find(plan => plan.id === this.subscription.planId)?.imageUrl || this.choices.map(item => this.image(item)).find(Boolean);

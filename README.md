@@ -608,6 +608,24 @@ another item already included in their purchase. Next-week customization rearran
 the purchased meals while preserving each item's total weekly quantity; neither
 action changes the price. Paid, active, unpaused subscriptions are required.
 
+Customers can **Reschedule Delivery** on today's meal card to any other configured
+window that starts later the same IST day. Changes are permitted through exactly
+two hours before the *currently scheduled* window starts (for example, through
+1:00 PM for a 3:00 PM start). The new window only needs to be in the future; it
+does not require two hours' notice. Each successful change uses the new current
+window for subsequent cutoff checks. The override affects only today's basket,
+not the subscription's usual window or later deliveries. Paid/active status,
+today's actual schedule, delivery confirmation, allowed slots and the displayed
+revision are rechecked server-side. Delivered or paused meals cannot be rescheduled.
+The subscription change, timing audit and operational in-app alerts to active
+admins are committed together in a MongoDB transaction, along with one queued
+email per admin with an email address. At least one admin email recipient is
+required; missing addresses are logged. These operational in-app alerts are not
+suppressed by optional customer notification preferences. Emails use the existing
+outbox processor and its retry/dead-letter monitoring; the default processing
+interval is 90 seconds. Admins see the effective window in **Today's Meal Deliveries**.
+Request examples are in [subscription-delivery-rescheduling.http](api/subscription-delivery-rescheduling.http).
+
 Admins/managers confirm today's complete basket under **Subscription Plans >
 Today's Meal Deliveries (IST)**, after delivery. Outlet access and the displayed
 basket revision are checked on the server. Completion and nutrition progress count
