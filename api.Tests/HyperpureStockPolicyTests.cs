@@ -1,5 +1,6 @@
 using Cafe.Api.Models;
 using Cafe.Api.Services;
+using MongoDB.Bson;
 using MongoDB.Driver;
 using Moq;
 using System.Text.Json;
@@ -11,8 +12,10 @@ public sealed class HyperpureStockPolicyTests
 {
     private const string Outlet = "507f1f77bcf86cd799439011";
 
-    [Fact]
-    public async Task Stock_ExposesStockInDatesAndDepletedLotsWithoutChangingQuantitiesOrCosts()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Stock_UsesDocumentDatesForExistingLotsAndRetainsUnlinkedStockDates(bool linkedDocuments)
     {
         var item = Stock(2, 10);
         item.Batches = [
@@ -33,8 +36,16 @@ public sealed class HyperpureStockPolicyTests
                 It.IsAny<FindOptions<Inventory, HyperpureInventoryOption>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() => Cursor(new[] { new HyperpureInventoryOption("target", "Flour", "kg") }));
         var database = new Mock<IMongoDatabase>();
+        var imports = new Mock<IMongoCollection<HyperpurePurchaseImport>>();
+        imports.Setup(collection => collection.FindAsync(It.IsAny<FilterDefinition<HyperpurePurchaseImport>>(),
+                It.IsAny<FindOptions<HyperpurePurchaseImport, BsonDocument>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Cursor(linkedDocuments ? new[] {
+                new BsonDocument("Document", new BsonDocument { ["OrderNumber"] = "ORDER-1", ["InvoiceDate"] = "2026-11-28" }),
+                new BsonDocument("Document", new BsonDocument { ["OrderNumber"] = "ORDER-2", ["InvoiceDate"] = "2026-12-01" })
+            } : Array.Empty<BsonDocument>()));
         database.Setup(value => value.GetCollection<Inventory>("HyperpureInventory", null)).Returns(source.Object);
         database.Setup(value => value.GetCollection<Inventory>("Inventory", null)).Returns(main.Object);
+        database.Setup(value => value.GetCollection<HyperpurePurchaseImport>("HyperpurePurchaseImports", null)).Returns(imports.Object);
         var service = new HyperpurePurchaseService(database.Object, Mock.Of<IMongoClient>());
 
         var response = await service.StockAsync(Outlet, CancellationToken.None);
@@ -42,16 +53,17 @@ public sealed class HyperpureStockPolicyTests
         Assert.Equal(2, stock.CurrentStock);
         Assert.Equal(20, stock.TotalValue);
         Assert.Equal(2, stock.Batches.Count);
-        Assert.Equal("2026-12-02", stock.Batches[0].ReceivedDate);
+        Assert.Equal(linkedDocuments ? "2026-11-28" : "2026-12-02", stock.Batches[0].ReceivedDate);
         Assert.Equal(5, stock.Batches[0].InitialQuantity);
         Assert.Equal("ORDER-1", stock.Batches[0].ReferenceNumber);
-        Assert.Equal("2026-12-05", stock.Batches[1].ReceivedDate);
+        Assert.Equal(linkedDocuments ? "2026-12-01" : "2026-12-05", stock.Batches[1].ReceivedDate);
         Assert.Equal(0, stock.Batches[1].RemainingQuantity);
         Assert.Equal(20, stock.Batches[1].CostPerUnit);
         Assert.Equal(new DateTimeOffset(2027, 1, 5, 0, 0, 0, TimeSpan.Zero), stock.Batches[1].ExpiryDate);
         Assert.Single(response.MainInventoryOptions);
         Assert.Equal(2, item.CurrentStock);
         Assert.Equal(2, item.Batches[0].RemainingQuantity);
+        Assert.Equal(new DateTime(2026, 12, 2, 23, 45, 0, DateTimeKind.Utc), item.Batches[0].ReceivedDate);
     }
 
     private static IAsyncCursor<T> Cursor<T>(IEnumerable<T> items)

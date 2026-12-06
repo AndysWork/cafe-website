@@ -40,6 +40,39 @@ public class HyperpureMergeTests
         Assert.All(items, i => Assert.True(i.IsActive));
     }
 
+    [Fact]
+    public void Analysis_GroupsCapsicumPackVariantsByColourWithoutMergingGreen()
+    {
+        var items = new[] {
+            Item("red-big", "Red Capsicum (Big), 400 - 600 gm"),
+            Item("yellow-big", "Yellow Capsicum (Big), 400 - 600 gm"),
+            Item("green", "Green Capsicum (Mixed Size), 1.9 - 2.1 Kg"),
+            Item("red-mixed", "Red Capsicum (Mixed Size/Shape), 900 gm - 1100 gm"),
+            Item("yellow-mixed", "Yellow Capsicum (Mixed Size/Shape), 900 gm - 1100 gm")
+        };
+        var suggestions = HyperpureMergePolicy.Analyze(items).Suggestions;
+        Assert.Equal(2, suggestions.Count);
+        var red = Assert.Single(suggestions, s => s.CanonicalName == "Red Capsicum");
+        var yellow = Assert.Single(suggestions, s => s.CanonicalName == "Yellow Capsicum");
+        Assert.Equal(new[] { "red-big", "red-mixed" }, red.Items.Select(i => i.Id).Order());
+        Assert.Equal(new[] { "yellow-big", "yellow-mixed" }, yellow.Items.Select(i => i.Id).Order());
+        Assert.All(items, i => Assert.True(i.IsActive));
+        Assert.All(items, i => Assert.Single(i.Batches));
+    }
+
+    [Theory]
+    [InlineData("pc", "Red Capsicum (Mixed Size/Shape), 900 gm - 1100 gm")]
+    [InlineData("kg", "Yellow Capsicum (Mixed Size/Shape), 900 gm - 1100 gm")]
+    [InlineData("kg", "Red Capsicum (Chopped), 900 gm - 1100 gm")]
+    [InlineData("kg", "Red Capsicum (Organic), 900 gm - 1100 gm")]
+    [InlineData("kg", "Red Capsicum (Big), 2 x 500 gm")]
+    public void Analysis_KeepsCapsicumColoursVarietiesPieceUnitsAndMultipacksSeparate(string unit, string otherName)
+    {
+        var items = new[] { Item("1", "Red Capsicum (Big), 400 - 600 gm"), Item("2", otherName) };
+        foreach (var item in items) item.Unit = unit;
+        Assert.Empty(HyperpureMergePolicy.Analyze(items).Suggestions);
+    }
+
     [Theory]
     [InlineData("pc", "Brand A - Corn Flour, 1 Kg", "Brand B - Corn Flour, 500 gm")]
     [InlineData("kg", "Brand A - Corn Flour, 1 - 2 Kg", "Brand B - Corn Flour, 1 Kg")]

@@ -30,8 +30,21 @@ public static class HyperpureMergePolicy
         // suggestion heuristic, never permission to merge automatically.
         value = Regex.Replace(value, @"^[^,]+?\s+[-–]\s+", "",
             RegexOptions.None, TimeSpan.FromSeconds(1));
-        return Regex.Replace(value, @"\bnew\b", "",
+        value = Regex.Replace(value, @"\bnew\b", "",
             RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)).Trim();
+        if (item.Unit == "kg")
+        {
+            const string number = @"\d+(?:\.\d+)?";
+            var weight = $@"(?:{number}\s*(?:(?:kg|gm|g)\s*)?[-–]\s*)?{number}\s*(?:kg|gm|g)";
+            var capsicum = Regex.Match(value,
+                $@"^(?<colour>Red|Yellow)\s+Capsicum(?:\s*\((?:Big|Mixed\s+Size(?:\s*/\s*Shape)?)\))?(?:,\s*{weight})?$",
+                RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+            // These labels describe packs, not a new ingredient; quantities are already tracked in kg.
+            if (capsicum.Success)
+                return capsicum.Groups["colour"].Value.Equals("Red", StringComparison.OrdinalIgnoreCase)
+                    ? "Red Capsicum" : "Yellow Capsicum";
+        }
+        return value;
     }
 
     public static string Normalize(Inventory item)
@@ -47,7 +60,9 @@ public static class HyperpureMergePolicy
             .Where(g => g.Key.Name.Length > 0 && g.Count() > 1)
             .Select(g => new HyperpureMergeSuggestion(
                 ProductName(g.OrderBy(i => i.IngredientName.Length).First()),
-                "Product names match after normalizing case/punctuation, ignoring 'new' and supplier brand prefixes. Single fixed pack sizes may differ when stock is already tracked in the same weight/volume unit. Check ingredients, variety and quality; brand equivalence is not guaranteed.",
+                g.Key.Unit == "kg" && (g.Key.Name is "red capsicum" or "yellow capsicum")
+                    ? "Same capsicum colour, already tracked in kg. Pack weights and Big/Mixed Size/Shape labels may differ; red and yellow remain separate. Review variety and quality before approving. No pack-weight conversion is inferred."
+                    : "Product names match after normalizing case/punctuation, ignoring 'new' and supplier brand prefixes. Single fixed pack sizes may differ when stock is already tracked in the same weight/volume unit. Check ingredients, variety and quality; brand equivalence is not guaranteed.",
                 g.Select(Snapshot).OrderBy(i => i.Name).ToList())).ToList());
 
     public static HyperpureMergeCandidate Snapshot(Inventory item) =>

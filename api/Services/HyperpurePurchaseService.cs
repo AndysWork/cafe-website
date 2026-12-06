@@ -229,7 +229,7 @@ public sealed partial class HyperpurePurchaseService : IHyperpurePurchaseService
                     var item = items.Single(i => i.Id == group.Key);
                     foreach (var line in group)
                     {
-                        var transaction = HyperpureReceiptPolicy.ApplyReceipt(item, line, import.Document.OrderNumber, userId, now);
+                        var transaction = HyperpureReceiptPolicy.ApplyReceipt(item, line, import.Document, userId, now);
                         await _transactions.InsertOneAsync(s, transaction, cancellationToken: token);
                     }
                     await _inventory.ReplaceOneAsync(s, i => i.Id == item.Id && i.OutletId == outletId, item, cancellationToken: token);

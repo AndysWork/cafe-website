@@ -25,11 +25,28 @@ public sealed partial class HyperpurePurchaseService
         var items = await _inventory.Find(i => i.OutletId == outletId && i.IsActive).ToListAsync(ct);
         var targets = await _mainInventory.Find(i => i.OutletId == outletId && i.IsActive)
             .Project(i => new HyperpureInventoryOption(i.Id!, i.IngredientName, i.Unit)).ToListAsync(ct);
+        var references = items.SelectMany(i => i.Batches).Select(b => b.ReferenceNumber)
+            .OfType<string>().Where(r => !string.IsNullOrWhiteSpace(r)).Distinct().ToArray();
+        var documentDates = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (references.Length > 0)
+        {
+            var documents = await _imports.Find(i => i.OutletId == outletId && i.Status == "confirmed"
+                    && i.StockDestination == "hyperpure" && references.Contains(i.Document.OrderNumber))
+                .Project<BsonDocument>(Builders<HyperpurePurchaseImport>.Projection
+                    .Include(i => i.Document.OrderNumber).Include(i => i.Document.InvoiceDate).Exclude(i => i.Id))
+                .ToListAsync(ct);
+            foreach (var purchase in documents)
+            {
+                var document = purchase["Document"].AsBsonDocument;
+                documentDates.Add(document["OrderNumber"].AsString, document["InvoiceDate"].AsString);
+            }
+        }
         return new(items.Select(i => new HyperpureStockItem(i.Id!, i.IngredientName, i.Unit,
             i.CurrentStock, i.CostPerUnit, i.TotalValue, i.Batches
                 .Select(b => new HyperpureStockBatch(b.Id, b.BatchNumber, b.RemainingQuantity, b.CostPerUnit,
                     b.ExpiryDate.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(b.ExpiryDate.Value, DateTimeKind.Utc)) : null,
-                    b.InitialQuantity, b.ReceivedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), b.ReferenceNumber))
+                    b.InitialQuantity, b.ReferenceNumber != null && documentDates.TryGetValue(b.ReferenceNumber, out var date)
+                        ? date : b.ReceivedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), b.ReferenceNumber))
                 .ToList())).ToList(), targets);
     }
 

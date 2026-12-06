@@ -198,6 +198,50 @@ public class HyperpurePurchaseTests
         Assert.Equal(205.8m, doc.Lines[1].TotalAmount);
     }
 
+    private const string SplitRowText = """
+        Order No: TEST-SPLIT-ROW
+        DELIVERY CHALLAN
+        Shipped From: Hyperpure
+        GSTIN : 19AAAAA0000A1Z5
+        Invoice Date
+        06 Dec 2026
+        1 Maggi - 2 Minutes Masala 190230 1 498.5 Count 498.5 202.5 296 2.5+2.5+0 14.8 310.8
+        INVOICE NOT PRINTED
+        Pg 1 of 2
+        """ + "\n\f\n" + """
+        Noodles (24 Cakes), 1.68 Kg 10 +0
+        2 Maggi - Masala Magic, 200 gm 210390
+        40 3 118 Count 354 3 351 2.5+2.5+0
+        +0 17.55 368.55
+        Total 852.5 205.5 647 32.35 679.35
+        647 0 0 16.17 16.18 32.35
+        """;
+
+    [Fact]
+    public void Parser_ReassemblesDescriptionHsnAndTaxRateFromTheNextPage()
+    {
+        var doc = HyperpurePdfParser.ParseText(SplitRowText, 2);
+        Assert.True(doc.CanConfirm);
+        Assert.Equal(2, doc.Lines.Count);
+        Assert.Equal("Maggi - 2 Minutes Masala Noodles (24 Cakes), 1.68 Kg", doc.Lines[0].Description);
+        Assert.Equal("19023010", doc.Lines[0].Hsn);
+        Assert.Equal(1, doc.Lines[0].InvoiceQuantity);
+        Assert.Equal(14.8m, doc.Lines[0].TaxAmount);
+        Assert.Equal(310.8m, doc.Lines[0].TotalAmount);
+        Assert.Equal(679.35m, doc.PayableAmount);
+        Assert.Equal("2026-12-06", doc.InvoiceDate);
+    }
+
+    [Theory]
+    [InlineData("10 +0", "+0")]
+    [InlineData("2 Maggi - Masala Magic", "3 Maggi - Masala Magic")]
+    [InlineData("Noodles (24 Cakes)", "Unrelated heading\nNoodles (24 Cakes)")]
+    [InlineData("14.8 310.8", "14.8 311.8")]
+    public void Parser_BlocksIncompleteAmbiguousOrUnreconciledSplitRows(string from, string to)
+    {
+        Assert.False(HyperpurePdfParser.ParseText(SplitRowText.Replace(from, to), 2).CanConfirm);
+    }
+
     [Fact]
     public void Parser_ExtractsTrayUnitAndLeavesUncertainConversionForReview()
     {
@@ -386,7 +430,8 @@ public class HyperpurePurchaseTests
         target.CurrentStock = 2m;
         target.CostPerUnit = 80m;
         target.TotalValue = 160m;
-        var transaction = HyperpureReceiptPolicy.ApplyReceipt(target, received, doc.OrderNumber, "actor", DateTime.UtcNow);
+        var now = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Utc);
+        var transaction = HyperpureReceiptPolicy.ApplyReceipt(target, received, doc, "actor", now);
         Assert.Equal(3m, target.CurrentStock);
         Assert.Equal(260.80m, target.TotalValue);
         Assert.Equal(2, target.Batches.Count);
@@ -394,6 +439,26 @@ public class HyperpurePurchaseTests
         Assert.Equal(100.80m, transaction.TotalCost);
         Assert.Equal(Outlet, transaction.OutletId);
         Assert.Equal("actor", transaction.PerformedBy);
+        Assert.Equal(new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), target.Batches[1].ReceivedDate);
+        Assert.Equal(now, transaction.TransactionDate);
+        Assert.Equal(now, target.LastRestockDate);
+        Assert.Equal(now, target.UpdatedAt);
+        var restored = BsonSerializer.Deserialize<Inventory>(target.ToBson());
+        Assert.Equal("2026-12-01", restored.Batches[1].ReceivedDate.ToString("yyyy-MM-dd"));
+    }
+
+    [Theory]
+    [InlineData("2026-02-30")]
+    [InlineData("")]
+    public void StockUpdate_RejectsInvalidDocumentDateBeforeChangingInventory(string date)
+    {
+        var doc = HyperpurePdfParser.ParseText(Text, 2);
+        var received = Calculate(doc, Request(doc))[0];
+        var target = Target();
+        var before = target.ToBson();
+        Assert.Throws<ArgumentException>(() =>
+            HyperpureReceiptPolicy.ApplyReceipt(target, received, doc with { InvoiceDate = date }, "actor", DateTime.UtcNow));
+        Assert.Equal(before, target.ToBson());
     }
 
     [Fact]

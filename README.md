@@ -717,9 +717,13 @@ still need field-by-field review; do not apply a blanket timestamp conversion.
 ### Hyperpure lot history
 
 In Hyperpure Inventory, **View lots** expands each item's delivery history,
-newest first. Delivery date uses the lot's recorded stock-in date, not the
-invoice date. Receipt approval records this stock-in date; there is no separate
-delivery-date entry. Each lot shows its batch and purchase references, original
+newest first. **Delivery Date equals Document Date** (the challan/invoice date),
+not the time the PDF was imported. New receipts save this date on their lots;
+existing lots resolve it from their confirmed purchase reference, including
+depleted and merged lots. Unlinked legacy/opening lots retain their recorded
+stock-in date when no purchase document is available. Import confirmation and
+transaction timestamps still record the actual operation time. There is no
+separate delivery-date entry. Each lot shows its batch and purchase references, original
 received quantity, remaining quantity, tax-inclusive unit cost, expiry, and
 available/depleted status. **All lots** includes depleted lots; **Available lots**
 shows only lots with remaining stock. Empty-stock items retain their lot history.
@@ -728,7 +732,7 @@ Viewing history is read-only and does not change stock or transfer allocation.
 ### Hyperpure lot-specific transfers
 
 In **View lots**, choose **Transfer this lot** on an available lot. The transfer
-form shows the lot's stock-in date, unit cost and remaining quantity. Enter a
+form shows the lot's document-based delivery date, unit cost and remaining quantity. Enter a
 partial quantity or choose **Use full lot quantity**, then select a same-unit
 main inventory target and confirm. Only the selected lot is consumed: shortages,
 missing lots and depleted lots are rejected without falling back to other lots.
@@ -740,8 +744,8 @@ outlet-scoped and cost-preserving, retaining source/target batch IDs in the audi
 The optional API `sourceBatchId` is part of the persisted recovery request and
 idempotency identity. After an uncertain response, check status and retry only
 the identical saved request. Historical FIFO requests remain compatible.
-Destination stock-in dates still record transfer time; original source receipt
-dates remain visible in Hyperpure lot history.
+Destination stock-in dates still record transfer time; source document-based
+delivery dates remain visible in Hyperpure lot history.
 
 ### AI-generated main inventory definitions
 
@@ -822,6 +826,13 @@ when inventory is already tracked in the same weight/volume unit: for example,
 together as `Corn Flour` when both use `kg`. Piece-based quantities, ambiguous
 multipacks, varieties and different stock units remain separate. This is
 local name matching, not a guarantee that brands or ingredients are equivalent.
+
+For red and yellow capsicum already tracked in `kg`, suggestions also ignore
+`Big` / `Mixed Size/Shape` pack labels and stated weight ranges. The red packs
+are suggested together as **Red Capsicum**, and yellow packs as **Yellow Capsicum**.
+Colours remain separate; green capsicum is unchanged. Piece-based stock, chopped
+or organic varieties, and multipacks are not combined by this rule. This does not
+infer a variable pack's actual weight or approve a merge automatically.
 
 An admin can select a canonical name and target ID, then approve a same-unit,
 same-outlet merge. MongoDB transactions move intact batches into the target,

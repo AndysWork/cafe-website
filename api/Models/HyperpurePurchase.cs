@@ -145,7 +145,7 @@ public sealed record HyperpureStockResponse(List<HyperpureStockItem> Items, List
 /// <summary>Supplier stock valued at tax-inclusive batch costs.</summary>
 public sealed record HyperpureStockItem(string Id, string Name, string Unit, decimal CurrentStock,
     decimal CostPerUnit, decimal TotalValue, List<HyperpureStockBatch> Batches);
-/// <summary>A supplier lot, including depleted stock. ReceivedDate is its recorded stock-in date (yyyy-MM-dd).</summary>
+/// <summary>A supplier lot, including depleted stock. ReceivedDate is its purchase document date (yyyy-MM-dd), or the recorded stock-in date for unlinked legacy lots.</summary>
 public sealed record HyperpureStockBatch(string Id, string? BatchNumber, decimal RemainingQuantity,
     decimal CostPerUnit, DateTimeOffset? ExpiryDate, decimal InitialQuantity, string ReceivedDate,
     string? ReferenceNumber);

@@ -15,6 +15,8 @@ public sealed class HyperpureMainMatchTests
     [Theory]
     [InlineData("Onion New Big, 5 Kg", "Onion Big")]
     [InlineData("Mayurank - Corn Flour, 1 Kg", "Yoka - Corn Flour, 500 gm")]
+    [InlineData("Red Capsicum (Big), 400 - 600 gm", "Red Capsicum")]
+    [InlineData("Yellow Capsicum (Mixed Size/Shape), 900 gm - 1100 gm", "Yellow Capsicum")]
     public void SuggestsNormalizedSameUnitProductsWithoutApproving(string sourceName, string targetName)
     {
         var source = Item("source", sourceName);

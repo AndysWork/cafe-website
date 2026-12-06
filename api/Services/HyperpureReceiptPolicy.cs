@@ -1,5 +1,6 @@
 using Cafe.Api.Models;
 using MongoDB.Bson;
+using System.Globalization;
 
 namespace Cafe.Api.Services;
 
@@ -59,8 +60,13 @@ public static class HyperpureReceiptPolicy
     }
 
     public static InventoryTransaction ApplyReceipt(
-        Inventory inventory, HyperpureReceivedLine line, string orderNumber, string userId, DateTime now)
+        Inventory inventory, HyperpureReceivedLine line, HyperpureDocument document, string userId, DateTime now)
     {
+        if (!DateTime.TryParseExact(document.InvoiceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var documentDate))
+            throw new ArgumentException("The purchase document date is invalid. No stock was changed.");
+        var receivedDate = DateTime.SpecifyKind(documentDate, DateTimeKind.Utc);
+        var orderNumber = document.OrderNumber;
         inventory.Batches ??= [];
         if (inventory.CurrentStock < 0 ||
             inventory.Batches.Count > 0 && inventory.Batches.Sum(b => b.RemainingQuantity) != inventory.CurrentStock)
@@ -78,7 +84,7 @@ public static class HyperpureReceiptPolicy
             BatchNumber = $"{orderNumber}/{line.LineNumber}", ReferenceNumber = orderNumber,
             InitialQuantity = line.InventoryQuantity, RemainingQuantity = line.InventoryQuantity,
             CostPerUnit = line.CostPerInventoryUnit, PurchasePrice = line.ReceivedCost,
-            SupplierName = "Hyperpure", ExpiryDate = line.ExpiryDate?.UtcDateTime, ReceivedDate = now
+            SupplierName = "Hyperpure", ExpiryDate = line.ExpiryDate?.UtcDateTime, ReceivedDate = receivedDate
         };
         inventory.Batches.Add(batch);
         inventory.CurrentStock += line.InventoryQuantity;

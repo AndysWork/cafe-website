@@ -69,6 +69,7 @@ public static class HyperpurePdfParser
                       $@"(?<qty>{n})\s+(?<price>{n})\s+(?<unit>{InvoiceUnit}|Per\s+piece)\s+" +
                       $@"(?<pre>{n})\s+(?<discount>{n})\s+(?<taxable>{n})\s+" +
                       $@"(?<rates>{n}\s*\+\s*{n}\s*\+\s*{n}\s*\+\s*{n})\s+(?<tax>{n})\s+(?<total>{n})(?=\s|$)";
+        text = RepairSplitPageRow(text);
         text = RepairSplitPageHsn(text, pattern);
         var rowRegex = new Regex(pattern, RegexOptions.Multiline | RegexOptions.IgnoreCase, RegexTimeout);
         var rows = new List<HyperpureDocumentLine>();
@@ -179,6 +180,36 @@ public static class HyperpurePdfParser
 
     internal static decimal Money(string value) =>
         decimal.Parse(value.Replace(",", ""), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+
+    private static string RepairSplitPageRow(string text)
+    {
+        var pages = text.Split('\f');
+        var n = Number;
+        var pattern = $@"^[ \t]*(?<line>[1-9]\d{{0,2}})[ \t]+(?<name>[^\r\n]+?)[ \t]+(?<hsn>\d{{6}})[ \t]+" +
+                      $@"(?<values>{n}[ \t]+{n}[ \t]+(?:{InvoiceUnit}|Per[ \t]+piece)[ \t]+{n}[ \t]+{n}[ \t]+{n})[ \t]+" +
+                      $@"(?<rates>{n}[ \t]*\+[ \t]*{n}[ \t]*\+[ \t]*{n})[ \t]+(?<tax>{n})[ \t]+(?<total>{n})[ \t]*" +
+                      @"(?=\r?\n(?:INVOICE NOT PRINTED[ \t]*\r?\n)?Pg[ \t]+\d+[ \t]+of[ \t]+\d+\s*\z)";
+        for (var i = 0; i + 1 < pages.Length; i++)
+        {
+            var row = Regex.Match(pages[i], pattern, RegexOptions.Multiline | RegexOptions.IgnoreCase, RegexTimeout);
+            var continuation = Regex.Match(pages[i + 1],
+                $@"\A\s*(?<name>[^\r\n]+?)[ \t]+(?<hsn>\d{{2}})[ \t]+\+(?<cess>{n})[ \t]*(?:\r?\n|$)",
+                RegexOptions.IgnoreCase, RegexTimeout);
+            if (!row.Success || !continuation.Success) continue;
+            var next = Regex.Match(pages[i + 1][continuation.Length..], @"(?m)^[ \t]*(?<line>[1-9]\d{0,2})[ \t]+",
+                RegexOptions.None, RegexTimeout);
+            if (!next.Success || int.Parse(next.Groups["line"].Value, CultureInfo.InvariantCulture) !=
+                int.Parse(row.Groups["line"].Value, CultureInfo.InvariantCulture) + 1)
+                continue;
+            // The PDF moved the description tail, last two HSN digits and fourth tax rate onto the next page.
+            var repaired = $"{row.Groups["line"].Value} {row.Groups["name"].Value} {continuation.Groups["name"].Value} " +
+                           $"{row.Groups["hsn"].Value}{continuation.Groups["hsn"].Value} {row.Groups["values"].Value} " +
+                           $"{row.Groups["rates"].Value}+{continuation.Groups["cess"].Value} {row.Groups["tax"].Value} {row.Groups["total"].Value}";
+            pages[i] = pages[i].Remove(row.Index, row.Length).Insert(row.Index, repaired);
+            pages[i + 1] = pages[i + 1].Remove(0, continuation.Length);
+        }
+        return string.Join("\f", pages);
+    }
 
     private static string RepairSplitPageHsn(string text, string rowPattern)
     {

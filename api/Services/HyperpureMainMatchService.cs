@@ -69,7 +69,7 @@ public static class HyperpureMainMatchPolicy
                 .Select(t => new HyperpureMainMatchCandidate(t.Id!, t.IngredientName,
                     string.Equals(source.IngredientName.Trim(), t.IngredientName.Trim(), StringComparison.OrdinalIgnoreCase)
                         ? "Exact name and stock unit match. Confirm the ingredient and variety."
-                        : "Same normalized product name and stock unit; brand prefixes, 'new' and single fixed weight/volume packs may differ. Check ingredient, variety and quality."))
+                        : "Same normalized product name and stock unit; brand prefixes, 'new' and supported pack labels may differ. Check ingredient, variety and quality."))
                 .ToList();
             return new HyperpureMainMatchItem(source.Id!, source.IngredientName, source.Unit, saved?.TargetId, candidates);
         }).ToList());
