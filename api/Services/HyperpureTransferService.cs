@@ -27,27 +27,56 @@ public sealed partial class HyperpurePurchaseService
             .Project(i => new HyperpureInventoryOption(i.Id!, i.IngredientName, i.Unit)).ToListAsync(ct);
         var references = items.SelectMany(i => i.Batches).Select(b => b.ReferenceNumber)
             .OfType<string>().Where(r => !string.IsNullOrWhiteSpace(r)).Distinct().ToArray();
-        var documentDates = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (references.Length > 0)
-        {
-            var documents = await _imports.Find(i => i.OutletId == outletId && i.Status == "confirmed"
-                    && i.StockDestination == "hyperpure" && references.Contains(i.Document.OrderNumber))
-                .Project<BsonDocument>(Builders<HyperpurePurchaseImport>.Projection
-                    .Include(i => i.Document.OrderNumber).Include(i => i.Document.InvoiceDate).Exclude(i => i.Id))
-                .ToListAsync(ct);
-            foreach (var purchase in documents)
-            {
-                var document = purchase["Document"].AsBsonDocument;
-                documentDates.Add(document["OrderNumber"].AsString, document["InvoiceDate"].AsString);
-            }
-        }
+        var documentDates = await DocumentDatesAsync(outletId, references, null, ct);
         return new(items.Select(i => new HyperpureStockItem(i.Id!, i.IngredientName, i.Unit,
             i.CurrentStock, i.CostPerUnit, i.TotalValue, i.Batches
                 .Select(b => new HyperpureStockBatch(b.Id, b.BatchNumber, b.RemainingQuantity, b.CostPerUnit,
                     b.ExpiryDate.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(b.ExpiryDate.Value, DateTimeKind.Utc)) : null,
                     b.InitialQuantity, b.ReferenceNumber != null && documentDates.TryGetValue(b.ReferenceNumber, out var date)
-                        ? date : b.ReceivedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), b.ReferenceNumber))
+                        ? date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+                        : b.ReceivedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), b.ReferenceNumber))
                 .ToList())).ToList(), targets);
+    }
+
+    private async Task<Dictionary<string, DateTime>> DocumentDatesAsync(string outletId, string[] references,
+        IClientSessionHandle? session, CancellationToken ct)
+    {
+        var dates = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        if (references.Length == 0) return dates;
+        var filter = Builders<HyperpurePurchaseImport>.Filter.Where(i => i.OutletId == outletId &&
+            i.Status == "confirmed" && i.StockDestination == "hyperpure" && references.Contains(i.Document.OrderNumber));
+        var find = session == null ? _imports.Find(filter) : _imports.Find(session, filter);
+        var documents = await find.Project<BsonDocument>(Builders<HyperpurePurchaseImport>.Projection
+            .Include(i => i.Document.OrderNumber).Include(i => i.Document.InvoiceDate).Exclude(i => i.Id)).ToListAsync(ct);
+        foreach (var purchase in documents)
+        {
+            var document = purchase["Document"].AsBsonDocument;
+            if (!DateTime.TryParseExact(document["InvoiceDate"].AsString, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var date))
+                throw new HyperpureConflictException("A linked Hyperpure purchase has an invalid document date.");
+            dates.Add(document["OrderNumber"].AsString, DateTime.SpecifyKind(date, DateTimeKind.Utc));
+        }
+        return dates;
+    }
+
+    public async Task ResolveTransferredBatchDatesAsync(IReadOnlyCollection<Inventory> inventory, CancellationToken ct)
+    {
+        foreach (var group in inventory.GroupBy(item => item.OutletId))
+        {
+            if (string.IsNullOrWhiteSpace(group.Key)) continue;
+            var items = group.ToList();
+            var references = items.SelectMany(item => item.Batches ?? [])
+                .Where(batch => batch.SupplierName == "Hyperpure" && !string.IsNullOrWhiteSpace(batch.ReferenceNumber))
+                .Select(batch => batch.ReferenceNumber!).Distinct().ToArray();
+            if (references.Length == 0) continue;
+            var transfers = await _transfers.Find(t => t.Receipt.OutletId == group.Key && references.Contains(t.Id))
+                .ToListAsync(ct);
+            var orders = items.SelectMany(item => item.Batches ?? [])
+                .Select(batch => HyperpureTransferPolicy.PurchaseOrder(batch.BatchNumber))
+                .OfType<string>().Distinct().ToArray();
+            var dates = await DocumentDatesAsync(group.Key, orders, null, ct);
+            HyperpureTransferPolicy.ResolveHistoricalDates(items, transfers, dates);
+        }
     }
 
     private static string TransferId(string key, string outlet)
@@ -97,7 +126,11 @@ public sealed partial class HyperpurePurchaseService
                 var now = MongoService.GetIstNow();
                 var sourceBefore = source.CurrentStock;
                 var targetBefore = target.CurrentStock;
-                var allocations = HyperpureTransferPolicy.Apply(source, target, request.Quantity, id, now, request.SourceBatchId);
+                var references = source.Batches.Select(batch => batch.ReferenceNumber).OfType<string>()
+                    .Where(reference => !string.IsNullOrWhiteSpace(reference)).Distinct().ToArray();
+                var documentDates = await DocumentDatesAsync(outletId, references, s, token);
+                var allocations = HyperpureTransferPolicy.Apply(source, target, request.Quantity, id, now,
+                    request.SourceBatchId, documentDates);
                 var total = allocations.Sum(l => l.TotalCost);
                 var receipt = new HyperpureTransferResponse(id, request.IdempotencyKey, outletId,
                     source.Id!, target.Id!, request.Quantity, source.Unit, total, userId,
@@ -156,7 +189,8 @@ public sealed partial class HyperpurePurchaseService
 public static class HyperpureTransferPolicy
 {
     public static List<HyperpureTransferLine> Apply(Inventory source, Inventory target, decimal quantity,
-        string reference, DateTime now, string? sourceBatchId = null)
+        string reference, DateTime now, string? sourceBatchId = null,
+        IReadOnlyDictionary<string, DateTime>? documentDates = null)
     {
         if (quantity <= 0 || source.OutletId != target.OutletId || !source.IsActive || !target.IsActive ||
             string.IsNullOrWhiteSpace(source.Unit) || source.Unit != target.Unit)
@@ -177,8 +211,10 @@ public static class HyperpureTransferPolicy
         Check(target, true);
         var remaining = quantity;
         var result = new List<HyperpureTransferLine>();
+        DateTime Date(StockBatch batch) => batch.ReferenceNumber != null && documentDates != null &&
+            documentDates.TryGetValue(batch.ReferenceNumber, out var date) ? date : batch.ReceivedDate;
         foreach (var batch in source.Batches.Where(b => b.RemainingQuantity > 0 && (sourceBatchId == null || b.Id == sourceBatchId))
-            .OrderBy(b => b.ReceivedDate).ThenBy(b => b.Id))
+            .OrderBy(Date).ThenBy(b => b.Id))
         {
             var amount = Math.Min(batch.RemainingQuantity, remaining);
             var before = Value(batch);
@@ -188,7 +224,7 @@ public static class HyperpureTransferPolicy
             {
                 BatchNumber = batch.BatchNumber, InitialQuantity = amount, RemainingQuantity = amount,
                 CostPerUnit = cost / amount, PurchasePrice = cost, ExpiryDate = batch.ExpiryDate,
-                ReceivedDate = now, SupplierName = "Hyperpure", ReferenceNumber = reference
+                ReceivedDate = Date(batch), SupplierName = "Hyperpure", ReferenceNumber = reference
             };
             target.Batches.Add(destination);
             result.Add(new(batch.Id, destination.Id, amount, destination.CostPerUnit, cost));
@@ -199,6 +235,31 @@ public static class HyperpureTransferPolicy
         Revalue(target);
         target.LastRestockDate = now;
         return result;
+    }
+
+    public static string? PurchaseOrder(string? batchNumber)
+    {
+        if (string.IsNullOrWhiteSpace(batchNumber)) return null;
+        var separator = batchNumber.LastIndexOf('/');
+        return separator > 0 && int.TryParse(batchNumber[(separator + 1)..], NumberStyles.None,
+            CultureInfo.InvariantCulture, out var line) && line > 0 ? batchNumber[..separator] : null;
+    }
+
+    public static void ResolveHistoricalDates(IEnumerable<Inventory> items, IEnumerable<HyperpureTransfer> transfers,
+        IReadOnlyDictionary<string, DateTime> documentDates)
+    {
+        var receipts = transfers.ToDictionary(transfer => transfer.Id, StringComparer.Ordinal);
+        foreach (var item in items)
+        foreach (var batch in item.Batches ?? [])
+        {
+            var order = PurchaseOrder(batch.BatchNumber);
+            if (batch.SupplierName != "Hyperpure" || batch.ReferenceNumber == null || order == null ||
+                !receipts.TryGetValue(batch.ReferenceNumber, out var transfer) ||
+                transfer.Receipt.OutletId != item.OutletId || transfer.Receipt.TargetInventoryId != item.Id ||
+                !transfer.Receipt.Lines.Any(line => line.TargetBatchId == batch.Id) ||
+                !documentDates.TryGetValue(order, out var date)) continue;
+            batch.ReceivedDate = date;
+        }
     }
 
     private static void Check(Inventory item, bool allowInitial)

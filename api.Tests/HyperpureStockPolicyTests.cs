@@ -1,6 +1,7 @@
 using Cafe.Api.Models;
 using Cafe.Api.Services;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using Moq;
 using System.Text.Json;
@@ -171,6 +172,78 @@ public sealed class HyperpureStockPolicyTests
         Assert.Equal(3, target.Batches.Count);
         Assert.Equal(now.AddDays(10), target.Batches[1].ExpiryDate);
         Assert.Equal("transfer", target.Batches[1].ReferenceNumber);
+        Assert.Equal(now.AddDays(-1), target.Batches[1].ReceivedDate);
+        Assert.Equal(now, target.LastRestockDate);
+    }
+
+    [Fact]
+    public void Transfer_UsesEachPurchaseDocumentDateForFifoAndSelectedLot()
+    {
+        var now = new DateTime(2026, 12, 8, 8, 0, 0, DateTimeKind.Utc);
+        var source = Stock(2, 10);
+        source.Batches = [
+            new() { Id = "later", ReferenceNumber = "LATER", InitialQuantity = 1, RemainingQuantity = 1, CostPerUnit = 10, ReceivedDate = now.AddDays(-3) },
+            new() { Id = "earlier", ReferenceNumber = "EARLIER", InitialQuantity = 1, RemainingQuantity = 1, CostPerUnit = 10, ReceivedDate = now.AddDays(-1) }
+        ];
+        var dates = new Dictionary<string, DateTime> {
+            ["EARLIER"] = new(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc),
+            ["LATER"] = new(2026, 12, 6, 0, 0, 0, DateTimeKind.Utc)
+        };
+        var target = Stock(0, 0);
+        var first = HyperpureTransferPolicy.Apply(source, target, 1, "transfer-1", now, documentDates: dates);
+        Assert.Equal("earlier", Assert.Single(first).SourceBatchId);
+        Assert.Equal(dates["EARLIER"], target.Batches[0].ReceivedDate);
+        var second = HyperpureTransferPolicy.Apply(source, target, 1, "transfer-2", now, "later", dates);
+        Assert.Equal("later", Assert.Single(second).SourceBatchId);
+        Assert.Equal(dates["LATER"], target.Batches[1].ReceivedDate);
+        Assert.Equal(now, target.LastRestockDate);
+        var restored = BsonSerializer.Deserialize<Inventory>(target.ToBson());
+        Assert.Equal(dates["EARLIER"], restored.Batches[0].ReceivedDate);
+        Assert.Equal(dates["LATER"], restored.Batches[1].ReceivedDate);
+    }
+
+    [Fact]
+    public async Task HistoricalTransfers_ResolveEachMatchedLotWithoutAlteringOtherBatches()
+    {
+        var now = new DateTime(2026, 12, 7, 0, 0, 0, DateTimeKind.Utc);
+        var first = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var second = new DateTime(2026, 12, 6, 0, 0, 0, DateTimeKind.Utc);
+        var item = Stock(4, 10);
+        item.Id = "target";
+        item.Batches = [
+            new() { Id = "a", BatchNumber = "ORDER-1/35", ReferenceNumber = "transfer-1", SupplierName = "Hyperpure", ReceivedDate = now },
+            new() { Id = "b", BatchNumber = "ORDER-2/17", ReferenceNumber = "transfer-2", SupplierName = "Hyperpure", ReceivedDate = now },
+            new() { Id = "unmatched", BatchNumber = "ORDER-1/1", ReferenceNumber = "transfer-1", SupplierName = "Hyperpure", ReceivedDate = now },
+            new() { Id = "manual", BatchNumber = "ORDER-1/1", ReferenceNumber = "transfer-1", SupplierName = "Other", ReceivedDate = now },
+            new() { Id = "other-outlet", BatchNumber = "ORDER-1/1", ReferenceNumber = "transfer-3", SupplierName = "Hyperpure", ReceivedDate = now }
+        ];
+        HyperpureTransfer Transfer(string id, string batch, string outlet = Outlet) => new() { Id = id,
+            Receipt = new(id, "key", outlet, "source", "target", 1, "kg", 10, "actor",
+                new DateTimeOffset(now), [new("source-batch", batch, 1, 10, 10)]) };
+        var transfers = new Mock<IMongoCollection<HyperpureTransfer>>();
+        transfers.Setup(collection => collection.FindAsync(It.IsAny<FilterDefinition<HyperpureTransfer>>(),
+                It.IsAny<FindOptions<HyperpureTransfer, HyperpureTransfer>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Cursor(new[] { Transfer("transfer-1", "a"), Transfer("transfer-2", "b"),
+                Transfer("transfer-3", "other-outlet", "other") }));
+        var imports = new Mock<IMongoCollection<HyperpurePurchaseImport>>();
+        imports.Setup(collection => collection.FindAsync(It.IsAny<FilterDefinition<HyperpurePurchaseImport>>(),
+                It.IsAny<FindOptions<HyperpurePurchaseImport, BsonDocument>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Cursor(new[] {
+                new BsonDocument("Document", new BsonDocument { ["OrderNumber"] = "ORDER-1", ["InvoiceDate"] = "2026-12-01" }),
+                new BsonDocument("Document", new BsonDocument { ["OrderNumber"] = "ORDER-2", ["InvoiceDate"] = "2026-12-06" })
+            }));
+        var database = new Mock<IMongoDatabase>();
+        database.Setup(value => value.GetCollection<HyperpureTransfer>("HyperpureTransfers", null)).Returns(transfers.Object);
+        database.Setup(value => value.GetCollection<HyperpurePurchaseImport>("HyperpurePurchaseImports", null)).Returns(imports.Object);
+        var service = new HyperpurePurchaseService(database.Object, Mock.Of<IMongoClient>());
+        await service.ResolveTransferredBatchDatesAsync([item], CancellationToken.None);
+        Assert.Equal(first, item.Batches[0].ReceivedDate);
+        Assert.Equal(second, item.Batches[1].ReceivedDate);
+        Assert.Equal(now, item.Batches[2].ReceivedDate);
+        Assert.Equal(now, item.Batches[3].ReceivedDate);
+        Assert.Equal(now, item.Batches[4].ReceivedDate);
+        Assert.Equal(4, item.CurrentStock);
+        Assert.Equal(40, item.TotalValue);
     }
 
     [Theory]

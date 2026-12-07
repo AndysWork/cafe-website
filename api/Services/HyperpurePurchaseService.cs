@@ -15,6 +15,7 @@ public interface IHyperpurePurchaseService
     Task<HyperpurePreviewResponse> ConfirmAsync(string id, string outletId, string userId, ConfirmHyperpurePurchaseRequest request, CancellationToken ct);
     Task DeleteAsync(string id, string outletId, string userId, DateTimeOffset confirmedAt, CancellationToken ct);
     Task<HyperpureStockResponse> StockAsync(string outletId, CancellationToken ct);
+    Task ResolveTransferredBatchDatesAsync(IReadOnlyCollection<Inventory> inventory, CancellationToken ct);
     Task<HyperpureMainMatchResponse> MainMatchesAsync(string outletId, CancellationToken ct);
     Task SaveMainMatchAsync(string sourceId, string targetId, string outletId, string userId, CancellationToken ct);
     Task ClearMainMatchAsync(string sourceId, string outletId, CancellationToken ct);

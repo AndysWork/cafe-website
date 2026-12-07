@@ -2250,18 +2250,41 @@
 }
 
 // Batch Details Modal
-.batch-details-modal {
-  max-width: 850px;
-  width: 95%;
+.modal.modal-large.batch-details-modal {
+  max-width: 1320px;
+  width: 100%;
+
+  .modal-header {
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .header-title-group {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .btn-close {
+    flex-shrink: 0;
+  }
+
+  .modal-body {
+    min-width: 0;
+    container-type: inline-size;
+  }
+
+  .modal-footer {
+    flex-wrap: wrap;
+  }
 
   .batch-summary-grid {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 14px;
     margin-bottom: 20px;
 
     @media (max-width: 768px) {
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     @media (max-width: 480px) {
@@ -2276,6 +2299,8 @@
       padding: 14px 16px;
       display: flex;
       flex-direction: column;
+      min-width: 0;
+      overflow-wrap: anywhere;
       box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
 
       .metric-title {
@@ -2303,12 +2328,12 @@
   }
 
   .batch-table-container {
-    overflow-x: auto;
     border: 1px solid #E2E8F0;
     border-radius: 10px;
 
     .batch-table {
       width: 100%;
+      table-layout: fixed;
       border-collapse: collapse;
       font-size: 0.875rem;
 
@@ -2319,13 +2344,14 @@
         text-align: left;
         padding: 10px 14px;
         border-bottom: 1px solid #E2E8F0;
-        white-space: nowrap;
+        overflow-wrap: anywhere;
       }
 
       td {
         padding: 12px 14px;
         border-bottom: 1px solid #F1F5F9;
         color: #1E293B;
+        overflow-wrap: anywhere;
 
         .depleted-tag {
           font-size: 0.7rem;
@@ -2350,12 +2376,60 @@
         font-weight: 600;
         cursor: pointer;
         transition: all 0.15s ease;
-        white-space: nowrap;
+        white-space: normal;
+        overflow-wrap: anywhere;
 
         &:hover {
           background: #DC2626;
           color: white;
           transform: translateY(-1px);
+        }
+      }
+    }
+  }
+
+  @container (max-width: 900px) {
+    .batch-table-container {
+      border: 0;
+
+      .batch-table {
+        display: block;
+
+        thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
+        }
+
+        tbody {
+          display: grid;
+          gap: 12px;
+        }
+
+        tr {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          border: 1px solid #E2E8F0;
+          border-radius: 10px;
+          overflow: hidden;
+        }
+
+        td {
+          display: block;
+          min-width: 0;
+          padding: 8px 10px;
+
+          &::before {
+            content: attr(data-label);
+            display: block;
+            color: #64748B;
+            font-size: 0.7rem;
+            font-weight: 700;
+            margin-bottom: 3px;
+          }
         }
       }
     }

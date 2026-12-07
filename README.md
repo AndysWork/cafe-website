@@ -744,8 +744,10 @@ outlet-scoped and cost-preserving, retaining source/target batch IDs in the audi
 The optional API `sourceBatchId` is part of the persisted recovery request and
 idempotency identity. After an uncertain response, check status and retry only
 the identical saved request. Historical FIFO requests remain compatible.
-Destination stock-in dates still record transfer time; source document-based
-delivery dates remain visible in Hyperpure lot history.
+Destination lots retain the source document date as their received date. Existing
+transferred lots show the document date when their transfer audit and purchase
+reference can be matched; unmatched legacy lots retain their recorded date.
+Transfer history and transactions continue to record the actual transfer time.
 
 ### AI-generated main inventory definitions
 

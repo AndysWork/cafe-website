@@ -16,15 +16,18 @@ public class InventoryQueryFunction
     private readonly MongoService _mongoService;
     private readonly AuthService _authService;
     private readonly ILogger<InventoryQueryFunction> _logger;
+    private readonly IHyperpurePurchaseService _hyperpure;
 
     public InventoryQueryFunction(
         MongoService mongoService,
         AuthService authService,
-        ILogger<InventoryQueryFunction> logger)
+        ILogger<InventoryQueryFunction> logger,
+        IHyperpurePurchaseService hyperpure)
     {
         _mongoService = mongoService;
         _authService = authService;
         _logger = logger;
+        _hyperpure = hyperpure;
     }
 
     [Function("GetAllInventory")]
@@ -44,6 +47,7 @@ public class InventoryQueryFunction
             var outletId = OutletHelper.GetOutletIdForAdmin(req, _authService);
             var (page, pageSize) = Helpers.PaginationHelper.ParsePagination(req);
             var inventory = await _mongoService.GetAllInventoryAsync(outletId, page, pageSize);
+            await _hyperpure.ResolveTransferredBatchDatesAsync(inventory, CancellationToken.None);
             
             var response = req.CreateResponse(HttpStatusCode.OK);
             if (page.HasValue && pageSize.HasValue)
@@ -83,6 +87,7 @@ public class InventoryQueryFunction
             var outletId = OutletHelper.GetOutletIdForAdmin(req, _authService);
             var (page, pageSize) = Helpers.PaginationHelper.ParsePagination(req);
             var inventory = await _mongoService.GetActiveInventoryAsync(outletId, page, pageSize);
+            await _hyperpure.ResolveTransferredBatchDatesAsync(inventory, CancellationToken.None);
             var response = req.CreateResponse(HttpStatusCode.OK);
             await response.WriteAsJsonAsync(inventory);
             return response;
@@ -120,6 +125,7 @@ public class InventoryQueryFunction
                 return notFoundResponse;
             }
 
+            await _hyperpure.ResolveTransferredBatchDatesAsync([inventory], CancellationToken.None);
             var response = req.CreateResponse(HttpStatusCode.OK);
             await response.WriteAsJsonAsync(inventory);
             return response;
@@ -368,6 +374,7 @@ public class InventoryQueryFunction
                 return notFoundResponse;
             }
 
+            await _hyperpure.ResolveTransferredBatchDatesAsync([inventory], CancellationToken.None);
             var response = req.CreateResponse(HttpStatusCode.OK);
             await response.WriteAsJsonAsync(inventory);
             return response;

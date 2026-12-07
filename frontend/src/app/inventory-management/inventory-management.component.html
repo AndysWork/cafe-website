@@ -1075,23 +1075,23 @@
             </thead>
             <tbody>
               <tr *ngFor="let batch of selectedBatchItem.batches" [class.depleted-row]="batch.remainingQuantity <= 0">
-                <td>
+                <td data-label="Batch / Ref #">
                   <strong>{{ batch.batchNumber || batch.referenceNumber || 'Standard Batch' }}</strong>
                   <div *ngIf="batch.remainingQuantity <= 0" class="depleted-tag">Depleted</div>
                 </td>
-                <td>{{ formatDate(batch.receivedDate) }}</td>
-                <td>
+                <td data-label="Received Date">{{ formatDate(batch.receivedDate) }}</td>
+                <td data-label="Remaining / Initial">
                   <strong>{{ batch.remainingQuantity }}</strong> / {{ batch.initialQuantity }} {{ selectedBatchItem.unit }}
                 </td>
-                <td>{{ formatCurrency(batch.costPerUnit) }}</td>
-                <td>{{ batch.purchasePrice ? formatCurrency(batch.purchasePrice) : 'N/A' }}</td>
-                <td>
+                <td data-label="Cost / Unit">{{ formatCurrency(batch.costPerUnit) }}</td>
+                <td data-label="Batch Buy Price">{{ batch.purchasePrice ? formatCurrency(batch.purchasePrice) : 'N/A' }}</td>
+                <td data-label="Expiry Date">
                   <span *ngIf="batch.expiryDate">
                     {{ formatDate(batch.expiryDate) }}
                   </span>
                   <span *ngIf="!batch.expiryDate" class="text-muted">Not specified</span>
                 </td>
-                <td>
+                <td data-label="Shelf-life Status">
                   <ng-container *ngIf="batch.remainingQuantity > 0 && batch.expiryDate; else depletedOrNoExp">
                     <ng-container *ngIf="getDaysUntilExpiry(batch.expiryDate) as d">
                       <span *ngIf="d < 0" class="badge-exp badge-expired">Expired ({{ -d }}d ago)</span>
@@ -1110,8 +1110,8 @@
                     <span *ngIf="batch.remainingQuantity > 0 && !batch.expiryDate" class="text-muted">-</span>
                   </ng-template>
                 </td>
-                <td>{{ batch.supplierName || 'N/A' }}</td>
-                <td>
+                <td data-label="Supplier">{{ batch.supplierName || 'N/A' }}</td>
+                <td data-label="Action">
                   <button *ngIf="batch.remainingQuantity > 0"
                           (click)="openWastageModal(batch)"
                           class="btn-wastage-action"
