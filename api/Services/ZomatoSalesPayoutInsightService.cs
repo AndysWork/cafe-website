@@ -24,6 +24,7 @@ public partial class ZomatoSalesPayoutInsightService
             AdditionalDeductions = settlementData.AdditionalDeductionRows,
             AdditionalTotals = settlementData.AdditionalDeductionTotals
         };
+        ExcludeHyperpureDeductions(source.AdditionalDeductions, source.AdditionalTotals);
         return new ParsedZomatoReport(
             BuildInsights(source.Orders, source.Settlements, source.AdditionalDeductions, source.AdditionalTotals),
             source);
@@ -769,6 +770,35 @@ public partial class ZomatoSalesPayoutInsightService
             Rows = rows,
             Totals = totals
         };
+    }
+
+    internal static void ExcludeHyperpureDeductions(
+        List<AdditionalDeductionRow> rows, List<AdditionalDeductionTotal> totals)
+    {
+        var hyperpureTotal = totals.FirstOrDefault(t =>
+            t.Label.StartsWith("Total Hyperpure", StringComparison.OrdinalIgnoreCase));
+        var hyperpureRows = rows.Where(r => !r.IsAddition &&
+            (r.Type.Contains("Hyperpure", StringComparison.OrdinalIgnoreCase) ||
+             r.Section.Contains("Hyperpure", StringComparison.OrdinalIgnoreCase))).ToList();
+        var hyperpureAmounts = hyperpureTotal ?? new AdditionalDeductionTotal
+        {
+            TotalAmount = hyperpureRows.Sum(r => r.TotalAmount),
+            AdjustedAmount = hyperpureRows.Sum(r => r.AdjustedAmount),
+            OutstandingAmount = hyperpureRows.Sum(r => r.OutstandingAmount)
+        };
+
+        foreach (var total in totals.Where(t =>
+                     t.Label.StartsWith("Total Deductions", StringComparison.OrdinalIgnoreCase)))
+        {
+            total.TotalAmount = Round2(total.TotalAmount - hyperpureAmounts.TotalAmount);
+            total.AdjustedAmount = Round2(total.AdjustedAmount - hyperpureAmounts.AdjustedAmount);
+            total.OutstandingAmount = Round2(total.OutstandingAmount - hyperpureAmounts.OutstandingAmount);
+        }
+
+        rows.RemoveAll(r => !r.IsAddition &&
+            (r.Type.Contains("Hyperpure", StringComparison.OrdinalIgnoreCase) ||
+             r.Section.Contains("Hyperpure", StringComparison.OrdinalIgnoreCase)));
+        totals.RemoveAll(t => t.Label.StartsWith("Total Hyperpure", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string? GetStartDate(IEnumerable<OrderHistoryRow> orderRows, IEnumerable<SettlementRow> settlementRows)

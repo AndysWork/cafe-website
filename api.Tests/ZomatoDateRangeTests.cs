@@ -180,6 +180,73 @@ public sealed class ZomatoDateRangeTests
         Assert.Equal("Coffee", Assert.Single(result.ItemSalesInsights).ItemName);
     }
 
+    [Fact]
+    public async Task ParserExcludesHyperpureFromAdditionalDeductionRowsAndTotals()
+    {
+        ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
+        using var csv = new MemoryStream(Encoding.UTF8.GetBytes("Order ID,Order Placed At,Order Status\n"));
+        using var workbook = new ExcelPackage();
+        var orders = workbook.Workbook.Worksheets.Add("Order Level");
+        orders.Cells[1, 1].Value = "S No";
+        orders.Cells[1, 2].Value = "Order ID";
+        var sheet = workbook.Workbook.Worksheets.Add("Addition Deductions Details");
+        sheet.Cells[1, 2].Value = "Deduction Type";
+        sheet.Cells[2, 2].Value = "A) Investments in growth services";
+        sheet.Cells[3, 2].Value = "Type";
+        sheet.Cells[4, 2].Value = "ADS";
+        sheet.Cells[4, 7].Value = 6804.19m;
+        sheet.Cells[4, 8].Value = 6804.19m;
+        sheet.Cells[5, 2].Value = "Total Ads & miscellaneous services";
+        sheet.Cells[5, 7].Value = 6804.19m;
+        sheet.Cells[5, 8].Value = 6804.19m;
+        sheet.Cells[6, 2].Value = "B) Investments in Hyperpure";
+        sheet.Cells[7, 2].Value = "Type";
+        sheet.Cells[8, 2].Value = "Hyperpure";
+        sheet.Cells[8, 7].Value = 9151.15m;
+        sheet.Cells[8, 8].Value = 9151.15m;
+        sheet.Cells[9, 2].Value = "Total Hyperpure";
+        sheet.Cells[9, 7].Value = 9151.15m;
+        sheet.Cells[9, 8].Value = 9151.15m;
+        sheet.Cells[10, 2].Value = "Total Deductions (A) + (B) + (C)";
+        sheet.Cells[10, 7].Value = 15955.34m;
+        sheet.Cells[10, 8].Value = 15955.34m;
+        using var excel = new MemoryStream(workbook.GetAsByteArray());
+
+        var parsed = await _service.ParseReportAsync(csv, excel);
+
+        var deduction = Assert.Single(parsed.Insights.AdditionalDeductionDetails);
+        Assert.Equal("ADS", deduction.Type);
+        Assert.Equal(6804.19m, Assert.Single(parsed.Insights.AdditionalDeductionTotals,
+            t => t.Label.StartsWith("Total Deductions", StringComparison.OrdinalIgnoreCase)).AdjustedAmount);
+        Assert.DoesNotContain(parsed.Insights.AdditionalDeductionTotals,
+            t => t.Label.StartsWith("Total Hyperpure", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(6804.19m, parsed.Insights.SettlementSummary.AdditionalDeductionsAdjusted);
+    }
+
+    [Fact]
+    public void SavedReportsExcludeLegacyHyperpureDeductionsFromRangeAndDashboardTotals()
+    {
+        var source = Source("legacy", 26, 31, Order("one", 28, 100));
+        var data = ReadSource(source);
+        data.AdditionalDeductions.Add(new()
+        {
+            Section = "B) Investments in Hyperpure", Type = "Hyperpure", AdjustedAmount = 9151.15m
+        });
+        data.AdditionalTotals =
+        [
+            new() { Label = "Total Hyperpure", AdjustedAmount = 9151.15m },
+            new() { Label = "Total Deductions (A) + (B) + (C)", AdjustedAmount = 15955.34m }
+        ];
+        source.SourceData = Serialize(data);
+
+        var result = _service.GenerateRangeInsights([source], Day(26), Day(31));
+        var dashboardAdjustment = Assert.Single(ZomatoSalesPayoutInsightService.ToDashboardAdjustments([source]));
+
+        Assert.Equal(6804.19m, result.SettlementSummary.AdditionalDeductionsAdjusted);
+        Assert.Equal(6804.19m, dashboardAdjustment.AdditionalDeductions);
+        Assert.Empty(result.AdditionalDeductionDetails);
+    }
+
     private static OrderHistoryRow Order(string id, int day, decimal total, int hour = 0) => new()
     {
         OrderId = id, PlacedAt = Day(day).AddHours(hour), Status = "Delivered",

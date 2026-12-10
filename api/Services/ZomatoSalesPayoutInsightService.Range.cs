@@ -35,6 +35,8 @@ public partial class ZomatoSalesPayoutInsightService
             .Select(r => (Record: r, Data: JsonSerializer.Deserialize<ZomatoReportSourceData>(r.SourceData!.ToJson(settings))
                 ?? throw new InvalidOperationException("Saved source data is unreadable. Re-upload the affected reports.")))
             .ToList();
+        foreach (var source in sources)
+            ExcludeHyperpureDeductions(source.Data.AdditionalDeductions, source.Data.AdditionalTotals);
 
         // Check interval coverage, not daily order counts: a covered day can legitimately have no orders.
         var coveredThrough = start.DayNumber - 1;

@@ -130,6 +130,7 @@ public partial class ZomatoSalesPayoutInsightService
             {
                 var data = JsonSerializer.Deserialize<ZomatoReportSourceData>(r.SourceData!.ToJson(settings))
                     ?? new ZomatoReportSourceData();
+                ExcludeHyperpureDeductions(data.AdditionalDeductions, data.AdditionalTotals);
                 decimal Adjusted(bool isAddition) =>
                     data.AdditionalTotals.FirstOrDefault(t => t.Label.StartsWith(
                         isAddition ? "Total Additions" : "Total Deductions", StringComparison.OrdinalIgnoreCase))?.AdjustedAmount
