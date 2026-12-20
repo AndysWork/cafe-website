@@ -140,6 +140,73 @@
     </article>
   </section>
 
+  <section class="payments-panel historical-bills">
+    <div class="history-header">
+      <div>
+        <h2 class="section-title">Historic settled bills</h2>
+        <p class="history-hint">Search by the date the table session started. Select up to 31 days at a time.</p>
+      </div>
+      <form class="history-filter" (ngSubmit)="loadHistoricalBills()">
+        <label>From <input type="date" name="historyStartDate" [(ngModel)]="historyStartDate" required /></label>
+        <label>To <input type="date" name="historyEndDate" [(ngModel)]="historyEndDate" required /></label>
+        <button type="submit" class="refresh-button" [disabled]="historyLoading">
+          {{ historyLoading ? 'Searching…' : 'Find bills' }}
+        </button>
+      </form>
+    </div>
+    <p class="history-error" role="alert" *ngIf="historyError">{{ historyError }}</p>
+    <p class="empty" *ngIf="historyLoading">Loading historic bills…</p>
+    <p class="empty" *ngIf="historyLoaded && !historyLoading && !historicalSessions.length && !historicalTakeawayOrders.length">
+      No settled dine-in or takeaway bills found in this date range.
+    </p>
+
+    <h3 class="history-subtitle" *ngIf="historicalSessions.length">Dine-in</h3>
+    <article class="payment-card" *ngFor="let session of historicalSessions">
+      <div class="payment-header">
+        <div>
+          <span class="table-label">TABLE {{ session.tableNumber }}</span>
+          <h2>{{ session.customerName || 'Guest' }}</h2>
+          <small>
+            Opened {{ session.createdAt | date:'medium':'+0530' }}
+            <span *ngIf="session.settledAt"> · Settled {{ session.settledAt | date:'medium':'+0530' }}</span>
+          </small>
+        </div>
+        <span class="payment-method">Paid · ₹{{ session.grandTotal | number:'1.2-2' }}</span>
+      </div>
+      <button
+        type="button"
+        class="refresh-button print-bill-button"
+        [disabled]="!!printingSessionId"
+        (click)="printBill(session.sessionId)"
+      >
+        {{ printingSessionId === session.sessionId ? 'Printing…' : 'Print bill' }}
+      </button>
+    </article>
+
+    <h3 class="history-subtitle" *ngIf="historicalTakeawayOrders.length">Takeaway</h3>
+    <article class="payment-card" *ngFor="let order of historicalTakeawayOrders">
+      <div class="payment-header">
+        <div>
+          <span class="table-label">TOKEN {{ order.token }}</span>
+          <h2>{{ order.customerName || 'Guest' }}</h2>
+          <small>
+            Ordered {{ order.createdAt | date:'medium':'+0530' }}
+            <span *ngIf="order.handedOverAt"> · Handed over {{ order.handedOverAt | date:'medium':'+0530' }}</span>
+          </small>
+        </div>
+        <span class="payment-method">Paid · ₹{{ order.total | number:'1.2-2' }}</span>
+      </div>
+      <button
+        type="button"
+        class="refresh-button print-bill-button"
+        [disabled]="!!printingSessionId"
+        (click)="printTakeawayBill(order)"
+      >
+        {{ printingSessionId === order.orderId ? 'Printing…' : 'Print bill' }}
+      </button>
+    </article>
+  </section>
+
   <section class="payments-panel">
     <h2 class="section-title">Order cancellation desk</h2>
     <p class="empty" *ngIf="loading && !activeShopOrders.length">Loading active dine-in, takeaway, and phone orders…</p>

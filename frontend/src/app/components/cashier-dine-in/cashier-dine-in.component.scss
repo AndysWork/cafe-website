@@ -50,6 +50,57 @@ h1 {
   margin-top: 28px;
 }
 
+.historical-bills {
+  margin-top: 28px;
+}
+
+.history-header,
+.history-filter {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.history-hint {
+  margin: 5px 0 0;
+  color: #77766e;
+  font-size: 13px;
+}
+
+.history-filter {
+  flex-wrap: wrap;
+}
+
+.history-filter label {
+  display: grid;
+  gap: 5px;
+  color: #625f55;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.history-filter input {
+  min-width: 145px;
+  padding: 9px;
+  border: 1px solid #ddd9ce;
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+}
+
+.history-error {
+  margin: 0;
+  color: #9b3324;
+  font-size: 13px;
+}
+
+.history-subtitle {
+  margin: 10px 0 -4px;
+  color: #514e45;
+  font-size: 15px;
+}
+
 .section-title {
   margin: 0 0 2px;
   font-size: 20px;
@@ -294,6 +345,16 @@ dd {
   .page-header {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .history-header,
+  .history-filter {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .history-filter input {
+    width: 100%;
   }
 
   .direct-payment-controls {

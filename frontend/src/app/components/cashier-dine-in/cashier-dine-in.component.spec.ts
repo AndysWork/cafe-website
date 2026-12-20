@@ -5,12 +5,16 @@ import { CashierActiveDineInSession, DineInService } from '../../services/dine-i
 import { BillPrinterService } from '../../services/bill-printer.service';
 import { DineInBill } from '../../models/dine-in.model';
 import { Order, OrderService } from '../../services/order.service';
+import { TakeawayService, WaiterTakeawayOrder } from '../../services/takeaway.service';
+import { OutletService } from '../../services/outlet.service';
 
 describe('CashierDineInComponent bill printing', () => {
   let component: CashierDineInComponent;
   let dineIn: jasmine.SpyObj<DineInService>;
   let printer: jasmine.SpyObj<BillPrinterService>;
   let orderService: jasmine.SpyObj<OrderService>;
+  let takeawayService: jasmine.SpyObj<TakeawayService>;
+  let outletService: jasmine.SpyObj<OutletService>;
   let settings: any;
 
   const session = (overrides: Partial<CashierActiveDineInSession> = {}): CashierActiveDineInSession => ({
@@ -31,8 +35,9 @@ describe('CashierDineInComponent bill printing', () => {
 
   beforeEach(() => {
     dineIn = jasmine.createSpyObj<DineInService>('DineInService',
-      ['getCashierPendingDineInPayments', 'confirmPayment', 'recordCashierPayment', 'getStaffSessionBill']);
+      ['getCashierPendingDineInPayments', 'getCashierDineInHistory', 'confirmPayment', 'recordCashierPayment', 'getStaffSessionBill']);
     dineIn.getStaffSessionBill.and.returnValue(of(bill()));
+    dineIn.getCashierDineInHistory.and.returnValue(of({ sessions: [] }));
     settings = { mode: 'ble', paperWidth: 32, autoPrint: { dineInBillRequested: true, dineInSettled: true } };
     printer = jasmine.createSpyObj<BillPrinterService>('BillPrinterService', ['autoPrint', 'print'], { settings });
     printer.autoPrint.and.resolveTo(true);
@@ -40,13 +45,19 @@ describe('CashierDineInComponent bill printing', () => {
     orderService = jasmine.createSpyObj<OrderService>('OrderService', ['getAllOrders', 'updateOrderStatus']);
     orderService.getAllOrders.and.returnValue(of([]));
     orderService.updateOrderStatus.and.returnValue(of({ message: 'Order status updated successfully', status: 'cancelled' }));
+    takeawayService = jasmine.createSpyObj<TakeawayService>('TakeawayService', ['getCashierHistory']);
+    takeawayService.getCashierHistory.and.returnValue(of({ orders: [] }));
+    outletService = jasmine.createSpyObj<OutletService>('OutletService', ['getSelectedOutlet']);
+    outletService.getSelectedOutlet.and.returnValue(null);
     spyOn(window, 'confirm').and.returnValue(true);
 
     TestBed.configureTestingModule({
       providers: [
         { provide: DineInService, useValue: dineIn },
         { provide: BillPrinterService, useValue: printer },
-        { provide: OrderService, useValue: orderService }
+        { provide: OrderService, useValue: orderService },
+        { provide: TakeawayService, useValue: takeawayService },
+        { provide: OutletService, useValue: outletService }
       ]
     });
     component = TestBed.runInInjectionContext(() => new CashierDineInComponent());
@@ -106,6 +117,57 @@ describe('CashierDineInComponent bill printing', () => {
     await component.printBill('s1');
     expect(printer.print).toHaveBeenCalledTimes(1);
     expect(component.billPrompts.length).toBe(0);
+  });
+
+  it('loads historic settled sessions and prints the selected bill', async () => {
+    component.historyStartDate = '2025-01-01';
+    component.historyEndDate = '2025-01-07';
+    dineIn.getCashierDineInHistory.and.returnValue(of({
+      sessions: [{
+        sessionId: 'old-session', tableNumber: 'T4', status: 'paid', paymentStatus: 'paid',
+        createdAt: '2025-01-02T10:00:00+05:30', grandTotal: 125, amountPaid: 125, amountDue: 0
+      }]
+    }));
+
+    component.loadHistoricalBills();
+    expect(dineIn.getCashierDineInHistory).toHaveBeenCalledOnceWith('2025-01-01', '2025-01-07');
+    expect(component.historicalSessions[0].sessionId).toBe('old-session');
+
+    await component.printBill('old-session');
+    expect(dineIn.getStaffSessionBill).toHaveBeenCalledWith('old-session');
+    expect(printer.print).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects historic bill searches longer than 31 days', () => {
+    component.historyStartDate = '2025-01-01';
+    component.historyEndDate = '2025-02-01';
+
+    component.loadHistoricalBills();
+
+    expect(dineIn.getCashierDineInHistory).not.toHaveBeenCalled();
+    expect(component.historyError).toContain('no more than 31 days');
+  });
+
+  it('loads and prints historic settled takeaway bills', async () => {
+    component.historyStartDate = '2025-01-01';
+    component.historyEndDate = '2025-01-07';
+    const takeaway = {
+      orderId: 'old-takeaway', token: 'K-014', status: 'delivered', customerName: 'Asha',
+      subtotal: 100, packagingCharge: 10, total: 110, paymentStatus: 'paid',
+      createdAt: '2025-01-02T10:00:00+05:30',
+      items: [{ name: 'Tea', quantity: 2, unitPrice: 50, total: 100, addOns: [] }]
+    } as WaiterTakeawayOrder;
+    takeawayService.getCashierHistory.and.returnValue(of({ orders: [takeaway] }));
+
+    component.loadHistoricalBills();
+    expect(takeawayService.getCashierHistory).toHaveBeenCalledOnceWith('2025-01-01', '2025-01-07');
+    expect(component.historicalTakeawayOrders).toEqual([takeaway]);
+
+    await component.printTakeawayBill(takeaway);
+    expect(printer.print).toHaveBeenCalledTimes(1);
+    expect((printer.print.calls.mostRecent().args[0] as Array<{ text: string }>).map(line => line.text).join('\n'))
+      .toContain('TAKEAWAY BILL - PAID');
+    expect(component.successMessage).toContain('K-014');
   });
 
   it('keeps the amount the cashier is typing when a background refresh runs', () => {

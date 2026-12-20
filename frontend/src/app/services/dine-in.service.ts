@@ -98,6 +98,19 @@ export interface CashierActiveDineInSession {
   hasPendingPayment: boolean;
 }
 
+export interface CashierHistoricalDineInSession {
+  sessionId: string;
+  tableNumber: string;
+  customerName?: string;
+  status: string;
+  paymentStatus: string;
+  createdAt: string;
+  settledAt?: string;
+  grandTotal: number;
+  amountPaid: number;
+  amountDue: number;
+}
+
 export interface DineInSalesReport {
   startDate: string;
   endDate: string;
@@ -535,6 +548,17 @@ export class DineInService {
     return this.http.post<{ message: string }>(
       `${this.apiUrl}/dine-in/session/${encodeURIComponent(sessionId)}/cashier/payment${query}`,
       payment
+    );
+  }
+
+  public getCashierDineInHistory(startDate: string, endDate: string): Observable<{
+    sessions: CashierHistoricalDineInSession[];
+  }> {
+    const outletId = this.outletService.getSelectedOutletId();
+    const params = new URLSearchParams({ startDate, endDate });
+    if (outletId) params.set('outletId', outletId);
+    return this.http.get<{ sessions: CashierHistoricalDineInSession[] }>(
+      `${this.apiUrl}/dine-in/cashier/history?${params.toString()}`
     );
   }
 

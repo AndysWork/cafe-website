@@ -1,9 +1,10 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Subscription, firstValueFrom, interval } from 'rxjs';
+import { Subscription, firstValueFrom, forkJoin, interval } from 'rxjs';
 import {
   CashierActiveDineInSession,
+  CashierHistoricalDineInSession,
   CashierPendingDineInPayment,
   DineInService
 } from '../../services/dine-in.service';
@@ -12,6 +13,10 @@ import { DineInBill } from '../../models/dine-in.model';
 import { renderDineInBill } from '../../utils/bill-receipt';
 import { BillPrinterControlComponent } from '../bill-printer-control/bill-printer-control.component';
 import { Order, OrderService } from '../../services/order.service';
+import { getIstDateString } from '../../utils/date-utils';
+import { TakeawayService, WaiterTakeawayOrder } from '../../services/takeaway.service';
+import { renderTakeawayBill } from '../../utils/bill-receipt';
+import { OutletService } from '../../services/outlet.service';
 
 export interface BillPrintPrompt {
   sessionId: string;
@@ -32,7 +37,10 @@ export class CashierDineInComponent implements OnInit, OnDestroy {
   private readonly dineInService = inject(DineInService);
   private readonly billPrinter = inject(BillPrinterService);
   private readonly orderService = inject(OrderService);
+  private readonly takeawayService = inject(TakeawayService);
+  private readonly outletService = inject(OutletService);
   private readonly subscriptions = new Subscription();
+  private historyRequest?: Subscription;
   /** Sessions already known to be in bill_requested, so each request prints once. */
   private readonly knownBillRequests = new Set<string>();
   private billRequestsSeeded = false;
@@ -42,7 +50,14 @@ export class CashierDineInComponent implements OnInit, OnDestroy {
 
   payments: CashierPendingDineInPayment[] = [];
   sessions: CashierActiveDineInSession[] = [];
+  historicalSessions: CashierHistoricalDineInSession[] = [];
+  historicalTakeawayOrders: WaiterTakeawayOrder[] = [];
   activeShopOrders: Order[] = [];
+  historyStartDate = '';
+  historyEndDate = '';
+  historyLoading = false;
+  historyLoaded = false;
+  historyError = '';
   paymentAmounts: Record<string, number> = {};
   paymentMethods: Record<string, 'cash_at_counter' | 'upi-qr'> = {};
   billPrompts: BillPrintPrompt[] = [];
@@ -53,14 +68,69 @@ export class CashierDineInComponent implements OnInit, OnDestroy {
   successMessage = '';
 
   ngOnInit(): void {
+    this.historyEndDate = getIstDateString();
+    this.historyStartDate = this.shiftDateInput(this.historyEndDate, -6);
     this.loadPayments();
     this.subscriptions.add(interval(POLL_INTERVAL_MS).subscribe(() => {
       if (!this.loading && !this.confirmingSessionId) this.loadPayments(true);
     }));
   }
 
+  loadHistoricalBills(): void {
+    if (!this.historyStartDate || !this.historyEndDate || this.historyStartDate > this.historyEndDate) {
+      this.historyError = 'Choose a valid start and end date.';
+      return;
+    }
+
+    const start = new Date(`${this.historyStartDate}T00:00:00Z`);
+    const end = new Date(`${this.historyEndDate}T00:00:00Z`);
+    if ((end.getTime() - start.getTime()) / 86400000 > 30) {
+      this.historyError = 'Choose a date range of no more than 31 days.';
+      return;
+    }
+
+    this.historyLoading = true;
+    this.historyError = '';
+    this.historyLoaded = false;
+    this.historicalSessions = [];
+    this.historicalTakeawayOrders = [];
+    this.historyRequest?.unsubscribe();
+    this.historyRequest = forkJoin({
+      dineIn: this.dineInService.getCashierDineInHistory(this.historyStartDate, this.historyEndDate),
+      takeaways: this.takeawayService.getCashierHistory(this.historyStartDate, this.historyEndDate)
+    }).subscribe({
+      next: result => {
+        this.historicalSessions = result.dineIn.sessions || [];
+        this.historicalTakeawayOrders = result.takeaways.orders || [];
+        this.historyLoaded = true;
+        this.historyLoading = false;
+      },
+      error: error => {
+        this.historyError = error?.error?.error || error?.message || 'Could not load historical bills.';
+        this.historyLoading = false;
+      }
+    });
+  }
+
+  async printTakeawayBill(order: WaiterTakeawayOrder): Promise<void> {
+    if (this.printingSessionId) return;
+    this.printingSessionId = order.orderId;
+    this.errorMessage = '';
+    try {
+      await this.billPrinter.print(renderTakeawayBill(
+        order, this.outletService.getSelectedOutlet()?.outletName, this.billPrinter.settings.paperWidth
+      ));
+      this.successMessage = `Takeaway bill printed for token ${order.token}.`;
+    } catch (error: any) {
+      this.errorMessage = error?.message || 'Could not print the takeaway bill.';
+    } finally {
+      this.printingSessionId = '';
+    }
+  }
+
   ngOnDestroy(): void {
     this.subscriptions.unsubscribe();
+    this.historyRequest?.unsubscribe();
   }
 
   loadPayments(silent = false): void {
@@ -188,6 +258,16 @@ export class CashierDineInComponent implements OnInit, OnDestroy {
       return order.channel;
     }
     return undefined;
+  }
+
+  private shiftDateInput(date: string, days: number): string {
+    const [year, month, day] = date.split('-').map(Number);
+    const shifted = new Date(Date.UTC(year, month - 1, day + days));
+    return [
+      shifted.getUTCFullYear(),
+      String(shifted.getUTCMonth() + 1).padStart(2, '0'),
+      String(shifted.getUTCDate()).padStart(2, '0')
+    ].join('-');
   }
 
   confirmPayment(payment: CashierPendingDineInPayment): void {

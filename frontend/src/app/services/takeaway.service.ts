@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import { OutletService } from './outlet.service';
@@ -72,6 +72,13 @@ export class TakeawayService {
 
   getActiveOrders(): Observable<{ orders: WaiterTakeawayOrder[] }> {
     return this.http.get<{ orders: WaiterTakeawayOrder[] }>(`${this.apiUrl}${this.outletQuery()}`);
+  }
+
+  getCashierHistory(startDate: string, endDate: string): Observable<{ orders: WaiterTakeawayOrder[] }> {
+    let params = new HttpParams().set('startDate', startDate).set('endDate', endDate);
+    const outletId = this.outletService.getSelectedOutletId();
+    if (outletId) params = params.set('outletId', outletId);
+    return this.http.get<{ orders: WaiterTakeawayOrder[] }>(`${this.apiUrl}/history`, { params });
   }
 
   createOrder(request: CreateWaiterTakeawayRequest): Observable<{ message: string; order: WaiterTakeawayOrder }> {

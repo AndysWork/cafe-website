@@ -1654,6 +1654,113 @@ public class DineInFunction
         }
     }
 
+    [Function("GetCashierDineInHistory")]
+    public async Task<HttpResponseData> GetCashierDineInHistory(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "dine-in/cashier/history")] HttpRequestData req)
+    {
+        var (authorized, _, _, errorResponse) = await AuthorizationHelper.ValidateCashierRole(req, _auth);
+        if (!authorized) return errorResponse!;
+
+        try
+        {
+            var (hasOutletAccess, outletId, accessError) = await OutletHelper.ValidateOutletAccess(
+                req, _auth, _userRepo, _mongo, _outletRepo, req.Query["outletId"]);
+            if (!hasOutletAccess)
+                return await WriteErrorAsync(req, HttpStatusCode.Forbidden, accessError ?? "Outlet access denied");
+            if (string.IsNullOrWhiteSpace(outletId))
+                return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "Select an outlet to view dine-in history");
+
+            var startValue = req.Query["startDate"];
+            var endValue = req.Query["endDate"];
+            if (!DateTime.TryParseExact(startValue, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var startDate)
+                || !DateTime.TryParseExact(endValue, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var endDate))
+                return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "startDate and endDate must use yyyy-MM-dd");
+            if (endDate < startDate || (endDate - startDate).TotalDays > 30)
+                return await WriteErrorAsync(req, HttpStatusCode.BadRequest, "Choose a valid date range of no more than 31 days");
+
+            var istZone = TimeZoneInfo.FindSystemTimeZoneById("India Standard Time");
+            var istStart = DateTime.SpecifyKind(startDate.Date, DateTimeKind.Unspecified);
+            var istEndExclusive = DateTime.SpecifyKind(endDate.Date.AddDays(1), DateTimeKind.Unspecified);
+            var nowIst = DateTime.SpecifyKind(MongoService.GetIstNow(), DateTimeKind.Unspecified);
+            var queryEndExclusive = istEndExclusive > nowIst ? nowIst : istEndExclusive;
+            if (queryEndExclusive <= istStart)
+            {
+                var emptyResponse = req.CreateResponse(HttpStatusCode.OK);
+                await emptyResponse.WriteAsJsonAsync(new { sessions = Array.Empty<object>() });
+                return emptyResponse;
+            }
+
+            var startUtc = TimeZoneInfo.ConvertTimeToUtc(istStart, istZone);
+            var endUtc = TimeZoneInfo.ConvertTimeToUtc(queryEndExclusive, istZone);
+            var rawSessions = await _orderRepo.GetDineInSessionsByDateRangeAsync(
+                outletId, startUtc.AddDays(-1), endUtc.AddDays(1));
+
+            DateTime ToIst(DateTime timestamp, bool legacyIstWallClock) =>
+                legacyIstWallClock
+                    ? DateTime.SpecifyKind(timestamp, DateTimeKind.Unspecified)
+                    : timestamp.Kind switch
+                    {
+                        DateTimeKind.Utc => TimeZoneInfo.ConvertTimeFromUtc(timestamp, istZone),
+                        DateTimeKind.Local => TimeZoneInfo.ConvertTime(timestamp, istZone),
+                        _ => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(timestamp, DateTimeKind.Utc), istZone)
+                    };
+
+            var sessions = rawSessions
+                .Where(session => session.Status == "paid")
+                .Select(session =>
+                {
+                    var legacyIstWallClock = session.CreatedAtIsUtc != true
+                        && DineInTimestampHelper.IsLegacyWallClock(session.CreatedAt, session.Id);
+                    return new
+                    {
+                        sessionId = session.Id,
+                        session.TableNumber,
+                        session.CustomerName,
+                        session.Status,
+                        session.PaymentStatus,
+                        createdAt = DineInTimestampHelper.ToIstOffset(session.CreatedAt, null, legacyIstWallClock),
+                        settledAt = session.SettledAt.HasValue
+                            ? DineInTimestampHelper.ToIstOffset(session.SettledAt.Value, null,
+                                session.SettledAtIsUtc != true && legacyIstWallClock)
+                            : (DateTimeOffset?)null,
+                        session.GrandTotal,
+                        session.AmountPaid,
+                        amountDue = GetSessionAmountDue(session),
+                        createdAtIst = ToIst(session.CreatedAt, legacyIstWallClock)
+                    };
+                })
+                .Where(session => session.createdAtIst >= istStart && session.createdAtIst < queryEndExclusive)
+                .OrderByDescending(session => session.createdAt)
+                .Select(session => new
+                {
+                    session.sessionId,
+                    session.TableNumber,
+                    session.CustomerName,
+                    session.Status,
+                    session.PaymentStatus,
+                    session.createdAt,
+                    session.settledAt,
+                    session.GrandTotal,
+                    session.AmountPaid,
+                    session.amountDue
+                })
+                .ToList();
+
+            var response = req.CreateResponse(HttpStatusCode.OK);
+            await response.WriteAsJsonAsync(new { sessions });
+            return response;
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Failed to load historical dine-in bills for cashier");
+            var response = req.CreateResponse(HttpStatusCode.InternalServerError);
+            await response.WriteAsJsonAsync(new { error = "Failed to load historical dine-in bills" });
+            return response;
+        }
+    }
+
     [Function("RecordCashierDineInPayment")]
     public async Task<HttpResponseData> RecordCashierDineInPayment(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "dine-in/session/{sessionId}/cashier/payment")] HttpRequestData req,

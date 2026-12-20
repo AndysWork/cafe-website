@@ -203,6 +203,44 @@ public class WaiterTakeawayFunction
         }
     }
 
+    [Function("GetCashierTakeawayHistory")]
+    public async Task<HttpResponseData> GetCashierTakeawayHistory(
+        [HttpTrigger(AuthorizationLevel.Anonymous, "get", Route = "takeaway/orders/history")] HttpRequestData req)
+    {
+        var (authorized, _, _, authError) = await AuthorizationHelper.ValidateCashierRole(req, _auth);
+        if (!authorized) return authError!;
+
+        try
+        {
+            var (outletId, outletError) = await ResolveAccessibleOutletAsync(req, req.Query["outletId"]);
+            if (outletError != null) return outletError;
+
+            if (!IstDateHelper.TryParseIstDate(req.Query["startDate"], out var startDate)
+                || !IstDateHelper.TryParseIstDate(req.Query["endDate"], out var endDate))
+                return await Error(req, HttpStatusCode.BadRequest, "startDate and endDate must use yyyy-MM-dd");
+            if (endDate < startDate || (endDate - startDate).TotalDays > 30)
+                return await Error(req, HttpStatusCode.BadRequest, "Choose a valid date range of no more than 31 days");
+
+            var start = DateTime.SpecifyKind(startDate.Date, DateTimeKind.Unspecified);
+            var endExclusive = DateTime.SpecifyKind(endDate.Date.AddDays(1), DateTimeKind.Unspecified);
+            var orders = await _orderRepo.GetAllOrdersAsync(outletId, null, null, start, endExclusive);
+            var takeaways = orders
+                .Where(TakeawayOrderRules.IsWaiterTakeaway)
+                .Where(order => order.Status == "delivered" && order.PaymentStatus == "paid")
+                .Where(order => OrderDateHelper.IsCreatedInRange(order, start, endExclusive))
+                .OrderByDescending(OrderDateHelper.ToIstCreatedAt)
+                .Select(ToResponse)
+                .ToList();
+
+            return await Ok(req, new { orders = takeaways });
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Failed to load historical takeaway bills for cashier");
+            return await Error(req, HttpStatusCode.InternalServerError, "Failed to load historical takeaway bills");
+        }
+    }
+
     [Function("RecordWaiterTakeawayPayment")]
     public async Task<HttpResponseData> RecordPayment(
         [HttpTrigger(AuthorizationLevel.Anonymous, "post", Route = "takeaway/orders/{orderId}/payment")] HttpRequestData req,
