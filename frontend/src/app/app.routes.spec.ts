@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { routes } from './app.routes';
-import { authGuard } from './guards/auth.guard';
+import { authGuard, managerGuard } from './guards/auth.guard';
 import { AuthStore } from './store/auth.store';
 
 @Component({ standalone: true, template: '' })
@@ -14,6 +14,13 @@ describe('customer route access', () => {
     const admin = routes.find(route => route.path === 'admin');
     expect(admin?.canActivate?.length).toBeGreaterThan(0);
     expect(admin?.children?.find(route => route.path === 'hyperpure-purchase-parser')?.loadComponent).toBeDefined();
+  });
+
+  it('exposes Web Sales Center through a separate manager-guarded route', () => {
+    const managerWebSales = routes.find(route => route.path === 'manager/web-sales');
+    expect(managerWebSales?.canActivate).toContain(managerGuard);
+    expect(managerWebSales?.data?.['managerView']).toBeTrue();
+    expect(routes.find(route => route.path === 'admin')?.children?.find(route => route.path === 'web-sales')).toBeDefined();
   });
 
   it('keeps menu, cart and reservations public and requires sign-in for checkout', () => {

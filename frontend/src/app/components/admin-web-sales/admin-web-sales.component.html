@@ -20,12 +20,14 @@
       <button type="button" [class.active]="activeSection === 'overview'" (click)="scrollToSection('overview')"><span>▦</span> Overview</button>
       <button type="button" [class.active]="activeSection === 'web-order-management'" (click)="scrollToSection('web-order-management')"><span>🛒</span> Live Orders</button>
       <button type="button" [class.active]="activeSection === 'item-analytics'" (click)="scrollToSection('item-analytics')"><span>▥</span> Item Analytics</button>
-      <a routerLink="/admin/tables"><span>♧</span> Dine-In &amp; Tables</a>
+      <a *ngIf="managerView" routerLink="/staff/dine-in"><span>♧</span> Dine-In &amp; Tables</a>
+      <a *ngIf="!managerView" routerLink="/admin/tables"><span>♧</span> Dine-In &amp; Tables</a>
       <button type="button" [class.active]="activeSection === 'upi-reconciliation'" (click)="scrollToSection('upi-reconciliation')"><span>▣</span> Payments &amp; UPI</button>
       <button type="button" (click)="scrollToSection('web-order-management')"><span>⊕</span> Reconciliation</button>
-      <a routerLink="/admin/online-sale-tracker">Sales Tracker</a>
-      <a routerLink="/admin/online-profit-tracker">Profit Tracker</a>
-      <details class="control-more">
+      <a *ngIf="managerView" routerLink="/manager/dashboard">Manager Dashboard</a>
+      <a *ngIf="!managerView" routerLink="/admin/online-sale-tracker">Sales Tracker</a>
+      <a *ngIf="!managerView" routerLink="/admin/online-profit-tracker">Profit Tracker</a>
+      <details *ngIf="!managerView" class="control-more">
         <summary>More ▾</summary>
         <div><a routerLink="/admin/offers">Offers</a><a routerLink="/admin/discount-mapping">Coupons</a><a routerLink="/admin/loyalty">Loyalty and Referrals</a><a routerLink="/admin/delivery-partners">Delivery Partners</a><a routerLink="/admin/announcements">Home Merchandising</a></div>
       </details>
@@ -135,9 +137,10 @@
 
     <div class="mobile-quick-actions">
       <button type="button" class="primary" (click)="openMissedOrder()"><span>＋</span> Add Order</button>
-      <a routerLink="/admin/tables"><span>▣</span> Tables</a>
+      <a *ngIf="managerView" routerLink="/staff/dine-in"><span>▣</span> Tables</a>
+      <a *ngIf="!managerView" routerLink="/admin/tables"><span>▣</span> Tables</a>
       <button type="button" (click)="exportOverviewItemsCsv()" [disabled]="!overviewItems.length"><span>⇩</span> Export CSV</button>
-      <a routerLink="/admin/analytics"><span>▥</span> View Reports</a>
+      <a *ngIf="!managerView" routerLink="/admin/analytics"><span>▥</span> View Reports</a>
     </div>
 
     <section class="control-card live-preview" aria-labelledby="live-orders-title">
@@ -160,17 +163,18 @@
   <div class="page-header">
     <div>
       <h1>Web Sales Control Center</h1>
-      <p>Unified admin view for website orders, revenue signals, partner assignment, and growth controls.</p>
+      <p *ngIf="managerView">Unified view for assigned-outlet orders, revenue signals, partner assignment, and operations.</p>
+      <p *ngIf="!managerView">Unified admin view for website orders, revenue signals, partner assignment, and growth controls.</p>
     </div>
     <div class="quick-links">
       <button type="button" class="link-btn" (click)="scrollToOrderManagement()">Past Order Reconciliation</button>
-      <a routerLink="/admin/online-sale-tracker" class="link-btn">Sales Tracker</a>
-      <a routerLink="/admin/online-profit-tracker" class="link-btn">Profit Tracker</a>
-      <a routerLink="/admin/offers" class="link-btn">Offers</a>
-      <a routerLink="/admin/discount-mapping" class="link-btn">Coupons</a>
-      <a routerLink="/admin/loyalty" class="link-btn">Loyalty and Referrals</a>
-      <a routerLink="/admin/delivery-partners" class="link-btn">Delivery Partners</a>
-      <a routerLink="/admin/announcements" class="link-btn">Home Merchandising</a>
+      <a *ngIf="!managerView" routerLink="/admin/online-sale-tracker" class="link-btn">Sales Tracker</a>
+      <a *ngIf="!managerView" routerLink="/admin/online-profit-tracker" class="link-btn">Profit Tracker</a>
+      <a *ngIf="!managerView" routerLink="/admin/offers" class="link-btn">Offers</a>
+      <a *ngIf="!managerView" routerLink="/admin/discount-mapping" class="link-btn">Coupons</a>
+      <a *ngIf="!managerView" routerLink="/admin/loyalty" class="link-btn">Loyalty and Referrals</a>
+      <a *ngIf="!managerView" routerLink="/admin/delivery-partners" class="link-btn">Delivery Partners</a>
+      <a *ngIf="!managerView" routerLink="/admin/announcements" class="link-btn">Home Merchandising</a>
     </div>
   </div>
 
@@ -1268,7 +1272,8 @@
     <button type="button" (click)="scrollToSection('overview')"><span>⌂</span>Dashboard</button>
     <button type="button" (click)="scrollToSection('web-order-management')"><span>🛒</span>Orders</button>
     <button type="button" (click)="scrollToSection('item-analytics')"><span>▥</span>Items</button>
-    <a routerLink="/admin/tables"><span>♜</span>Dine-In</a>
-    <details><summary><span>•••</span>More</summary><div><a routerLink="/admin/online-sale-tracker">Sales Tracker</a><a routerLink="/admin/online-profit-tracker">Profit Tracker</a><a routerLink="/admin/analytics">Reports</a><button type="button" (click)="scrollToSection('upi-reconciliation')">Payments &amp; UPI</button></div></details>
+    <a *ngIf="managerView" routerLink="/staff/dine-in"><span>♜</span>Dine-In</a>
+    <a *ngIf="!managerView" routerLink="/admin/tables"><span>♜</span>Dine-In</a>
+    <details *ngIf="!managerView"><summary><span>•••</span>More</summary><div><a routerLink="/admin/online-sale-tracker">Sales Tracker</a><a routerLink="/admin/online-profit-tracker">Profit Tracker</a><a routerLink="/admin/analytics">Reports</a><button type="button" (click)="scrollToSection('upi-reconciliation')">Payments &amp; UPI</button></div></details>
   </nav>
 </div>

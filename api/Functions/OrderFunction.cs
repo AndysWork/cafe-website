@@ -987,8 +987,6 @@ public class OrderFunction
             }
 
             var userId = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            var role = principal.FindFirst(ClaimTypes.Role)?.Value;
-
             var order = await _orderRepo.GetOrderByIdAsync(id);
 
             if (order == null)
@@ -1009,11 +1007,33 @@ public class OrderFunction
             }
 
             // Users can only view their own orders, admins can view all
-            if (role != "admin" && order.UserId != userId)
+            var isAdminOrManager = RoleHelper.HasAnyRole(principal, RoleHelper.ManagerRoles);
+            if (!isAdminOrManager && order.UserId != userId)
             {
                 var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
                 await forbidden.WriteAsJsonAsync(new { error = "Access denied" });
                 return forbidden;
+            }
+
+            var managerOnly = RoleHelper.HasAnyRole(principal, new[] { RoleHelper.Manager })
+                && !RoleHelper.HasAnyRole(principal, new[] { RoleHelper.Admin });
+            if (managerOnly)
+            {
+                if (string.IsNullOrWhiteSpace(order.OutletId))
+                {
+                    var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                    await forbidden.WriteAsJsonAsync(new { error = "Order is not assigned to an accessible outlet" });
+                    return forbidden;
+                }
+
+                var (hasOutletAccess, _, accessError) = await OutletHelper.ValidateOutletAccess(
+                    req, _auth, _userRepo, _staffRepo, _outletRepo, order.OutletId);
+                if (!hasOutletAccess)
+                {
+                    var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                    await forbidden.WriteAsJsonAsync(new { error = accessError ?? "Access denied" });
+                    return forbidden;
+                }
             }
 
             var response = req.CreateResponse(HttpStatusCode.OK);
@@ -1242,7 +1262,8 @@ public class OrderFunction
             }
 
             var userId = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            var role = principal.FindFirst(ClaimTypes.Role)?.Value;
+            var isAdmin = RoleHelper.HasAnyRole(principal, new[] { RoleHelper.Admin });
+            var isManager = RoleHelper.HasAnyRole(principal, new[] { RoleHelper.Manager });
 
             var order = await _orderRepo.GetOrderByIdAsync(id);
             if (order == null)
@@ -1252,11 +1273,30 @@ public class OrderFunction
                 return notFound;
             }
 
-            if (role != "admin" && order.UserId != userId)
+            if (!isAdmin && !isManager && order.UserId != userId)
             {
                 var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
                 await forbidden.WriteAsJsonAsync(new { error = "Access denied" });
                 return forbidden;
+            }
+
+            if (isManager && !isAdmin)
+            {
+                if (string.IsNullOrWhiteSpace(order.OutletId))
+                {
+                    var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                    await forbidden.WriteAsJsonAsync(new { error = "Order is not assigned to an accessible outlet" });
+                    return forbidden;
+                }
+
+                var (hasOutletAccess, _, accessError) = await OutletHelper.ValidateOutletAccess(
+                    req, _auth, _userRepo, _staffRepo, _outletRepo, order.OutletId);
+                if (!hasOutletAccess)
+                {
+                    var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                    await forbidden.WriteAsJsonAsync(new { error = accessError ?? "Access denied" });
+                    return forbidden;
+                }
             }
 
             var issues = await _orderRepo.GetOrderIssuesAsync(id);
@@ -1281,7 +1321,7 @@ public class OrderFunction
     {
         try
         {
-            var (isAuthorized, _, _, errorResponse) = await AuthorizationHelper.ValidateAdminRole(req, _auth);
+            var (isAuthorized, _, role, errorResponse) = await AuthorizationHelper.ValidateAdminOrManagerRole(req, _auth);
             if (!isAuthorized) return errorResponse!;
 
             var order = await _orderRepo.GetOrderByIdAsync(id);
@@ -1290,6 +1330,23 @@ public class OrderFunction
                 var notFound = req.CreateResponse(HttpStatusCode.NotFound);
                 await notFound.WriteAsJsonAsync(new { error = "Order not found" });
                 return notFound;
+            }
+
+            if (string.Equals(role, RoleHelper.Manager, StringComparison.OrdinalIgnoreCase)
+                && string.IsNullOrWhiteSpace(order.OutletId))
+            {
+                var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                await forbidden.WriteAsJsonAsync(new { error = "Order is not assigned to an accessible outlet" });
+                return forbidden;
+            }
+
+            var (hasOutletAccess, _, accessError) = await OutletHelper.ValidateOutletAccess(
+                req, _auth, _userRepo, _staffRepo, _outletRepo, order.OutletId);
+            if (!hasOutletAccess)
+            {
+                var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                await forbidden.WriteAsJsonAsync(new { error = accessError ?? "Access denied" });
+                return forbidden;
             }
 
             var (updateRequest, validationError) = await ValidationHelper.ValidateBody<UpdateOrderIssueStatusRequest>(req);
@@ -1513,7 +1570,7 @@ public class OrderFunction
     {
         try
         {
-            var (isAuthorized, adminUserId, role, errorResponse) = await AuthorizationHelper.ValidateAdminRole(req, _auth);
+            var (isAuthorized, adminUserId, role, errorResponse) = await AuthorizationHelper.ValidateAdminOrManagerRole(req, _auth);
             if (!isAuthorized || string.IsNullOrWhiteSpace(adminUserId))
             {
                 return errorResponse!;
@@ -1528,6 +1585,25 @@ public class OrderFunction
                 var notFound = req.CreateResponse(HttpStatusCode.NotFound);
                 await notFound.WriteAsJsonAsync(new { error = "Order not found" });
                 return notFound;
+            }
+
+            if (string.Equals(role, RoleHelper.Manager, StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(order.OutletId))
+                {
+                    var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                    await forbidden.WriteAsJsonAsync(new { error = "Order is not assigned to an accessible outlet" });
+                    return forbidden;
+                }
+
+                var (hasOutletAccess, _, accessError) = await OutletHelper.ValidateOutletAccess(
+                    req, _auth, _userRepo, _staffRepo, _outletRepo, order.OutletId);
+                if (!hasOutletAccess)
+                {
+                    var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                    await forbidden.WriteAsJsonAsync(new { error = accessError ?? "Access denied" });
+                    return forbidden;
+                }
             }
 
             var originalItems = order.Items.ToList();
@@ -2006,13 +2082,20 @@ public class OrderFunction
     {
         try
         {
-            var (isAuthorized, adminUserId, role, errorResponse) = await AuthorizationHelper.ValidateAdminRole(req, _auth);
+            var (isAuthorized, adminUserId, role, errorResponse) = await AuthorizationHelper.ValidateAdminOrManagerRole(req, _auth);
             if (!isAuthorized || string.IsNullOrWhiteSpace(adminUserId))
             {
                 return errorResponse!;
             }
 
-            var outletId = OutletHelper.GetOutletIdForAdmin(req, _auth);
+            var (hasOutletAccess, outletId, outletError) = await OutletHelper.ValidateOutletAccess(
+                req, _auth, _userRepo, _staffRepo, _outletRepo);
+            if (!hasOutletAccess)
+            {
+                var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                await forbidden.WriteAsJsonAsync(new { error = outletError ?? "Unable to validate outlet access" });
+                return forbidden;
+            }
             if (string.IsNullOrWhiteSpace(outletId))
             {
                 var badOutlet = req.CreateResponse(HttpStatusCode.BadRequest);
@@ -2405,7 +2488,7 @@ public class OrderFunction
     }
 
     /// <summary>
-    /// Confirms payment for an order (Admin bypass for non-integrated payment rails)
+    /// Confirms payment for an order after manual verification by an admin or assigned-outlet manager.
     /// </summary>
     [Function("AdminConfirmOrderPayment")]
     public async Task<HttpResponseData> AdminConfirmOrderPayment(
@@ -2414,7 +2497,7 @@ public class OrderFunction
     {
         try
         {
-            var (isAuthorized, userId, _, errorResponse) = await AuthorizationHelper.ValidateAdminRole(req, _auth);
+            var (isAuthorized, userId, role, errorResponse) = await AuthorizationHelper.ValidateAdminOrManagerRole(req, _auth);
             if (!isAuthorized) return errorResponse!;
 
             var (confirmRequest, validationError) = await ValidationHelper.ValidateBody<AdminConfirmPaymentRequest>(req);
@@ -2426,6 +2509,23 @@ public class OrderFunction
                 var notFound = req.CreateResponse(HttpStatusCode.NotFound);
                 await notFound.WriteAsJsonAsync(new { error = "Order not found" });
                 return notFound;
+            }
+
+            if (string.Equals(role, RoleHelper.Manager, StringComparison.OrdinalIgnoreCase)
+                && string.IsNullOrWhiteSpace(order.OutletId))
+            {
+                var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                await forbidden.WriteAsJsonAsync(new { error = "Order is not assigned to an accessible outlet" });
+                return forbidden;
+            }
+
+            var (hasOutletAccess, _, accessError) = await OutletHelper.ValidateOutletAccess(
+                req, _auth, _userRepo, _staffRepo, _outletRepo, order.OutletId);
+            if (!hasOutletAccess)
+            {
+                var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                await forbidden.WriteAsJsonAsync(new { error = accessError ?? "Access denied" });
+                return forbidden;
             }
 
             if (order.PaymentStatus == "paid")
@@ -2449,14 +2549,15 @@ public class OrderFunction
                 return conflict;
             }
 
-            var adminAuditNote = $"Admin payment confirmation by {userId ?? "admin"}";
+            var actorRole = string.IsNullOrWhiteSpace(role) ? RoleHelper.Admin : role;
+            var paymentAuditNote = $"{actorRole} payment confirmation by {userId ?? actorRole}";
             if (!string.IsNullOrWhiteSpace(confirmRequest.PaymentReference))
             {
-                adminAuditNote += $" | Ref: {confirmRequest.PaymentReference.Trim()}";
+                paymentAuditNote += $" | Ref: {confirmRequest.PaymentReference.Trim()}";
             }
             if (!string.IsNullOrWhiteSpace(confirmRequest.AdminNote))
             {
-                adminAuditNote += $" | Note: {confirmRequest.AdminNote.Trim()}";
+                paymentAuditNote += $" | Note: {confirmRequest.AdminNote.Trim()}";
             }
 
             var updated = await _orderRepo.UpdatePaymentStatusAsync(id, "paid");
@@ -2482,11 +2583,11 @@ public class OrderFunction
                 order.UpiConfirmedAt = MongoService.GetIstNow();
             }
 
-            if (!string.IsNullOrWhiteSpace(adminAuditNote))
+            if (!string.IsNullOrWhiteSpace(paymentAuditNote))
             {
                 order.Notes = string.IsNullOrWhiteSpace(order.Notes)
-                    ? adminAuditNote
-                    : $"{order.Notes} | {adminAuditNote}";
+                    ? paymentAuditNote
+                    : $"{order.Notes} | {paymentAuditNote}";
             }
 
             order.UpdatedAt = MongoService.GetIstNow();
@@ -2494,7 +2595,7 @@ public class OrderFunction
 
             _ = _eventLog.LogEventAsync("Order", id, "PaymentConfirmedByAdmin",
                 actorId: userId,
-                actorRole: "admin",
+                actorRole: actorRole,
                 oldState: new { PaymentStatus = order.PaymentStatus },
                 newState: new { PaymentStatus = "paid", PaymentReference = confirmRequest.PaymentReference },
                 outletId: order.OutletId);
@@ -2777,10 +2878,17 @@ public class OrderFunction
     {
         try
         {
-            var (isAuthorized, _, _, errorResponse) = await AuthorizationHelper.ValidateAdminRole(req, _auth);
+            var (isAuthorized, _, _, errorResponse) = await AuthorizationHelper.ValidateAdminOrManagerRole(req, _auth);
             if (!isAuthorized) return errorResponse!;
 
-            var outletId = OutletHelper.GetOutletIdForAdmin(req, _auth);
+            var (hasOutletAccess, outletId, accessError) = await OutletHelper.ValidateOutletAccess(
+                req, _auth, _userRepo, _staffRepo, _outletRepo);
+            if (!hasOutletAccess)
+            {
+                var forbidden = req.CreateResponse(HttpStatusCode.Forbidden);
+                await forbidden.WriteAsJsonAsync(new { error = accessError ?? "Unable to validate outlet access" });
+                return forbidden;
+            }
             if (!TryParseDateQuery(req, "from", out var from)
                 || !TryParseDateQuery(req, "to", out var to)
                 || (from.HasValue && to.HasValue && from.Value > to.Value))

@@ -33,6 +33,7 @@ export const routes: Routes = [
   { path: 'finance/expenses', loadComponent: () => import('./components/admin-expenses/admin-expenses.component').then(m => m.AdminExpensesComponent), canActivate: [roleGuard(['admin', 'manager', 'cashier'])] },
   { path: 'finance/cashier', loadComponent: () => import('./components/cashier/cashier.component').then(m => m.CashierComponent), canActivate: [roleGuard(['admin', 'manager', 'cashier'])] },
   { path: 'manager/dashboard', loadComponent: () => import('./components/manager-dashboard/manager-dashboard.component').then(m => m.ManagerDashboardComponent), canActivate: [managerGuard] },
+  { path: 'manager/web-sales', loadComponent: () => import('./components/admin-web-sales/admin-web-sales.component').then(m => m.AdminWebSalesComponent), canActivate: [managerGuard], data: { managerView: true } },
   { path: 'manager/operations', loadComponent: () => import('./components/manager-operations-board/manager-operations-board.component').then(m => m.ManagerOperationsBoardComponent), canActivate: [managerGuard] },
   { path: 'manager/dine-in-report', loadComponent: () => import('./components/dine-in-report/dine-in-report.component').then(m => m.DineInReportComponent), canActivate: [managerGuard] },
   { path: 'manager/counter-sale', loadComponent: () => import('./components/counter-sale/counter-sale.component').then(m => m.CounterSaleComponent), canActivate: [managerGuard] },

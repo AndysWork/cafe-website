@@ -53,6 +53,12 @@ describe('Role navigation', () => {
     }
   });
 
+  it('shows Web Sales Center to managers without granting it to cashiers', () => {
+    expect(routesFor('manager')).toContain('/manager/web-sales');
+    expect(routesFor('admin')).not.toContain('/manager/web-sales');
+    expect(routesFor('cashier')).not.toContain('/manager/web-sales');
+  });
+
   it('does not grant roles just to display their menus', () => {
     expect(routesFor('cashier')).toEqual(['/finance/expenses', '/finance/cashier', '/staff/cashier', '/staff/attendance', '/staff/payslip']);
     expect(routesFor('waiter')).toEqual(['/staff/dine-in', '/staff/attendance', '/staff/payslip']);

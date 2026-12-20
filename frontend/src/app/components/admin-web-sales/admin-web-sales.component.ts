@@ -3,7 +3,7 @@ import { A11yModule } from '@angular/cdk/a11y';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { RouterModule } from '@angular/router';
+import { ActivatedRoute, RouterModule } from '@angular/router';
 import { firstValueFrom, merge, Subject, Subscription } from 'rxjs';
 import { filter, finalize, skip, takeUntil } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
@@ -142,6 +142,7 @@ interface MissedOrderDraft {
 export class AdminWebSalesComponent implements OnInit, OnDestroy {
   private outletService = inject(OutletService);
   private uiStore = inject(UIStore);
+  readonly managerView = inject(ActivatedRoute).snapshot.data['managerView'] === true;
   private outletSub?: Subscription;
   private menuSub?: Subscription;
   private menuRequest = 0;
@@ -1238,7 +1239,7 @@ export class AdminWebSalesComponent implements OnInit, OnDestroy {
       const paymentReference = (this.paymentRefDraft[order.id] || '').trim();
       this.orderService.confirmOrderPayment(order.id, {
         paymentReference: paymentReference || undefined,
-        adminNote: 'UPI verified by admin while accepting order'
+        adminNote: 'UPI verified in Web Sales Control Center while accepting order'
       }).subscribe({
         next: () => continueStatusUpdate(),
         error: (error) => {

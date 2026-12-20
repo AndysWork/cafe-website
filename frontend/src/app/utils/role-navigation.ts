@@ -39,6 +39,7 @@ export function getRoleNavigationItems(userRoles: string[]): RoleNavigationItem[
 
   add(['admin'], { label: 'Admin Dashboard', route: '/admin/dashboard', icon: '📊', group: 'Dashboards' });
   add(['manager'], { label: 'Manager Dashboard', route: '/manager/dashboard', icon: '📊', group: 'Dashboards' });
+  add(['manager'], { label: 'Web Sales Center', route: '/manager/web-sales', icon: '🌐', group: 'Operations' });
   add(KITCHEN_ROLES, { label: 'Kitchen Dashboard', route: '/kitchen/dashboard', icon: '📊', group: 'Dashboards' });
   add(PARTNER_ROLES, { label: 'Delivery Dashboard', route: '/partner/delivery', icon: '🛵', group: 'Dashboards' });
   add(['user'], { label: 'My Dashboard', route: '/dashboard', icon: '📊', group: 'Dashboards' });
