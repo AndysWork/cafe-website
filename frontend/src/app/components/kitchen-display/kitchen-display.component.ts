@@ -487,7 +487,7 @@ export class KitchenDisplayComponent implements OnInit, OnDestroy, AfterViewInit
     synth.cancel();
 
     const orderItemsText = (order.items || [])
-      .map(i => `${i.quantity} ${i.quantity > 1 ? 'items' : 'item'} of ${i.name}`)
+      .map(i => `${i.quantity} ${i.quantity > 1 ? 'items' : 'item'} of ${i.name}${i.selectedVariantName ? `, variant ${i.selectedVariantName}` : ''}`)
       .join(', ');
 
     const utterance = new SpeechSynthesisUtterance(

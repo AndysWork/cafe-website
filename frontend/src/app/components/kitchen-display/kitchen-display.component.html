@@ -68,6 +68,7 @@
           <div *ngFor="let item of order.items; let itemIndex = index" class="order-item">
             <span class="item-description">
               <span><span class="qty">{{ item.quantity }}×</span> {{ item.name }}</span>
+              <small *ngIf="item.selectedVariantName" class="item-variant">Variant: {{ item.selectedVariantName }}</small>
               <small class="item-status" [class.ready]="item.kitchenStatus === 'ready'" [class.served]="item.kitchenStatus === 'served'">
                 {{ (item.kitchenStatus || order.status) | titlecase }}
               </small>

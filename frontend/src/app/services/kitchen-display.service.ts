@@ -11,7 +11,7 @@ export interface KitchenOrder {
   customerName?: string;
   waiterUserId?: string;
   waiterName?: string;
-  items: { name: string; quantity: number; price: number; total: number; categoryName?: string; kitchenStatus?: string }[];
+  items: { name: string; quantity: number; price: number; total: number; selectedVariantName?: string; categoryName?: string; kitchenStatus?: string }[];
   status: string;
   orderType?: string;
   orderSource?: string;

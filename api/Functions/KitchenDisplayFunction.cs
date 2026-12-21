@@ -107,6 +107,7 @@ public class KitchenDisplayFunction
                 {
                     i.Name,
                     i.Quantity,
+                    i.SelectedVariantName,
                     Category = i.CategoryName,
                     KitchenStatus = ResolveDineInItemStatus(o, i.KitchenStatus),
                     i.KitchenReadyAt,
