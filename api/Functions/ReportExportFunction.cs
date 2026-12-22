@@ -45,6 +45,7 @@ public class ReportExportFunction
 
             var sales = await _mongo.GetSalesByDateRangeAsync(startDate, endDate, outletId);
             var onlineSales = await GetMarketplaceSalesAsync(startDate, endDate, outletId);
+            var subscriptions = await _mongo.GetSubscriptionEarningsAsync(outletId, startDate.Date, endDate.Date.AddDays(1));
 
             if (format == "csv")
             {
@@ -64,6 +65,11 @@ public class ReportExportFunction
                         : online.OrderId;
                     csv += $"{online.OrderAt:yyyy-MM-dd},Online,{EscapeCsv(online.Platform)},{EscapeCsv(itemSummary)},Platform Payout,{online.Payout:F2},{EscapeCsv(online.CustomerName ?? string.Empty)}\n";
                 }
+                foreach (var payment in subscriptions.Payments)
+                    csv += $"{payment.Date},Subscription,Subscription,{EscapeCsv(payment.PlanName)},Subscription Payment,{payment.Amount:F2},{EscapeCsv(payment.CustomerName ?? "")}\n";
+                foreach (var delivery in subscriptions.Deliveries)
+                    foreach (var item in delivery.Items)
+                        csv += $"{delivery.Date},Subscription Delivery,Subscription,{EscapeCsv(item.Name)},Confirmed Delivery,0.00,{item.Quantity} delivered; revenue recorded at payment\n";
 
                 var csvResponse = req.CreateResponse(HttpStatusCode.OK);
                 csvResponse.Headers.Add("Content-Type", "text/csv");
@@ -122,8 +128,21 @@ public class ReportExportFunction
                 ws.Cells[row, 8].Value = online.CustomerName ?? "";
                 row++;
             }
+            foreach (var payment in subscriptions.Payments)
+            {
+                ws.Cells[row, 1].Value = payment.Date; ws.Cells[row, 2].Value = "Subscription"; ws.Cells[row, 3].Value = "Subscription";
+                ws.Cells[row, 4].Value = "Subscription Payment"; ws.Cells[row, 5].Value = payment.PlanName;
+                ws.Cells[row, 7].Value = (double)payment.Amount; ws.Cells[row, 8].Value = payment.CustomerName ?? ""; row++;
+            }
+            foreach (var delivery in subscriptions.Deliveries)
+                foreach (var item in delivery.Items)
+                {
+                    ws.Cells[row, 1].Value = delivery.Date; ws.Cells[row, 2].Value = "Subscription Delivery"; ws.Cells[row, 3].Value = "Subscription";
+                    ws.Cells[row, 4].Value = "Confirmed Delivery"; ws.Cells[row, 5].Value = item.Name; ws.Cells[row, 6].Value = item.Quantity;
+                    ws.Cells[row, 7].Value = 0; ws.Cells[row, 8].Value = "Revenue recorded at payment; not counted again"; row++;
+                }
 
-            var combinedTotal = sales.Sum(s => s.TotalAmount) + onlineSales.Sum(s => s.Payout);
+            var combinedTotal = sales.Sum(s => s.TotalAmount) + onlineSales.Sum(s => s.Payout) + subscriptions.Revenue;
             ws.Cells[row + 1, 6].Value = "Total:";
             ws.Cells[row + 1, 6].Style.Font.Bold = true;
             ws.Cells[row + 1, 7].Value = (double)combinedTotal;
@@ -312,10 +331,12 @@ public class ReportExportFunction
             var sales = await _mongo.GetSalesByDateRangeAsync(startDate, endDate, outletId);
             var onlineSales = await GetMarketplaceSalesAsync(startDate, endDate, outletId);
             var expenses = await _mongo.GetExpensesByDateRangeAsync(startDate, endDate, outletId);
+            var subscriptions = await _mongo.GetSubscriptionEarningsAsync(outletId, startDate.Date, endDate.Date.AddDays(1));
 
             var offlineRevenue = sales.Sum(s => s.TotalAmount);
             var onlineRevenue = onlineSales.Sum(s => s.Payout);
-            var totalRevenue = offlineRevenue + onlineRevenue;
+            var subscriptionRevenue = subscriptions.Revenue;
+            var totalRevenue = offlineRevenue + onlineRevenue + subscriptionRevenue;
             var totalExpenses = expenses.Sum(e => e.Amount);
             var profit = totalRevenue - totalExpenses;
 
@@ -338,9 +359,9 @@ public class ReportExportFunction
                 .GroupBy(s => s.Platform)
                 .Select(g => new { Type = $"{g.Key} (Payout)", Amount = g.Sum(i => i.Payout) });
 
-            var revByType = offlineRevenueRows
-                .Concat(onlineRevenueRows)
-                .OrderByDescending(x => x.Amount);
+            var revenueRows = offlineRevenueRows.Concat(onlineRevenueRows);
+            if (subscriptionRevenue > 0) revenueRows = revenueRows.Append(new { Type = "Subscriptions (Payments)", Amount = subscriptionRevenue });
+            var revByType = revenueRows.OrderByDescending(x => x.Amount);
 
             int row = 4;
             foreach (var r in revByType)
@@ -363,6 +384,10 @@ public class ReportExportFunction
             row++;
             ws.Cells[row, 1].Value = "  Online Revenue (Swiggy/Zomato payout)";
             ws.Cells[row, 2].Value = (double)onlineRevenue;
+            ws.Cells[row, 2].Style.Numberformat.Format = "#,##0.00";
+            row++;
+            ws.Cells[row, 1].Value = "  Subscription Revenue";
+            ws.Cells[row, 2].Value = (double)subscriptionRevenue;
             ws.Cells[row, 2].Style.Numberformat.Format = "#,##0.00";
 
             row += 2;

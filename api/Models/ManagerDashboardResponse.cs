@@ -9,7 +9,8 @@ public sealed record ManagerDashboardResponse(
     IReadOnlyList<DashboardAttendanceResponse>? Attendance,
     IReadOnlyList<DashboardStockAlertResponse>? StockAlerts,
     IReadOnlyList<string> UnavailableSources,
-    IReadOnlyList<DashboardZomatoAdjustmentResponse>? ZomatoAdjustments = null);
+    IReadOnlyList<DashboardZomatoAdjustmentResponse>? ZomatoAdjustments = null,
+    SubscriptionEarnings? SubscriptionEarnings = null);
 
 /// <summary>Report-level Zomato additional deductions/additions (e.g. ads) for one uploaded settlement period.</summary>
 public sealed record DashboardZomatoAdjustmentResponse(

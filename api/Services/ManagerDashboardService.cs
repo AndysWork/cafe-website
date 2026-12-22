@@ -42,16 +42,20 @@ public sealed class ManagerDashboardService(
         var zomatoEndExclusive = endExclusive ?? DateTime.MaxValue;
         var zomatoReports = ReadOptional(() => finance.GetZomatoSourceRecordsByPeriodAsync(
             outletId, zomatoStart, endExclusive?.AddDays(-1) ?? DateTime.MaxValue, cancellationToken), "Zomato parser reports");
-        await Task.WhenAll(online, offline, expenses, items, attendance, alerts, zomatoReports).WaitAsync(cancellationToken);
+        var subscriptions = ReadOptional(() => finance.GetSubscriptionEarningsAsync(outletId, startDate ?? DateTime.MinValue,
+            endExclusive ?? DateTime.MaxValue, cancellationToken), "Subscription earnings");
+        await Task.WhenAll(online, offline, expenses, items, attendance, alerts, zomatoReports, subscriptions).WaitAsync(cancellationToken);
         var attendanceResult = await attendance;
         var alertsResult = await alerts;
         var zomatoReportsResult = await zomatoReports;
+        var subscriptionResult = await subscriptions;
         var unavailable = new List<string>();
         if (attendanceResult == null) unavailable.Add("Staff attendance");
         if (alertsResult == null) unavailable.Add("Stock alerts");
         var onlineSales = await online;
         IReadOnlyList<DashboardZomatoAdjustmentResponse> zomatoAdjustments = [];
         if (zomatoReportsResult == null) unavailable.Add("Zomato parser reports");
+        if (subscriptionResult == null) unavailable.Add("Subscription earnings");
         if (zomatoReportsResult?.Count > 0)
         {
             try
@@ -103,7 +107,17 @@ public sealed class ManagerDashboardService(
                 alert.Id, alert.InventoryId, alert.IngredientName, alert.Type.ToString(), alert.Severity.ToString(),
                 alert.Message, alert.IsResolved, Timestamp(alert.CreatedAt))).ToArray(),
             unavailable,
-            zomatoAdjustments);
+            zomatoAdjustments, subscriptionResult);
+    }
+
+    private async Task<SubscriptionEarnings?> ReadOptional(Func<Task<SubscriptionEarnings>> read, string source)
+    {
+        try { return await read(); }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogError(exception, "Unable to load Manager dashboard {Source}", source);
+            return null;
+        }
     }
 
     private async Task<List<T>?> ReadOptional<T>(Func<Task<List<T>>> read, string source)

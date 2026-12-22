@@ -4,6 +4,7 @@ import { Order } from '../../services/order.service';
 import { MenuItem } from '../../services/menu.service';
 import { calculateWebSalesOverview, orderSource, SalesItem } from '../admin-web-sales/web-sales-overview';
 import { getIstHour, getIstInputDate, getStoredTimestampEpoch } from '../../utils/date-utils';
+import { emptySubscriptionEarnings, SubscriptionEarnings } from '../../models/subscription-earnings.model';
 
 export interface DashboardOnlineSale {
   platform: string;
@@ -44,6 +45,8 @@ export interface DashboardRevenueBreakdown {
   ownly: DashboardRevenueBreakdown['zomato'];
   otherOnline: number;
   offlineSales: number;
+  subscriptionRevenue: number;
+  subscriptionPayments: number;
   total: number;
 }
 
@@ -56,11 +59,12 @@ export function calculateRevenueBreakdown(
   offlineSales: Sales[],
   adjustments: DashboardZomatoAdjustment[],
   start: string,
-  end: string
+  end: string,
+  subscriptions: SubscriptionEarnings = emptySubscriptionEarnings()
 ): DashboardRevenueBreakdown {
   const inRange = (date: string) => date >= start && date <= end;
   const result: DashboardRevenueBreakdown = {
-    webSales: 0, webOrders: 0, swiggyPayout: 0, otherOnline: 0, offlineSales: 0, total: 0,
+    webSales: 0, webOrders: 0, swiggyPayout: 0, otherOnline: 0, offlineSales: 0, subscriptionRevenue: 0, subscriptionPayments: 0, total: 0,
     zomato: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 },
     ownly: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 },
     swiggy: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 }
@@ -85,6 +89,9 @@ export function calculateRevenueBreakdown(
   for (const sale of offlineSales) {
     if (inRange(dateKey(sale.date))) result.offlineSales += Number(sale.totalAmount) || 0;
   }
+  for (const payment of subscriptions.payments) {
+    if (inRange(payment.date)) { result.subscriptionRevenue += Number(payment.amount) || 0; result.subscriptionPayments++; }
+  }
   for (const report of adjustments) {
     const platform = (report.platform || 'Zomato').toLowerCase();
     const target = platform === 'ownly' ? result.ownly : platform === 'swiggy' ? result.swiggy : result.zomato;
@@ -98,7 +105,7 @@ export function calculateRevenueBreakdown(
   result.ownly.netPayout = result.ownly.orderPayout - result.ownly.additionalDeductions + result.ownly.additionalAdditions;
   result.swiggy.netPayout = result.swiggy.orderPayout - result.swiggy.additionalDeductions + result.swiggy.additionalAdditions;
   result.swiggyPayout = result.swiggy.netPayout;
-  result.total = result.webSales + result.zomato.netPayout + result.ownly.netPayout + result.swiggyPayout + result.otherOnline + result.offlineSales;
+  result.total = result.webSales + result.zomato.netPayout + result.ownly.netPayout + result.swiggyPayout + result.otherOnline + result.offlineSales + result.subscriptionRevenue;
   return result;
 }
 
@@ -149,6 +156,7 @@ export interface DashboardItemRow extends SalesItem {
   delivery: number;
   webQuantity: number;
   zomatoQuantity: number;
+  subscriptionQuantity: number;
 }
 
 export interface DashboardItemSales {
@@ -216,11 +224,22 @@ export function platformSalesAsOrders(onlineSales: DashboardOnlineSale[], menu: 
 
 export function calculateDashboardItemSales(
   orders: Order[], menu: MenuItem[], start: string, end: string,
-  search: string, category: string, source: string, onlineSales: DashboardOnlineSale[] = []
+  search: string, category: string, source: string, onlineSales: DashboardOnlineSale[] = [],
+  subscriptions: SubscriptionEarnings = emptySubscriptionEarnings()
 ): DashboardItemSales {
   const catalog = new Map(menu.map(item => [item.id, item]));
   const query = search.trim().toLowerCase();
   const platformOrders = platformSalesAsOrders(onlineSales, menu);
+  for (const basket of subscriptions.deliveries) {
+    const items = basket.items.map(item => {
+      const product = catalog.get(item.menuItemId);
+      return { menuItemId: item.menuItemId, name: item.name, categoryName: item.category || product?.categoryName || 'Uncategorized',
+        quantity: item.quantity, price: item.unitPrice, total: item.unitPrice * item.quantity };
+    });
+    const order = { id: `subscription-${basket.subscriptionId}-${basket.date}`, status: 'delivered', orderType: 'delivery',
+      createdAt: `${basket.date}T00:00:00+05:30`, createdAtIsUtc: true, items } as Order;
+    platformOrders.set(order, 'Subscription');
+  }
   const sourceOf = (order: Order): string => platformOrders.get(order) || orderSource(order);
   const filtered = [...orders, ...platformOrders.keys()].filter(order => !source || sourceOf(order) === source).map(order => ({
     ...order,
@@ -234,7 +253,7 @@ export function calculateDashboardItemSales(
   })).filter(order => order.items.length > 0);
   const overview = calculateWebSalesOverview(filtered, start, end);
   const days = new Map(overview.trend.map(bucket => [bucket.date, { date: bucket.date, quantity: 0 }]));
-  const modes = new Map<string, { dineIn: number; takeaway: number; delivery: number; webQuantity: number; zomatoQuantity: number }>();
+  const modes = new Map<string, { dineIn: number; takeaway: number; delivery: number; webQuantity: number; zomatoQuantity: number; subscriptionQuantity: number }>();
   for (const order of filtered) {
     if (['cancelled', 'rejected'].includes((order.status || '').toLowerCase())) continue;
     const epoch = getStoredTimestampEpoch(order.createdAt, order.createdAtIsUtc);
@@ -247,12 +266,13 @@ export function calculateDashboardItemSales(
       if (!item.name?.trim() || item.quantity <= 0) continue;
       if (day) day.quantity += item.quantity;
       const key = `${item.name.trim().toLowerCase()}\u0000${item.categoryName.toLowerCase()}`;
-      const mode = modes.get(key) || { dineIn: 0, takeaway: 0, delivery: 0, webQuantity: 0, zomatoQuantity: 0 };
+      const mode = modes.get(key) || { dineIn: 0, takeaway: 0, delivery: 0, webQuantity: 0, zomatoQuantity: 0, subscriptionQuantity: 0 };
       const orderMode = order.dashboardSource;
       if (orderMode === 'Dine-In') mode.dineIn += item.quantity;
       else if (orderMode === 'Takeaway') mode.takeaway += item.quantity;
       else mode.delivery += item.quantity;
       if (orderMode === 'Zomato') mode.zomatoQuantity += item.quantity;
+      else if (orderMode === 'Subscription') mode.subscriptionQuantity += item.quantity;
       else if (!order.dashboardIsPlatform) mode.webQuantity += item.quantity;
       modes.set(key, mode);
     }
@@ -336,7 +356,8 @@ export function calculateDashboardOverview(
   onlineSales: DashboardOnlineSale[],
   offlineSales: Sales[],
   periodDays: number,
-  today: string
+  today: string,
+  subscriptions: SubscriptionEarnings = emptySubscriptionEarnings()
 ): DashboardOverview {
   const start = shiftDate(today, 1 - periodDays);
   const previousStart = shiftDate(start, -periodDays);
@@ -356,7 +377,8 @@ export function calculateDashboardOverview(
     { label: 'Web sales', count: 0, color: '#258dff' },
     { label: 'Other online', count: 0, color: '#8b3cf4' },
     { label: 'Recorded offline', count: 0, color: '#00aebf' },
-    { label: 'Ownly', count: 0, color: '#e05252' }
+    { label: 'Ownly', count: 0, color: '#e05252' },
+    { label: 'Subscriptions', count: 0, color: '#0d9488' }
   ];
 
   const addItem = (name: string, quantity: number): void => {
@@ -399,7 +421,7 @@ export function calculateDashboardOverview(
     }
     if (period === 'current') {
       const platform = (sale.platform || '').trim().toLowerCase();
-          const index = platform === 'zomato' ? 0 : platform === 'swiggy' ? 1 : platform === 'web sales' ? 2 : platform === 'ownly' ? 5 : 3;
+      const index = platform === 'zomato' ? 0 : platform === 'swiggy' ? 1 : platform === 'web sales' ? 2 : platform === 'ownly' ? 5 : 3;
       sources[index].count++;
       for (const item of sale.orderedItems || []) addItem(item.itemName, item.quantity);
     }
@@ -409,6 +431,20 @@ export function calculateDashboardOverview(
       sources[4].count++;
       for (const item of sale.items || []) addItem(item.itemName, item.quantity);
     }
+  }
+  for (const payment of subscriptions.payments) {
+    const period = recordSale(payment.date, Number(payment.amount) || 0);
+    if (!period) continue;
+    const name = payment.customerName?.trim();
+    if (name) {
+      const key = name.toLowerCase();
+      (period === 'current' ? currentNames : previousNames).add(key);
+      if (period === 'current') {
+        const customer = customerTotals.get(key) || { name, orders: 0, payout: 0 };
+        customer.orders++; customer.payout += payment.amount; customerTotals.set(key, customer);
+      }
+    }
+    if (period === 'current') sources[6].count++;
   }
   current.customers = currentNames.size;
   previous.customers = previousNames.size;

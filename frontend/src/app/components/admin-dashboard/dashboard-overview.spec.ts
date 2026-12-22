@@ -3,6 +3,7 @@ import { Expense } from '../../services/expense.service';
 import { calculateDashboardInsights, calculateDashboardItemSales, calculateDashboardOverview, calculateRevenueBreakdown, DashboardOnlineSale } from './dashboard-overview';
 import { Order } from '../../services/order.service';
 import { MenuItem } from '../../services/menu.service';
+import { SubscriptionEarnings } from '../../models/subscription-earnings.model';
 
 describe('admin dashboard overview', () => {
   const online = (orderAt: string, payout: number, platform: string, customerName: string, itemName = 'Mojito'): DashboardOnlineSale => ({
@@ -60,6 +61,24 @@ describe('admin dashboard overview', () => {
     expect(partial.swiggy.partialReports).toBe(1);
   });
 
+  it('counts subscription payments once and confirmed delivery quantities separately', () => {
+    const subscriptions: SubscriptionEarnings = { revenue: 1200, payments: [
+      { id: 'sub', outletId: 'outlet', customerName: 'Guest', planName: 'Plan', date: '2026-03-01', amount: 1200 }
+    ], deliveries: [{ subscriptionId: 'sub', outletId: 'outlet', date: '2026-03-01', items: [
+      { menuItemId: 'tea', name: 'Milk Tea', quantity: 3, unitPrice: 50 }
+    ] }] };
+    const revenue = calculateRevenueBreakdown([], [], [], '2026-03-01', '2026-03-01', subscriptions);
+    expect(revenue.subscriptionRevenue).toBe(1200);
+    expect(revenue.total).toBe(1200);
+    const overview = calculateDashboardOverview([], [], 1, '2026-03-01', subscriptions);
+    expect(overview.current.revenue).toBe(1200);
+    expect(overview.sources.find(source => source.label === 'Subscriptions')?.count).toBe(1);
+    const items = calculateDashboardItemSales([], [], '2026-03-01', '2026-03-01', '', '', 'Subscription', [], subscriptions);
+    expect(items.quantity).toBe(3);
+    expect(items.rows[0].subscriptionQuantity).toBe(3);
+    expect(items.rows[0].webQuantity).toBe(0);
+  });
+
   describe('admin dashboard item sales', () => {
     const order = (overrides: Partial<Order> = {}): Order => ({
       id: 'one', userId: 'user', username: 'Customer', subtotal: 100, tax: 0, total: 100,
@@ -82,7 +101,7 @@ describe('admin dashboard overview', () => {
       expect(result.revenue).toBe(100);
       expect(result.orders).toBe(1);
       expect(result.rows).toEqual([{ name: 'Milk Tea', category: 'Beverage', quantity: 2, orders: 1,
-        value: 100, dineIn: 2, takeaway: 0, delivery: 0, webQuantity: 2, zomatoQuantity: 0 }]);
+        value: 100, dineIn: 2, takeaway: 0, delivery: 0, webQuantity: 2, zomatoQuantity: 0, subscriptionQuantity: 0 }]);
       expect(result.categories).toEqual([{ name: 'Beverage', quantity: 2 }]);
     });
 
@@ -172,7 +191,7 @@ describe('admin dashboard overview', () => {
     expect(result.previous).toEqual({ revenue: 100, orders: 2, average: 50, customers: 1 });
     expect(result.days[0]).toEqual({ date: '2026-02-23', revenue: 80, orders: 1 });
     expect(result.days[6]).toEqual({ date: '2026-03-01', revenue: 220, orders: 2 });
-    expect(result.sources.map(source => source.count)).toEqual([1, 0, 1, 0, 1, 0]);
+    expect(result.sources.map(source => source.count)).toEqual([1, 0, 1, 0, 1, 0, 0]);
     expect(result.items).toEqual([{ name: 'Mojito', quantity: 5 }]);
     expect(result.customers).toEqual([{ name: 'Alex', orders: 2, payout: 200 }]);
   });

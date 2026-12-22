@@ -329,6 +329,14 @@ stay unchanged. Historical corrections do not issue automatic refunds.
 Replacing a welcome coupon preserves its successful-use history.
 Existing orders default to no family discount and need no data migration.
 
+## Subscription earnings
+
+Subscription payments are included in dashboard and analytics revenue on the
+IST date they were confirmed (or creation date for older paid records). They
+are counted once, not again for each meal. Confirmed subscription deliveries
+also contribute their actual basket quantities to item analytics and exports;
+the menu-price item value is informational and is not added to revenue again.
+
 ## Expense Management
 
 In **View Expenses**, select the entry count beside an expense type to open

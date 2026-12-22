@@ -25,9 +25,9 @@ public static class SubscriptionMealPolicy
             var items = BaseItems(sub, date);
             if (items.Count == 0) continue;
             var key = DateKey(date);
-            if (sub.MealPausedDates.Contains(key)) continue;
-            meals.Add(sub.MealDays.FirstOrDefault(day => day.Date == key)
-                ?? new SubscriptionMealDay { Date = key, Items = items });
+            var saved = sub.MealDays.FirstOrDefault(day => day.Date == key);
+            if (sub.MealPausedDates.Contains(key) && saved?.DeliveredAtUtc == null) continue;
+            meals.Add(saved ?? new SubscriptionMealDay { Date = key, Items = items });
         }
         return meals;
     }

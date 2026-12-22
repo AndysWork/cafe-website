@@ -26,6 +26,7 @@ import {
   getIstEndOfDay,
 } from '../../utils/date-utils';
 import { environment } from '../../../environments/environment';
+import { emptySubscriptionEarnings, SubscriptionEarnings } from '../../models/subscription-earnings.model';
 
 interface SalesInsights {
   totalRevenue: number;
@@ -108,6 +109,8 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
 
   // Earnings Analytics
   earningsData: any = null;
+  subscriptionEarnings: SubscriptionEarnings = emptySubscriptionEarnings();
+  private allOutletSubscriptionEarnings: SubscriptionEarnings = emptySubscriptionEarnings();
   earningsLoading = false;
   earningsError = false;
   private earningsRequestId = 0;
@@ -117,7 +120,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
   onlineLoading = false;
   onlineError = false;
   private onlineRequestId = 0;
-  selectedPlatform: 'All' | 'Zomato' | 'Swiggy' | 'Ownly' | 'Web Sales' = 'All';
+  selectedPlatform: 'All' | 'Zomato' | 'Swiggy' | 'Ownly' | 'Web Sales' | 'Subscription' = 'All';
 
   // Customer Analytics
   customerAnalytics: any = null;
@@ -206,6 +209,8 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     this.expenseRequestId++;
     this.earningsRequestId++;
     this.onlineRequestId++;
+    this.subscriptionEarnings = emptySubscriptionEarnings();
+    this.allOutletSubscriptionEarnings = emptySubscriptionEarnings();
     this.expenseAnalytics = null;
     this.earningsData = null;
     this.onlineAnalytics = null;
@@ -317,6 +322,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
         const sales = Array.isArray(salesData) ? salesData : [];
         const orders = Array.isArray(ordersData) ? ordersData : [];
         const onlineSales = Array.isArray(onlineSalesResponse?.data) ? onlineSalesResponse.data : [];
+        this.subscriptionEarnings = onlineSalesResponse?.subscriptionEarnings || emptySubscriptionEarnings();
 
         this.allSalesData = sales;
         this.salesData = this.filterByDateRange(sales);
@@ -335,11 +341,11 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       });
   }
 
-  private requireBusinessOnlineSales(response: { data?: any[]; zomatoAdjustments?: DashboardZomatoAdjustment[] } | null | undefined) {
+  private requireBusinessOnlineSales(response: { data?: any[]; zomatoAdjustments?: DashboardZomatoAdjustment[]; subscriptionEarnings?: SubscriptionEarnings } | null | undefined) {
     if (!Array.isArray(response?.data) || !Array.isArray(response?.zomatoAdjustments)) {
       throw new Error('Business online sales response is incomplete. The API may need updating.');
     }
-    return { data: response.data, zomatoAdjustments: response.zomatoAdjustments };
+    return { data: response.data, zomatoAdjustments: response.zomatoAdjustments, subscriptionEarnings: response.subscriptionEarnings || emptySubscriptionEarnings() };
   }
 
   filterByDateRange(sales: Sales[]): Sales[] {
@@ -347,18 +353,19 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
   }
 
   calculateInsights() {
-    if (this.salesData.length === 0) {
+    if (this.salesData.length === 0 && this.subscriptionEarnings.payments.length === 0 && this.subscriptionEarnings.deliveries.length === 0) {
       this.insights = null;
       return;
     }
 
     // Total Revenue & Transactions
-    const totalRevenue = this.salesData.reduce(
+    const subscriptionRevenue = this.subscriptionEarnings.payments.reduce((sum, p) => sum + p.amount, 0);
+    const totalRevenue = subscriptionRevenue + this.salesData.reduce(
       (sum, sale) => sum + sale.totalAmount,
       0
     );
-    const totalTransactions = this.salesData.length;
-    const averageTransaction = totalRevenue / totalTransactions;
+    const totalTransactions = this.salesData.length + this.subscriptionEarnings.payments.length;
+    const averageTransaction = totalTransactions ? totalRevenue / totalTransactions : 0;
 
     // Top Selling Items
     const itemMap = new Map<string, { quantity: number; revenue: number }>();
@@ -394,6 +401,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     const paymentMethodBreakdown = Array.from(paymentMap.entries())
       .map(([method, data]) => ({ method, ...data }))
       .sort((a, b) => b.total - a.total);
+    if (subscriptionRevenue) paymentMethodBreakdown.push({ method: 'Subscriptions', count: this.subscriptionEarnings.payments.length, total: subscriptionRevenue });
 
     // Daily Average
     const dateRange = getIstDaysDifference(
@@ -474,6 +482,11 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     const offlineTotalOrders = offlineMetrics.reduce((sum, metric) => sum + metric.orders, 0);
 
     const onlineMetrics = this.buildOnlineChannelMetrics(onlineSales);
+    if (this.subscriptionEarnings.payments.length) {
+      const payments = this.subscriptionEarnings.payments;
+      onlineMetrics.push({ label: 'Subscriptions', revenue: payments.reduce((sum, p) => sum + p.amount, 0), orders: payments.length,
+        avgOrderValue: payments.reduce((sum, p) => sum + p.amount, 0) / payments.length });
+    }
     const onlineTotalRevenue = onlineMetrics.reduce((sum, metric) => sum + metric.revenue, 0);
     const onlineTotalOrders = onlineMetrics.reduce((sum, metric) => sum + metric.orders, 0);
 
@@ -505,6 +518,13 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
         });
       });
     });
+    for (const delivery of this.subscriptionEarnings.deliveries) {
+      for (const item of delivery.items) {
+        const name = item.name || 'Unknown item';
+        const current = itemsByName.get(name) || { quantity: 0, revenue: 0 };
+        itemsByName.set(name, { quantity: current.quantity + item.quantity, revenue: current.revenue + item.quantity * item.unitPrice });
+      }
+    }
 
     const totalQuantity = Array.from(itemsByName.values()).reduce((sum, item) => sum + item.quantity, 0);
     this.offlineItemQuantityInsights = Array.from(itemsByName.entries())
@@ -608,6 +628,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       .then(([salesResponse, platformCharges]) => {
         if (requestId !== this.onlineRequestId) return;
         const response = this.requireBusinessOnlineSales(salesResponse);
+        this.subscriptionEarnings = response.subscriptionEarnings;
         this.calculateOnlineSalesAnalytics(response.data, platformCharges || [], response.zomatoAdjustments);
         this.onlineLoading = false;
       })
@@ -619,12 +640,14 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       });
   }
 
-  switchPlatform(platform: 'All' | 'Zomato' | 'Swiggy' | 'Ownly' | 'Web Sales') {
+  switchPlatform(platform: 'All' | 'Zomato' | 'Swiggy' | 'Ownly' | 'Web Sales' | 'Subscription') {
     this.selectedPlatform = platform;
   }
 
   calculateOnlineSalesAnalytics(sales: any[], platformCharges: PlatformCharge[], adjustments: DashboardZomatoAdjustment[] = []) {
-    if (sales.length === 0 && !platformCharges.some(charge =>
+    const subscriptionSales = this.subscriptionEarnings.payments.map(p => ({ platform: 'Subscription', orderId: p.id,
+      customerName: p.customerName, orderAt: `${p.date}T00:00:00+05:30`, payout: p.amount, billSubTotal: p.amount, orderedItems: [] }));
+    if (sales.length === 0 && !subscriptionSales.length && !platformCharges.some(charge =>
       ['zomato', 'swiggy', 'ownly'].includes((charge.platform || '').toLowerCase()) &&
       this.calculateProportionalMonthlyExpense(
         charge.month, charge.year, charge.charges,
@@ -646,11 +669,12 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     );
 
     this.onlineAnalytics = {
-      all: this.calcService.calculatePlatformMetrics(sales, 'All', platformCharges, this.dateRange, adjustments),
+      all: this.calcService.calculatePlatformMetrics([...sales, ...subscriptionSales], 'All', platformCharges, this.dateRange, adjustments),
       zomato: this.calcService.calculatePlatformMetrics(zomatoSales, 'Zomato', platformCharges, this.dateRange, adjustments),
       swiggy: this.calcService.calculatePlatformMetrics(swiggySales, 'Swiggy', platformCharges, this.dateRange, adjustments),
       ownly: this.calcService.calculatePlatformMetrics(ownlySales, 'Ownly', platformCharges, this.dateRange, adjustments),
       webSales: this.calcService.calculatePlatformMetrics(webSales, 'Web Sales', platformCharges, this.dateRange),
+      subscription: this.calcService.calculatePlatformMetrics(subscriptionSales, 'Subscription', platformCharges, this.dateRange),
     };
   }
 
@@ -696,6 +720,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     if (this.selectedPlatform === 'Zomato') return this.onlineAnalytics.zomato;
     if (this.selectedPlatform === 'Swiggy') return this.onlineAnalytics.swiggy;
     if (this.selectedPlatform === 'Ownly') return this.onlineAnalytics.ownly;
+    if (this.selectedPlatform === 'Subscription') return this.onlineAnalytics.subscription;
     return this.onlineAnalytics.webSales;
   }
 
@@ -808,6 +833,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
           const reconciliations = reconciliationResponse?.data || [];
           const currentOnline = this.requireBusinessOnlineSales(onlineSalesResponse);
           const previousOnline = this.requireBusinessOnlineSales(prevOnlineSalesResponse);
+          this.subscriptionEarnings = currentOnline.subscriptionEarnings;
           const onlineSales = currentOnline.data;
           const prevOnlineSales = previousOnline.data;
 
@@ -823,7 +849,9 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
             platformCharges,
             previousRange,
             currentOnline.zomatoAdjustments,
-            previousOnline.zomatoAdjustments
+            previousOnline.zomatoAdjustments,
+            currentOnline.subscriptionEarnings,
+            previousOnline.subscriptionEarnings
           );
           this.earningsLoading = false;
         }
@@ -848,7 +876,9 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     platformCharges: PlatformCharge[],
     previousRange: { startDate: string; endDate: string },
     adjustments: DashboardZomatoAdjustment[] = [],
-    previousAdjustments: DashboardZomatoAdjustment[] = []
+    previousAdjustments: DashboardZomatoAdjustment[] = [],
+    subscriptions: SubscriptionEarnings = emptySubscriptionEarnings(),
+    previousSubscriptions: SubscriptionEarnings = emptySubscriptionEarnings()
   ) {
 
     // Calculate total offline sales
@@ -1001,8 +1031,10 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     );
 
     const onlineAndAppRevenue = zomatoSwiggyIncome + webSalesIncome;
+    const subscriptionRevenue = subscriptions.payments.reduce((sum, p) => sum + p.amount, 0);
+    const subscriptionPayments = subscriptions.payments.length;
 
-    const totalRevenue = totalOfflineSales + onlineAndAppRevenue;
+    const totalRevenue = totalOfflineSales + onlineAndAppRevenue + subscriptionRevenue;
 
     // Calculate net profit/loss
     const netProfitLoss = totalRevenue - totalExpenses;
@@ -1030,7 +1062,8 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
         + this.calcService.getOwnlyReportAdjustment(previousAdjustments, previousRange).netPayout
         + this.calcService.getSwiggyReportAdjustment(previousAdjustments, previousRange).netPayout;
 
-      const prevTotalRevenue = prevSales.reduce((sum, sale) => sum + sale.totalAmount, 0) + prevPlatformIncome;
+      const prevTotalRevenue = prevSales.reduce((sum, sale) => sum + sale.totalAmount, 0) + prevPlatformIncome
+        + previousSubscriptions.payments.reduce((sum, p) => sum + p.amount, 0);
       const prevNetProfitLoss = prevTotalRevenue - prevTotalExpenses;
       const prevProfitMargin =
         prevTotalRevenue > 0 ? (prevNetProfitLoss / prevTotalRevenue) * 100 : 0;
@@ -1062,6 +1095,8 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       ownlyIncome,
       webSalesIncome,
       webSalesOrders,
+      subscriptionRevenue,
+      subscriptionPayments,
       zomatoReportAdjustment: reportAdjustment.netPayout,
       partialZomatoReports: reportAdjustment.partialReports,
 
@@ -1118,6 +1153,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       .toPromise()
       .then((response: any) => {
         const sales = response?.data || [];
+        this.subscriptionEarnings = response?.subscriptionEarnings || emptySubscriptionEarnings();
         this.calculateCustomerAnalytics(sales);
         this.customerLoading = false;
       })
@@ -1128,8 +1164,10 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
   }
 
   calculateCustomerAnalytics(sales: any[]) {
+    const subscriptionSales = this.subscriptionEarnings.payments.map(p => ({ platform: 'Subscription', orderId: p.id,
+      customerName: p.customerName, orderAt: `${p.date}T00:00:00+05:30`, payout: p.amount, billSubTotal: p.amount, orderedItems: [] }));
     // Filter sales with customer names
-    const salesWithCustomers = sales.filter(
+    const salesWithCustomers = [...sales, ...subscriptionSales].filter(
       (s) => s.customerName && s.customerName.trim() !== ''
     );
 
@@ -1264,6 +1302,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
         (c) => c.platforms.length === 1 && c.platforms.includes('Swiggy')
       ).length,
       Ownly: customers.filter((c) => c.platforms.length === 1 && c.platforms.includes('Ownly')).length,
+      Subscription: customers.filter((c) => c.platforms.length === 1 && c.platforms.includes('Subscription')).length,
       WebSales: customers.filter(
         (c) => c.platforms.length === 1 && c.platforms.includes('Web Sales')
       ).length,
@@ -1517,6 +1556,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
 
 
         // Calculate totals across all outlets
+        this.allOutletSubscriptionEarnings = onlineSalesResponse?.subscriptionEarnings || emptySubscriptionEarnings();
         this.calculateOutletsOverview(
           filteredSales,
           filteredOnlineSales,
@@ -1566,7 +1606,8 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     });
 
     // Calculate total revenue
-    const totalRevenue = offlineSalesTotal + onlineSalesTotal;
+    const subscriptionRevenue = this.allOutletSubscriptionEarnings.payments.reduce((sum, p) => sum + p.amount, 0);
+    const totalRevenue = offlineSalesTotal + onlineSalesTotal + subscriptionRevenue;
 
     // Calculate expenses
     const offlineExpensesTotal = expenses.reduce((sum, exp) => sum + (exp.amount || 0), 0);
@@ -1595,6 +1636,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       totalRevenue,
       offlineSales: offlineSalesTotal,
       onlineSales: onlineSalesTotal,
+      subscriptionRevenue,
       totalExpenses,
       offlineExpenses: offlineExpensesTotal,
       operationalExpenses: operationalExpensesTotal,
@@ -1673,7 +1715,8 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
         platformDeductionsTotal += platformDeduction;
       });
 
-      const totalRevenue = offlineSalesTotal + onlineSalesTotal;
+      const subscriptionRevenue = this.allOutletSubscriptionEarnings.payments.filter(p => p.outletId === outletIdValue).reduce((sum, p) => sum + p.amount, 0);
+      const totalRevenue = offlineSalesTotal + onlineSalesTotal + subscriptionRevenue;
 
       // Calculate expenses
       const offlineExpensesTotal = outletExpenses.reduce((sum: number, e: any) => sum + (e.amount || 0), 0);
@@ -1699,6 +1742,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
         totalRevenue,
         offlineSales: offlineSalesTotal,
         onlineSales: onlineSalesTotal,
+        subscriptionRevenue,
         totalExpenses,
         offlineExpenses: offlineExpensesTotal,
         operationalExpenses: operationalExpensesTotal,

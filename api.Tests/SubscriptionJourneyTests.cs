@@ -29,6 +29,51 @@ public sealed class SubscriptionJourneyTests
     };
 
     [Fact]
+    public void ConfirmedDeliveryTakesPrecedenceOverPauseMarkerWithoutUnskippingTheNextDay()
+    {
+        var sub = Subscriber();
+        sub.MealDays.Add(new() { Date = "2026-12-06", Items = BaseItems(sub, new DateTime(2026, 12, 6)),
+            DeliveredAtUtc = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Utc) });
+        sub.MealPausedDates.AddRange(new[] { "2026-12-06", "2026-12-07" });
+        var journey = SubscriptionJourneyPolicy.Journey(sub, new DateTime(2026, 12, 8));
+
+        Assert.Contains(Schedule(sub), day => day.Date == "2026-12-06" && day.DeliveredAtUtc != null);
+        Assert.DoesNotContain(Schedule(sub), day => day.Date == "2026-12-07");
+        var confirmed = journey.Days.Single(day => day.Date == "2026-12-06");
+        Assert.NotNull(confirmed.DeliveredAt);
+        Assert.False(confirmed.Paused);
+        var skipped = journey.Days.Single(day => day.Date == "2026-12-07");
+        Assert.Null(skipped.DeliveredAt);
+        Assert.True(skipped.Paused);
+        Assert.Equal(1, journey.Summary.DeliveredCount);
+    }
+
+    [Fact]
+    public async Task EarningsUsePaymentDateAndConfirmedDeliveryItemsWithoutDoubleCounting()
+    {
+        var sub = Subscriber();
+        sub.PaymentConfirmedAt = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+        sub.AmountPaid = 1200;
+        sub.MealDays.Add(new() { Date = "2026-12-02", DeliveredAtUtc = new DateTime(2026, 12, 2, 10, 0, 0, DateTimeKind.Utc),
+            Items = new() { new() { MenuItemId = "meal", MenuItemName = "Bowl", CategoryName = "Meals", UnitPrice = 200, DailyQuantity = 2 } } });
+        sub.MealDays.Add(new() { Date = "2026-12-03", Items = new() { new() { MenuItemId = "unconfirmed", DailyQuantity = 9 } } });
+        var collection = new Mock<IMongoCollection<CustomerSubscription>>();
+        collection.Setup(c => c.FindAsync(It.IsAny<FilterDefinition<CustomerSubscription>>(),
+                It.IsAny<FindOptions<CustomerSubscription, CustomerSubscription>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Cursor(new[] { sub }));
+        var mongo = (MongoService)RuntimeHelpers.GetUninitializedObject(typeof(MongoService));
+        typeof(MongoService).GetField("_customerSubscriptions", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(mongo, collection.Object);
+        var result = await mongo.GetSubscriptionEarningsAsync(sub.OutletId, new DateTime(2026, 12, 1), new DateTime(2026, 12, 4));
+        Assert.Equal(1200, result.Revenue);
+        Assert.Equal("2026-12-01", Assert.Single(result.Payments).Date);
+        var basket = Assert.Single(result.Deliveries);
+        Assert.Equal("2026-12-02", basket.Date);
+        var item = Assert.Single(basket.Items);
+        Assert.Equal("Bowl", item.Name); Assert.Equal(2, item.Quantity); Assert.Equal(200, item.UnitPrice);
+        Assert.Equal(1200, result.Revenue);
+    }
+
+    [Fact]
     public void JourneyCountsActualDeliveriesAndFeedbackAndRetainsKnownChangesWithoutInventingLegacyActions()
     {
         var sub = Subscriber();

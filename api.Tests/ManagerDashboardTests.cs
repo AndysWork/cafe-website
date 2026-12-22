@@ -175,6 +175,8 @@ public sealed class ManagerDashboardTests
         finance.Setup(repository => repository.GetAllSalesAsync(OutletId, null, null))
             .ReturnsAsync(new List<Sales> { new() { Date = legacyDate, TotalAmount = 100 } });
         finance.Setup(repository => repository.GetAllExpensesAsync(OutletId, null, null)).ReturnsAsync(new List<Expense>());
+        finance.Setup(repository => repository.GetSubscriptionEarningsAsync(OutletId, It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SubscriptionEarnings());
         finance.Setup(repository => repository.GetZomatoSourceRecordsByPeriodAsync(
                 OutletId, DateTime.MinValue, DateTime.MaxValue, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ZomatoSalesPayoutInsightRecord>());
@@ -216,6 +218,8 @@ public sealed class ManagerDashboardTests
             .ReturnsAsync(new List<Sales> { new() { Date = utcFrom, TotalAmount = 20 } });
         finance.Setup(repository => repository.GetDashboardExpensesAsync(OutletId, utcFrom, utcEnd))
             .ReturnsAsync(new List<Expense> { new() { Date = utcEnd.AddTicks(-1), Amount = 10 } });
+        finance.Setup(repository => repository.GetSubscriptionEarningsAsync(OutletId, It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SubscriptionEarnings());
         finance.Setup(repository => repository.GetZomatoSourceRecordsByPeriodAsync(
                 OutletId, from, end.AddDays(-1), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ZomatoSalesPayoutInsightRecord>());
@@ -284,6 +288,8 @@ public sealed class ManagerDashboardTests
             .ReturnsAsync(new List<OnlineSale> { new() { Platform = "zomato", OrderId = "LEGACY", OrderAt = from, Payout = 99 } });
         finance.Setup(repository => repository.GetDashboardSalesAsync(OutletId, utcFrom, utcEnd)).ReturnsAsync(new List<Sales>());
         finance.Setup(repository => repository.GetDashboardExpensesAsync(OutletId, utcFrom, utcEnd)).ReturnsAsync(new List<Expense>());
+        finance.Setup(repository => repository.GetSubscriptionEarningsAsync(OutletId, It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SubscriptionEarnings());
         finance.Setup(repository => repository.GetZomatoSourceRecordsByPeriodAsync(
                 OutletId, from, end.AddDays(-1), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ZomatoSalesPayoutInsightRecord> { older, latest });

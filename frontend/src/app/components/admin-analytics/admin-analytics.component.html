@@ -191,7 +191,7 @@
       </div>
 
       <div class="insight-section" *ngIf="offlineItemQuantityInsights.length">
-        <h2>🛒 Offline Item Quantity Insights (Dine In + Takeaway + Phone Orders)</h2>
+        <h2>🛒 Item Quantity Insights (Dine In + Takeaway + Phone + Subscription Deliveries)</h2>
         <div class="top-items-grid">
           <div
             *ngFor="let item of offlineItemQuantityInsights; let i = index; trackBy: trackByName"
@@ -768,6 +768,11 @@
                 >
               </div>
             </div>
+            <div class="breakdown-card">
+              <h4>Subscription Revenue</h4>
+              <p class="amount">{{ formatCurrency(earningsData?.subscriptionRevenue || 0) }}</p>
+              <span class="subtext">{{ earningsData?.subscriptionPayments || 0 }} paid subscriptions · counted once at payment confirmation</span>
+            </div>
             <p *ngIf="earningsData?.partialZomatoReports">
               Zomato report-level adjustments are included only for complete report periods within the selected dates.
             </p>
@@ -938,6 +943,7 @@
           🍕 Swiggy
         </button>
         <button type="button" class="platform-btn" [class.active]="selectedPlatform === 'Ownly'" (click)="switchPlatform('Ownly')">Ownly</button>
+        <button type="button" class="platform-btn" [class.active]="selectedPlatform === 'Subscription'" (click)="switchPlatform('Subscription')">Subscriptions</button>
         <button
           class="platform-btn"
           [class.active]="selectedPlatform === 'Web Sales'"
@@ -1487,6 +1493,11 @@
             <p class="preference-value">{{ customerAnalytics.platformCounts.Ownly || 0 }}</p>
             <span class="preference-subtext">Customers</span>
           </div>
+          <div class="preference-card">
+            <h4>Subscription Only</h4>
+            <p class="preference-value">{{ customerAnalytics.platformCounts.Subscription || 0 }}</p>
+            <span class="preference-subtext">Customers</span>
+          </div>
           <div class="preference-card both-card">
             <h4>🤝 Multiple Platforms</h4>
             <p class="preference-value">
@@ -1969,6 +1980,7 @@
             </p>
             <span class="subtext">Zomato + Swiggy + Ownly + Web Sales net payout</span>
           </div>
+          <div class="breakdown-card"><h4>Subscription Revenue</h4><p class="amount">{{ formatCurrency(outletsOverview.subscriptionRevenue || 0) }}</p></div>
 
           <div class="breakdown-card">
             <h4>📊 Total Revenue</h4>
@@ -2029,6 +2041,7 @@
                 <th class="text-right">Total Revenue</th>
                 <th class="text-right">Offline Sales</th>
                 <th class="text-right">Online Sales</th>
+                <th class="text-right">Subscriptions</th>
                 <th class="text-right">Total Expenses</th>
                 <th class="text-right">Net Profit</th>
                 <th class="text-center">Margin %</th>
@@ -2049,6 +2062,7 @@
                 <td class="text-right" style="color: #8b5cf6; font-weight: 500;">
                   {{ formatCurrency(outlet.onlineSales) }}
                 </td>
+                <td class="text-right">{{ formatCurrency(outlet.subscriptionRevenue || 0) }}</td>
                 <td class="text-right expense-cell">
                   {{ formatCurrency(outlet.totalExpenses) }}
                 </td>
@@ -2073,6 +2087,7 @@
                 <td class="text-right" style="font-weight: 700; color: #8b5cf6; font-size: 1rem;">
                   {{ formatCurrency(outletsOverview.onlineSales) }}
                 </td>
+                <td class="text-right">{{ formatCurrency(outletsOverview.subscriptionRevenue || 0) }}</td>
                 <td class="text-right" style="font-weight: 700; color: #ef4444; font-size: 1rem;">
                   {{ formatCurrency(outletsOverview.totalExpenses) }}
                 </td>

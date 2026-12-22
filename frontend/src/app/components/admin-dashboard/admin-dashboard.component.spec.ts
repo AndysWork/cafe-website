@@ -160,7 +160,7 @@ describe('AdminDashboardComponent overview', () => {
 
     const cells = Array.from(fixture.nativeElement.querySelectorAll('.item-sales-table tbody tr:first-child td') as NodeListOf<HTMLElement>)
       .map(cell => cell.textContent?.trim());
-    expect(cells.slice(3, 7)).toEqual(['2', '3', '5', '9']);
+    expect(cells.slice(3, 8)).toEqual(['2', '3', '0', '5', '9']);
     let exported: Blob | undefined;
     spyOn(URL, 'createObjectURL').and.callFake((blob: Blob | MediaSource) => {
       if (blob instanceof Blob) exported = blob;
@@ -171,8 +171,8 @@ describe('AdminDashboardComponent overview', () => {
     component.exportItemSales();
     expect(exported).toBeDefined();
     const csv = await exported!.text();
-    expect(csv).toContain('Web/App Qty,Zomato Qty,Web + Zomato Qty,Total Qty (All Sources)');
-    expect(csv).toContain('"Tea","Beverage","2","3","5","9"');
+    expect(csv).toContain('Web/App Qty,Zomato Qty,Subscription Qty,Web + Zomato Qty,Total Qty (All Sources)');
+    expect(csv).toContain('"Tea","Beverage","2","3","0","5","9"');
     fixture.destroy();
   });
 

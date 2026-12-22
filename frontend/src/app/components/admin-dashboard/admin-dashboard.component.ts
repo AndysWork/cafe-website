@@ -21,6 +21,7 @@ import { calculateWebSalesOverview, orderSource, WebSalesOverview } from '../adm
 import { downloadFile, toCsv } from '../../utils/file-download';
 import { Outlet } from '../../models/outlet.model';
 import { OutletStore } from '../../store/outlet.store';
+import { emptySubscriptionEarnings, SubscriptionEarnings } from '../../models/subscription-earnings.model';
 
 type ActionCategory = 'Operations' | 'Payments' | 'Inventory' | 'Staff';
 interface DashboardAction {
@@ -58,6 +59,7 @@ interface MonthlyTrend {
   zomatoSales: number;
   swiggySales: number;
   ownlySales: number;
+  subscriptionRevenue: number;
   webSales: number;
   totalSales: number;
 }
@@ -92,6 +94,7 @@ interface DashboardReadData {
   stockAlerts: StockAlert[] | null;
   unavailableSources: string[];
   zomatoAdjustments?: DashboardZomatoAdjustment[];
+  subscriptionEarnings?: SubscriptionEarnings;
 }
 
 @Component({
@@ -144,7 +147,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
   actionCategory: 'All' | ActionCategory = 'All';
   readonly actionCategories = ['All', 'Operations', 'Payments', 'Inventory', 'Staff'] as const;
   readonly orderStatuses = ['', 'pending', 'confirmed', 'scheduled', 'preparing', 'ready', 'out-for-delivery', 'served', 'delivered', 'cancelled', 'rejected'];
-  readonly itemSources = ['Dine-In', 'Takeaway', 'Website', 'Phone', 'Partner', 'Zomato', 'Swiggy', 'Ownly', 'Other'];
+  readonly itemSources = ['Dine-In', 'Takeaway', 'Website', 'Phone', 'Partner', 'Zomato', 'Swiggy', 'Ownly', 'Subscription', 'Other'];
   expandedPanels = new Set<string>();
   isCompact = window.innerWidth <= 767;
   itemCategoryOptions: string[] = [];
@@ -191,7 +194,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   get commandCards() {
     return [
-      { label: 'Total Revenue', icon: 'rupee', tone: 'green', value: this.revenueBreakdown.total, currency: true, change: this.revenueChange, detail: 'Web Sales + platform net payouts' },
+      { label: 'Total Revenue', icon: 'rupee', tone: 'green', value: this.revenueBreakdown.total, currency: true, change: this.revenueChange, detail: 'Web sales + platforms + subscriptions' },
       { label: 'Sales Records', icon: 'cart', tone: 'blue', value: this.overview.current.orders, currency: false, change: this.changeFor('orders'), detail: 'Online + offline records' },
       { label: 'Avg. Sale Value', icon: 'basket', tone: 'purple', value: this.overview.current.average, currency: true, change: this.changeFor('average'), detail: 'Per recorded sale' },
       { label: 'Gross Contribution', icon: 'chart', tone: 'green', value: null, currency: true, change: null, detail: 'Historical costs not tracked' },
@@ -205,6 +208,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
   trendMetric: 'revenue' | 'orders' | 'average' = 'revenue';
   overview: DashboardOverview = calculateDashboardOverview([], [], 30, getIstDateString());
   zomatoAdjustments: DashboardZomatoAdjustment[] = [];
+  subscriptionEarnings: SubscriptionEarnings = emptySubscriptionEarnings();
   revenueBreakdown: DashboardRevenueBreakdown = calculateRevenueBreakdown([], [], [], '', '');
   previousRevenueBreakdown: DashboardRevenueBreakdown = this.revenueBreakdown;
   get revenueChange(): number | null {
@@ -362,6 +366,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
         this.onlineSales = data.readData.onlineSales;
         this.offlineSales = data.readData.offlineSales;
         this.zomatoAdjustments = data.readData.zomatoAdjustments || [];
+        this.subscriptionEarnings = data.readData.subscriptionEarnings || emptySubscriptionEarnings();
         this.expenses = data.readData.expenses;
         this.operations = data.operations;
         this.floor = data.floor;
@@ -465,11 +470,11 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
   refreshOverview(): void {
     const end = this.rangeEnd;
     const start = this.rangeStart;
-    this.overview = calculateDashboardOverview(this.onlineSales, this.offlineSales, this.periodDays, end);
+    this.overview = calculateDashboardOverview(this.onlineSales, this.offlineSales, this.periodDays, end, this.subscriptionEarnings);
     const shift = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
-    this.revenueBreakdown = calculateRevenueBreakdown(this.onlineSales, this.offlineSales, this.zomatoAdjustments, start, end);
+    this.revenueBreakdown = calculateRevenueBreakdown(this.onlineSales, this.offlineSales, this.zomatoAdjustments, start, end, this.subscriptionEarnings);
     this.previousRevenueBreakdown = calculateRevenueBreakdown(
-      this.onlineSales, this.offlineSales, this.zomatoAdjustments, shift(start, -this.periodDays), shift(start, -1));
+      this.onlineSales, this.offlineSales, this.zomatoAdjustments, shift(start, -this.periodDays), shift(start, -1), this.subscriptionEarnings);
     this.insights = calculateDashboardInsights(this.allOrders, this.expenses, this.periodDays, end, this.onlineSales);
     this.periodOrders = this.allOrders.filter(order => {
       const epoch = getStoredTimestampEpoch(order.createdAt, order.createdAtIsUtc);
@@ -478,7 +483,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
       return date >= start && date <= end;
     });
     this.appOverview = calculateWebSalesOverview(this.periodOrders, start, end);
-    const unfilteredItems = calculateDashboardItemSales(this.periodOrders, this.menuItems, start, end, '', '', '', this.onlineSales);
+    const unfilteredItems = calculateDashboardItemSales(this.periodOrders, this.menuItems, start, end, '', '', '', this.onlineSales, this.subscriptionEarnings);
     this.itemCategoryOptions = unfilteredItems.categories.map(category => category.name).sort();
     if (this.itemSearch || this.itemCategory || this.itemSource) this.refreshItemSales();
     else this.itemSales = unfilteredItems;
@@ -656,7 +661,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   refreshItemSales(): void {
     this.itemSales = calculateDashboardItemSales(this.periodOrders, this.menuItems, this.rangeStart, this.rangeEnd,
-      this.itemSearch, this.itemCategory, this.itemSource, this.onlineSales);
+      this.itemSearch, this.itemCategory, this.itemSource, this.onlineSales, this.subscriptionEarnings);
   }
 
   get topItemsByRevenue() { return [...this.itemSales.rows].sort((a, b) => b.value - a.value).slice(0, 5); }
@@ -669,9 +674,9 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   exportItemSales(): void {
     const text = (value: string) => (/^[=+\-@\t\r]/.test(value) ? `'${value}` : value).replace(/"/g, '""');
-    const csv = toCsv(['Item', 'Category', 'Web/App Qty', 'Zomato Qty', 'Web + Zomato Qty', 'Total Qty (All Sources)', 'Orders', 'Dine-in', 'Takeaway', 'Delivery/Other', 'Item total'],
+    const csv = toCsv(['Item', 'Category', 'Web/App Qty', 'Zomato Qty', 'Subscription Qty', 'Web + Zomato Qty', 'Total Qty (All Sources)', 'Orders', 'Dine-in', 'Takeaway', 'Delivery/Other', 'Item total'],
       this.itemSales.rows.map(row => [text(row.name), text(row.category), row.webQuantity, row.zomatoQuantity,
-        row.webQuantity + row.zomatoQuantity, row.quantity, row.orders, row.dineIn, row.takeaway, row.delivery, row.value]));
+        row.subscriptionQuantity, row.webQuantity + row.zomatoQuantity, row.quantity, row.orders, row.dineIn, row.takeaway, row.delivery, row.value]));
     downloadFile(csv, `item-sales-${this.rangeStart}-${this.rangeEnd}.csv`);
   }
 
@@ -810,7 +815,8 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
       : 0;
 
     // Total Revenue (Online + Offline). Web orders are included in online sales analytics.
-    const totalRevenue = this.onlineStats.totalRevenue + this.offlineStats.totalRevenue;
+    const totalRevenue = this.onlineStats.totalRevenue + this.offlineStats.totalRevenue + this.subscriptionEarnings.payments
+      .filter(p => p.date >= this.rangeStart && p.date <= this.rangeEnd).reduce((sum, p) => sum + p.amount, 0);
     this.stats[3].value = `₹${totalRevenue.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
   }
 
@@ -830,6 +836,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
         zomatoSales: 0,
         swiggySales: 0,
         ownlySales: 0,
+        subscriptionRevenue: 0,
         webSales: 0,
         totalSales: 0
       };
@@ -861,10 +868,14 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
         }
       }
     });
+    for (const payment of this.subscriptionEarnings.payments) {
+      const month = payment.date.slice(0, 7);
+      if (monthlyData[month]) monthlyData[month].subscriptionRevenue += payment.amount;
+    }
 
     // Calculate totals
     Object.values(monthlyData).forEach(data => {
-      data.totalSales = data.offlineSales + data.zomatoSales + data.swiggySales + data.ownlySales + data.webSales;
+      data.totalSales = data.offlineSales + data.zomatoSales + data.swiggySales + data.ownlySales + data.webSales + data.subscriptionRevenue;
     });
 
     this.monthlyTrends = Object.values(monthlyData);
@@ -972,7 +983,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     return 300 - (ratio * chartHeight);
   }
 
-  getLinePoints(type: 'offline' | 'zomato' | 'swiggy' | 'ownly' | 'web' | 'total'): string {
+  getLinePoints(type: 'offline' | 'zomato' | 'swiggy' | 'ownly' | 'subscription' | 'web' | 'total'): string {
     return this.monthlyTrends
       .map((trend, index) => {
         const x = this.getXPosition(index);
@@ -989,6 +1000,9 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
             break;
           case 'ownly':
             y = this.getYPosition(trend.ownlySales);
+            break;
+          case 'subscription':
+            y = this.getYPosition(trend.subscriptionRevenue);
             break;
           case 'web':
             y = this.getYPosition(trend.webSales);

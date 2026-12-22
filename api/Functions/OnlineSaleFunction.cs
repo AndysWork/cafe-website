@@ -297,9 +297,11 @@ public class OnlineSaleFunction
 
             var response = req.CreateResponse(HttpStatusCode.OK);
             if (businessAnalytics)
-                await response.WriteAsJsonAsync(new { success = true, data = sales, zomatoAdjustments = adjustments });
+                await response.WriteAsJsonAsync(new { success = true, data = sales, zomatoAdjustments = adjustments,
+                    subscriptionEarnings = string.IsNullOrWhiteSpace(platform) ? await _mongo.GetSubscriptionEarningsAsync(outletId, startDate.Date, endDate.Date.AddDays(1), cancellationToken) : null });
             else
-                await response.WriteAsJsonAsync(new { success = true, data = sales });
+                await response.WriteAsJsonAsync(new { success = true, data = sales,
+                    subscriptionEarnings = string.IsNullOrWhiteSpace(platform) ? await _mongo.GetSubscriptionEarningsAsync(outletId, startDate.Date, endDate.Date.AddDays(1), cancellationToken) : null });
             return response;
         }
         catch (Exception ex)

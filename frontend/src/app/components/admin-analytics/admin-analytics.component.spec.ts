@@ -114,6 +114,29 @@ describe('business analytics', () => {
     expect(component.onlineAnalytics.swiggy.monthlyData[0].income).toBe(-14);
   });
 
+  it('includes subscription payments in earnings and as a distinct online analytics channel', () => {
+    component.subscriptionEarnings = { revenue: 1200, payments: [
+      { id: 'sub', outletId: 'outlet', planName: 'Plan', date: '2026-02-10', amount: 1200 }
+    ], deliveries: [] };
+    component.calculateEarningsInsights([], [], [], [], [], [], [], [], [], { startDate: '2026-01-10', endDate: '2026-01-16' },
+      [], [], component.subscriptionEarnings);
+    expect(component.earningsData.subscriptionRevenue).toBe(1200);
+    expect(component.earningsData.totalRevenue).toBe(1200);
+    component.calculateOnlineSalesAnalytics([], [], []);
+    expect(component.onlineAnalytics.subscription.totalIncome).toBe(1200);
+    expect(component.onlineAnalytics.all.totalIncome).toBe(1200);
+  });
+
+  it('includes subscription basket quantities once even when no offline orders exist', () => {
+    component.subscriptionEarnings = { revenue: 0, payments: [], deliveries: [
+      { subscriptionId: 'sub', outletId: 'outlet', date: '2026-02-10', items: [{ menuItemId: 'tea', name: 'Tea', quantity: 2, unitPrice: 50 }] }
+    ] };
+    component.calculateInsights();
+    expect(component.insights?.totalRevenue).toBe(0);
+    component['calculateOfflineItemQuantityInsights']([]);
+    expect(component.offlineItemQuantityInsights).toEqual([{ name: 'Tea', quantity: 2, revenue: 100, quantitySharePercent: 100 }]);
+  });
+
   it('uses all app order values for P&L without adding reconciliation collections', () => {
     const appOrders = [
       { platform: 'Web Sales', payout: 40 },
