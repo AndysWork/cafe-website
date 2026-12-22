@@ -1,4 +1,4 @@
-import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
+import { Component, ElementRef, HostListener, Injector, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import {
@@ -14,8 +14,9 @@ import { KitchenPerformanceComponent } from './kitchen-performance.component';
 import { previousKitchenPeriod } from './kitchen-performance';
 import { AggregatorPriceReference, MenuService } from '../../services/menu.service';
 import { OutletService } from '../../services/outlet.service';
+import { ParserInsightsService } from './platform-parser-adapter';
 
-export type ParserTab = 'overview' | 'orders' | 'items' | 'settlement' | 'reconciliation' | 'ratings' | 'kitchen' | 'snapshots';
+export type ParserTab = 'overview' | 'orders' | 'items' | 'settlement' | 'reconciliation' | 'ratings' | 'kitchen' | 'snapshots' | 'customers';
 
 interface WaterfallBar {
   label: string;
@@ -70,12 +71,24 @@ const TREND_PAD_BOTTOM = 28;
   styleUrl: './zomato-sales-payout-parser.component.scss'
 })
 export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
-  private insightsService = inject(ZomatoSalesPayoutInsightsService);
+  private injector = inject(Injector);
+  protected get insightsService(): ParserInsightsService { return this.injector.get(ZomatoSalesPayoutInsightsService); }
   private uiStore = inject(UIStore);
   private menuService = inject(MenuService);
   private outletService = inject(OutletService);
+  get platform(): 'Zomato' | 'Ownly' | 'Swiggy' { return 'Zomato'; }
+  get platformKey(): string { return this.platform.toLowerCase(); }
+  get uploadTitle(): string { return this.platform === 'Ownly' ? 'Upload Ownly Past Orders (XLSX)' : this.platform === 'Swiggy' ? 'Upload Swiggy Payout Annexure (XLSX)' : 'Upload Settlement (XLSX)'; }
+  get uploadHint(): string { return this.platform === 'Ownly' ? 'Upload the Past Orders XLSX. Item Gross Value is the payout; commission is not deducted.'
+    : this.platform === 'Swiggy' ? 'Upload the Order CSV and Payout Annexure XLSX for the same period.' : 'Use the Order History CSV and the Settlement Report XLSX for the same week.'; }
+  get platformDescription(): string { return this.platform === 'Ownly' ? 'Item Gross Value is the payout; commission is not deducted.'
+    : this.platform === 'Swiggy' ? 'Review order-level fees, taxes, and report-level adjustments to see what reaches your bank.'
+    : 'Parse order history & settlement reports to see where every rupee goes — and what actually reaches your bank.'; }
+  get canParse(): boolean {
+    return !!this.settlementFile && (this.platform === 'Ownly' || !!this.orderHistoryFile) && !this.isParsing && !this.isLoadingRange && !this.isDeleting;
+  }
 
-  readonly tabs: { id: ParserTab; label: string; icon: string }[] = [
+  readonly baseTabs: { id: ParserTab; label: string; icon: string }[] = [
     { id: 'overview', label: 'Overview', icon: 'fa-chart-pie' },
     { id: 'orders', label: 'Orders', icon: 'fa-receipt' },
     { id: 'items', label: 'Items', icon: 'fa-utensils' },
@@ -85,6 +98,9 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
     { id: 'kitchen', label: 'Kitchen & Pickup', icon: 'fa-stopwatch' },
     { id: 'snapshots', label: 'Saved Snapshots', icon: 'fa-clock-rotate-left' }
   ];
+  get tabs(): { id: ParserTab; label: string; icon: string }[] {
+    return this.platform === 'Ownly' ? [...this.baseTabs, { id: 'customers', label: 'Customers', icon: 'fa-users' }] : this.baseTabs;
+  }
 
   readonly waterfallWidth = WATERFALL_WIDTH;
   readonly waterfallHeight = WATERFALL_HEIGHT;
@@ -126,6 +142,7 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
   private kitchenComparisonRequest?: Subscription;
   private outletSubscription?: Subscription;
   private aggregatorReferenceRequest?: Subscription;
+  private snapshotsRequest?: Subscription;
   aggregatorReferences: AggregatorPriceReference[] = [];
   aggregatorReferencesError = '';
   @ViewChild('desktopUploads') private desktopUploads?: ElementRef<HTMLElement>;
@@ -159,7 +176,12 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.loadSnapshots();
-    this.outletSubscription = this.outletService.selectedOutlet$.subscribe(() => this.loadAggregatorReferences());
+    let initialOutlet = true;
+    this.outletSubscription = this.outletService.selectedOutlet$.subscribe(() => {
+      this.loadAggregatorReferences();
+      if (this.platform !== 'Zomato' && !initialOutlet) { this.insights = null; this.snapshots = []; this.selectedSnapshotId = ''; this.loadSnapshots(); }
+      initialOutlet = false;
+    });
   }
 
   ngOnDestroy(): void {
@@ -167,6 +189,7 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
     this.kitchenComparisonRequest?.unsubscribe();
     this.outletSubscription?.unsubscribe();
     this.aggregatorReferenceRequest?.unsubscribe();
+    this.snapshotsRequest?.unsubscribe();
   }
 
   loadAggregatorReferences(): void {
@@ -205,22 +228,18 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
     this.settlementFile = input.files?.[0] ?? null;
   }
 
-  get canParse(): boolean {
-    return !!this.orderHistoryFile && !!this.settlementFile && !this.isParsing && !this.isLoadingRange && !this.isDeleting;
-  }
-
   // ---------- Actions ----------
 
   parseReports(): void {
     if (this.isLoadingRange || this.isParsing || this.isDeleting) return;
-    if (!this.orderHistoryFile || !this.settlementFile) {
-      this.uiStore.warning('Upload both the Order History CSV and the Settlement XLSX.');
+    if (!this.canParse) {
+      this.uiStore.warning(this.platform === 'Ownly' ? 'Upload the Ownly Past Orders XLSX.' : 'Upload both the Order History CSV and the Settlement XLSX.');
       return;
     }
 
     this.isParsing = true;
     this.saveMenuOpen = false;
-    this.insightsService.parseReports(this.orderHistoryFile, this.settlementFile).subscribe({
+    this.insightsService.parseReports(this.orderHistoryFile ?? this.settlementFile!, this.settlementFile!).subscribe({
       next: (response) => {
         this.isParsing = false;
         this.selectedSnapshotId = response.persisted?.id ?? '';
@@ -238,7 +257,7 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
       },
       error: (error) => {
         this.isParsing = false;
-        this.uiStore.error(error?.message || 'Failed to parse Zomato reports.');
+        this.uiStore.error(error?.error?.error || error?.message || `Failed to parse ${this.platform} reports.`);
       }
     });
   }
@@ -250,7 +269,7 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
       this.uiStore.warning('Custom-date reports are read-only views. The uploaded source snapshots are already saved.');
       return;
     }
-    if (this.orderHistoryFile && this.settlementFile) {
+    if (this.settlementFile && (this.platform === 'Ownly' || this.orderHistoryFile)) {
       this.parseReports();
       return;
     }
@@ -272,7 +291,7 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
       this.uiStore.warning('Load a period before deleting it.');
       return;
     }
-    if (!confirm(`Delete saved Zomato insights for ${start} to ${end}?`)) {
+    if (!confirm(`Delete saved ${this.platform} insights for ${start} to ${end}?`)) {
       return;
     }
     this.runDelete(start, end, true);
@@ -282,7 +301,7 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
     if (this.isLoadingRange || this.isParsing || this.isDeleting) return;
     const start = this.dateOnly(snapshot.periodStartDate);
     const end = this.dateOnly(snapshot.periodEndDate);
-    if (!start || !end || !confirm(`Delete saved Zomato insights for ${start} to ${end}?`)) {
+    if (!start || !end || !confirm(`Delete saved ${this.platform} insights for ${start} to ${end}?`)) {
       return;
     }
     this.runDelete(start, end, snapshot.id === this.selectedSnapshotId);
@@ -298,7 +317,7 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
       this.uiStore.warning('Start date must be before end date.');
       return;
     }
-    if (!confirm(`Delete all saved Zomato insights between ${this.deleteStartDate} and ${this.deleteEndDate}?`)) {
+    if (!confirm(`Delete all saved ${this.platform} insights between ${this.deleteStartDate} and ${this.deleteEndDate}?`)) {
       return;
     }
     const currentStart = this.dateOnly(this.insights?.period.startDate);
@@ -429,6 +448,11 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
 
   loadKitchenData(retry = false): void {
     if (!this.insights || this.kitchenLoading) return;
+    if (this.platform !== 'Zomato') {
+      this.kitchenOrders = [];
+      this.kitchenNotice = `${this.platform} reports do not include kitchen preparation or rider wait timings.`;
+      return;
+    }
     if (retry) this.kitchenComparisonResolved = false;
     if (this.kitchenOrders !== null) {
       this.loadKitchenPrevious();
@@ -526,8 +550,9 @@ export class ZomatoSalesPayoutParserComponent implements OnInit, OnDestroy {
   // ---------- Data loading ----------
 
   private loadSnapshots(autoSelectLatest = true): void {
+    this.snapshotsRequest?.unsubscribe();
     this.isLoadingSnapshots = true;
-    this.insightsService.listSavedSnapshots().subscribe({
+    this.snapshotsRequest = this.insightsService.listSavedSnapshots().subscribe({
       next: (snapshots) => {
         this.isLoadingSnapshots = false;
         this.snapshots = snapshots;

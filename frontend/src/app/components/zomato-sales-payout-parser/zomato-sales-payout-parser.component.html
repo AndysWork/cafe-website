@@ -1,11 +1,11 @@
-<div class="zp-page">
+<div class="zp-page" [class.ownly]="platform === 'Ownly'" [class.swiggy]="platform === 'Swiggy'">
   <!-- ===== Desktop header ===== -->
   <header class="zp-header desktop-only">
     <div class="zp-brand">
-      <span class="zp-badge">zomato</span>
+      <span class="zp-badge">{{ platformKey }}</span>
       <div>
-        <h1>Zomato Revenue &amp; Settlement Intelligence</h1>
-        <p>Parse order history &amp; settlement reports to see where every rupee goes — and what actually reaches your bank.</p>
+        <h1>{{ platform }} Revenue &amp; Settlement Intelligence</h1>
+        <p>{{ platformDescription }}</p>
       </div>
     </div>
   </header>
@@ -13,8 +13,8 @@
   <!-- ===== Mobile header ===== -->
   <header class="zp-mobile-header mobile-only">
     <div class="zp-mobile-title">
-      <span class="zp-badge small">z</span>
-      <h1>Zomato Parser</h1>
+      <span class="zp-badge small">{{ platformKey[0] }}</span>
+      <h1>{{ platform }} Parser</h1>
     </div>
     <div class="zp-mobile-filters">
       <select class="zp-select" [ngModel]="selectedSnapshotId" (ngModelChange)="onSnapshotSelected($event)" [disabled]="snapshots.length === 0 || isLoadingRange || isParsing || isDeleting">
@@ -53,14 +53,14 @@
     </div>
 
     <div class="zp-toolbar-group" #desktopUploads tabindex="-1" aria-label="Upload order history CSV and settlement XLSX, then Parse Reports">
-      <label class="zp-upload" [class.ready]="orderHistoryFile" [title]="orderHistoryFile?.name || 'Upload order history CSV'">
+      <label *ngIf="platform !== 'Ownly'" class="zp-upload" [class.ready]="orderHistoryFile" [title]="orderHistoryFile?.name || 'Upload order history CSV'">
         <i class="fa-solid" [ngClass]="orderHistoryFile ? 'fa-circle-check' : 'fa-file-csv'"></i>
         <span>{{ orderHistoryFile ? orderHistoryFile.name : 'Upload Orders (CSV)' }}</span>
         <input type="file" accept=".csv" (change)="onOrderHistoryFileSelected($event)" />
       </label>
-      <label class="zp-upload" [class.ready]="settlementFile" [title]="settlementFile?.name || 'Upload settlement XLSX'">
+      <label class="zp-upload" [class.ready]="settlementFile" [title]="settlementFile?.name || uploadTitle">
         <i class="fa-solid" [ngClass]="settlementFile ? 'fa-circle-check' : 'fa-file-excel'"></i>
-        <span>{{ settlementFile ? settlementFile.name : 'Upload Settlement (XLSX)' }}</span>
+        <span>{{ settlementFile ? settlementFile.name : uploadTitle }}</span>
         <input type="file" accept=".xlsx" (change)="onSettlementFileSelected($event)" />
       </label>
       <button type="button" class="zp-btn yellow" [disabled]="!canParse" (click)="parseReports()">
@@ -125,17 +125,17 @@
   <!-- ===== Empty state ===== -->
   <section class="zp-card zp-empty" *ngIf="!insights && activeTab !== 'snapshots'">
     <i class="fa-solid fa-file-arrow-up"></i>
-    <h2>{{ isLoadingSnapshots ? 'Loading saved periods…' : 'Upload your Zomato reports to get started' }}</h2>
-    <p>Use the <strong>Order History CSV</strong> and the <strong>Settlement Report XLSX</strong> for the same week.</p>
+    <h2>{{ isLoadingSnapshots ? 'Loading saved periods…' : 'Upload your ' + platform + ' reports to get started' }}</h2>
+    <p>{{ uploadHint }}</p>
     <div class="zp-empty-uploads">
-      <label class="zp-upload" [class.ready]="orderHistoryFile">
+      <label *ngIf="platform !== 'Ownly'" class="zp-upload" [class.ready]="orderHistoryFile">
         <i class="fa-solid" [ngClass]="orderHistoryFile ? 'fa-circle-check' : 'fa-file-csv'"></i>
         <span>{{ orderHistoryFile ? orderHistoryFile.name : 'Upload Orders (CSV)' }}</span>
         <input type="file" accept=".csv" (change)="onOrderHistoryFileSelected($event)" />
       </label>
       <label class="zp-upload" [class.ready]="settlementFile">
         <i class="fa-solid" [ngClass]="settlementFile ? 'fa-circle-check' : 'fa-file-excel'"></i>
-        <span>{{ settlementFile ? settlementFile.name : 'Upload Settlement (XLSX)' }}</span>
+        <span>{{ settlementFile ? settlementFile.name : uploadTitle }}</span>
         <input type="file" accept=".xlsx" (change)="onSettlementFileSelected($event)" />
       </label>
       <button type="button" class="zp-btn yellow" [disabled]="!canParse" (click)="parseReports()">
@@ -444,6 +444,12 @@
 
     <!-- ================= ORDERS ================= -->
     <ng-container *ngIf="activeTab === 'orders'">
+      <section *ngIf="data.platformOrders?.length" class="zp-card">
+        <div class="zp-card-head"><h3>Order Details</h3></div>
+        <div class="zp-table-wrap"><table class="zp-table"><thead><tr><th>Order</th><th>Date</th><th>Status</th><th *ngIf="platform === 'Ownly'">Customer</th><th>Items</th><th class="num">Gross</th><th class="num">Payout</th></tr></thead><tbody>
+          <tr *ngFor="let order of data.platformOrders"><td>{{ order.orderId }}</td><td>{{ longDate(order.date) }}</td><td>{{ order.status }}</td><td *ngIf="platform === 'Ownly'">{{ order.customer || '—' }}</td><td>{{ order.items }}</td><td class="num">{{ formatCurrency(order.gross) }}</td><td class="num">{{ formatCurrency(order.payout) }}</td></tr>
+        </tbody></table></div>
+      </section>
       <section class="zp-stat-strip">
         <div><small>Total orders</small><strong>{{ data.orderHistorySummary.totalOrders }}</strong></div>
         <div><small>Delivered</small><strong>{{ data.orderHistorySummary.deliveredOrders }}</strong></div>
@@ -579,6 +585,7 @@
 
       <section class="zp-card zp-payout-calc">
         <div class="zp-card-head"><h3>Actual Payout Credited</h3></div>
+        <p class="zp-muted" *ngIf="data.platformSettlement?.date || data.platformSettlement?.utr">Settlement date: {{ data.platformSettlement?.date || '—' }} · Bank UTR: {{ data.platformSettlement?.utr || '—' }}</p>
         <div class="zp-calc-row"><span>Settled payout</span><strong>{{ formatCurrency(data.settlementSummary.settledPayout) }}</strong></div>
         <div class="zp-calc-row plus"><span>+ Additions adjusted</span><strong>{{ formatCurrency(data.settlementSummary.additionalAdditionsAdjusted) }}</strong></div>
         <div class="zp-calc-row minus"><span>− Additional deductions adjusted</span><strong>{{ formatCurrency(data.settlementSummary.additionalDeductionsAdjusted) }}</strong></div>
@@ -685,7 +692,14 @@
     </ng-container>
 
     <!-- ================= RATINGS ================= -->
+    <ng-container *ngIf="activeTab === 'customers'">
+      <section class="zp-card"><div class="zp-card-head"><h3>Customers</h3></div><div class="zp-table-wrap"><table class="zp-table"><thead><tr><th>Customer</th><th class="num">Orders</th><th class="num">Payout</th></tr></thead><tbody>
+        <tr *ngFor="let customer of data.platformCustomers"><td>{{ customer.name }}</td><td class="num">{{ customer.orders }}</td><td class="num">{{ formatCurrency(customer.payout) }}</td></tr>
+        <tr *ngIf="!data.platformCustomers?.length"><td colspan="3" class="zp-muted">No customer names are available.</td></tr>
+      </tbody></table></div></section>
+    </ng-container>
     <ng-container *ngIf="activeTab === 'ratings'">
+      <p *ngIf="platform !== 'Zomato'" class="zp-card zp-muted">Ratings and reviews are not provided in {{ platform }} reports.</p>
       <ng-container *ngIf="data.reviewRatingInsights as r; else noRatings">
         <section class="zp-stat-strip">
           <div><small>Average rating</small><strong>{{ r.averageRating | number: '1.2-2' }} ★</strong></div>
@@ -751,7 +765,7 @@
         </section>
       </ng-container>
       <ng-template #noRatings>
-        <section class="zp-card zp-empty small"><p>No ratings data in this snapshot. Re-parse the reports to include reviews &amp; ratings.</p></section>
+        <section class="zp-card zp-empty small"><p>{{ platform === 'Zomato' ? 'No ratings data in this snapshot. Re-parse the reports to include reviews & ratings.' : platform + ' reports do not include ratings or reviews.' }}</p></section>
       </ng-template>
     </ng-container>
   </ng-container>
@@ -820,14 +834,14 @@
   <div class="zp-sheet mobile-only" *ngIf="moreSheetOpen">
     <div class="zp-sheet-handle"></div>
     <h4>Upload &amp; Parse</h4>
-    <label class="zp-upload" [class.ready]="orderHistoryFile">
+    <label *ngIf="platform !== 'Ownly'" class="zp-upload" [class.ready]="orderHistoryFile">
       <i class="fa-solid" [ngClass]="orderHistoryFile ? 'fa-circle-check' : 'fa-file-csv'"></i>
       <span>{{ orderHistoryFile ? orderHistoryFile.name : 'Upload Orders (CSV)' }}</span>
       <input type="file" accept=".csv" (change)="onOrderHistoryFileSelected($event)" />
     </label>
     <label class="zp-upload" [class.ready]="settlementFile">
       <i class="fa-solid" [ngClass]="settlementFile ? 'fa-circle-check' : 'fa-file-excel'"></i>
-      <span>{{ settlementFile ? settlementFile.name : 'Upload Settlement (XLSX)' }}</span>
+      <span>{{ settlementFile ? settlementFile.name : uploadTitle }}</span>
       <input type="file" accept=".xlsx" (change)="onSettlementFileSelected($event)" />
     </label>
     <button type="button" class="zp-btn yellow block" [disabled]="!canParse" (click)="parseReports(); moreSheetOpen = false">

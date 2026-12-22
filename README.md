@@ -263,6 +263,9 @@ is used when it covers the order dates; otherwise the order dates define the
 period. Custom ranges require uploaded coverage, and overlapping order IDs use
 the latest upload. Delivered Ownly orders also contribute to admin analytics
 and dashboard platform totals without mixing their snapshots with Zomato.
+Ownly and Swiggy use the same responsive parser layout, charts, filters, and
+snapshot actions as Zomato. Unsupported source fields (such as ratings or
+kitchen timings) are marked unavailable rather than inferred.
 
 ## Swiggy Orders & Payouts
 

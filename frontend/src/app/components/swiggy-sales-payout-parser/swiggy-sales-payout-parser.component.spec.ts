@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { OutletService } from '../../services/outlet.service';
 import { UIStore } from '../../store/ui.store';
+import { MenuService } from '../../services/menu.service';
 import { SwiggyReport, SwiggyReportsService } from '../../services/swiggy-reports.service';
 import { SwiggySalesPayoutParserComponent } from './swiggy-sales-payout-parser.component';
 
@@ -16,13 +17,15 @@ describe('Swiggy parser', () => {
     TestBed.configureTestingModule({ imports: [SwiggySalesPayoutParserComponent], providers: [
       { provide: SwiggyReportsService, useValue: service },
       { provide: OutletService, useValue: { selectedOutlet$: of({}), getSelectedOutletId: () => 'outlet' } },
-      { provide: UIStore, useValue: { success: () => {}, error: () => {} } }
+      { provide: MenuService, useValue: { getAggregatorPriceReferences: () => of([]) } },
+      { provide: UIStore, useValue: { success: () => {}, error: () => {}, warning: () => {} } }
     ] });
     const fixture = TestBed.createComponent(SwiggySalesPayoutParserComponent); fixture.detectChanges();
     const component = fixture.componentInstance;
-    component.orders = new File(['csv'], 'orders.csv');
-    component.parse(); expect(service.parse).not.toHaveBeenCalled();
-    component.annexure = new File(['xlsx'], 'annexure.xlsx');
-    component.parse(); expect(service.parse).toHaveBeenCalledWith(component.orders, component.annexure);
+    component.orderHistoryFile = new File(['csv'], 'orders.csv');
+    component.parseReports(); expect(service.parse).not.toHaveBeenCalled();
+    component.settlementFile = new File(['xlsx'], 'annexure.xlsx');
+    component.parseReports(); expect(service.parse).toHaveBeenCalledWith(component.orderHistoryFile, component.settlementFile);
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Swiggy Revenue');
   });
 });

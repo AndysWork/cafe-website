@@ -8,7 +8,7 @@ export interface SwiggyOrder { orderId: string; date: string; status: string; pa
 export interface SwiggyReport { startDate: string; endDate: string; restaurantId: string; settlementDate?: string; utr?: string; bankPayout?: number; orders: SwiggyOrder[]; items: SwiggyItem[];
   adjustments: { type: string; amount: number; settled: number; outstanding: number; reference?: string; notes?: string }[];
   summary: { orders: number; delivered: number; cancelled: number; itemTotal: number; packaging: number; discount: number; tax: number; customerPaid: number; commission: number; fees: number; taxesDeducted: number; orderPayout: number; deductions: number; additions: number; netPayout: number | null }; }
-export interface SwiggySnapshot { id: string; periodStartDate: string; periodEndDate: string; data: SwiggyReport; }
+export interface SwiggySnapshot { id: string; periodStartDate: string; periodEndDate: string; updatedAt?: string; parsedBy?: string; data: SwiggyReport; }
 
 @Injectable({ providedIn: 'root' })
 export class SwiggyReportsService {

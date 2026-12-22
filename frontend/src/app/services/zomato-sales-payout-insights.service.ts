@@ -145,6 +145,9 @@ export interface AdditionalDeductionTotal {
 }
 
 export interface ZomatoSalesPayoutInsights {
+  platformOrders?: { orderId: string; date: string; status: string; customer: string; items: string; gross: number; payout: number | null; payment: number | null }[];
+  platformCustomers?: { name: string; orders: number; payout: number }[];
+  platformSettlement?: { date?: string; utr?: string };
   kitchenOrders?: KitchenOrderTiming[] | null;
   notices?: string[];
   period: InsightPeriod;
