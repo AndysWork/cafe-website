@@ -5,6 +5,9 @@
 - `frontend/`: Angular application
 - `api/`: Azure Functions (.NET) backend
 
+The Azure Static Web Apps workflow builds the frontend with Node `22.24.0`;
+keep its `NODE_VERSION` aligned with Azure's supported runtime versions.
+
 ## Phone-order customer invoices
 
 The customer's private phone-order tracking link includes **View invoice** and

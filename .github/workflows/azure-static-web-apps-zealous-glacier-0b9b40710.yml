@@ -30,7 +30,7 @@ jobs:
           app_location: "frontend"
           output_location: "dist/browser"
         env:
-          NODE_VERSION: '18'
+          NODE_VERSION: '22.24.0'
 
   close_pull_request_job:
     if: github.event_name == 'pull_request' && github.event.action == 'closed'
