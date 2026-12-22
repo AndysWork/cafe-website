@@ -31,6 +31,20 @@ describe('admin dashboard overview', () => {
     expect(partial.total).toBe(300);
   });
 
+  it('includes Ownly payouts separately and does not apply Zomato adjustments to Ownly', () => {
+    const sales = [
+      { ...online('2025-10-27T12:00:00+05:30', 100, 'Ownly', 'O'), billSubTotal: 110, platformDeduction: 10 },
+      { ...online('2025-10-27T12:00:00+05:30', 200, 'Zomato', 'Z'), billSubTotal: 220, platformDeduction: 20 }
+    ];
+    const result = calculateRevenueBreakdown(sales, [], [
+      { platform: 'Zomato', periodStart: '2025-10-26', periodEnd: '2025-11-01', additionalDeductions: 20, additionalAdditions: 0 },
+      { platform: 'Ownly', periodStart: '2025-10-26', periodEnd: '2025-11-01', additionalDeductions: 5, additionalAdditions: 0 }
+    ], '2025-10-26', '2025-11-01');
+    expect(result.zomato.netPayout).toBe(180);
+    expect(result.ownly.netPayout).toBe(95);
+    expect(result.total).toBe(275);
+  });
+
   describe('admin dashboard item sales', () => {
     const order = (overrides: Partial<Order> = {}): Order => ({
       id: 'one', userId: 'user', username: 'Customer', subtotal: 100, tax: 0, total: 100,
@@ -143,7 +157,7 @@ describe('admin dashboard overview', () => {
     expect(result.previous).toEqual({ revenue: 100, orders: 2, average: 50, customers: 1 });
     expect(result.days[0]).toEqual({ date: '2026-02-23', revenue: 80, orders: 1 });
     expect(result.days[6]).toEqual({ date: '2026-03-01', revenue: 220, orders: 2 });
-    expect(result.sources.map(source => source.count)).toEqual([1, 0, 1, 0, 1]);
+    expect(result.sources.map(source => source.count)).toEqual([1, 0, 1, 0, 1, 0]);
     expect(result.items).toEqual([{ name: 'Mojito', quantity: 5 }]);
     expect(result.customers).toEqual([{ name: 'Alex', orders: 2, payout: 200 }]);
   });

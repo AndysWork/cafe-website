@@ -51,20 +51,23 @@ public sealed class ManagerDashboardService(
         var onlineSales = await online;
         IReadOnlyList<DashboardZomatoAdjustmentResponse> zomatoAdjustments = [];
         if (zomatoReportsResult == null) unavailable.Add("Zomato parser reports");
-        else if (zomatoReportsResult.Count > 0)
+        if (zomatoReportsResult?.Count > 0)
         {
             try
             {
-                onlineSales = onlineSales.Concat(ZomatoSalesPayoutInsightService.ToDashboardOnlineSales(
-                    zomatoReportsResult, zomatoStart, zomatoEndExclusive,
-                    onlineSales.Where(sale => string.Equals(sale.Platform, "Zomato", StringComparison.OrdinalIgnoreCase))
-                        .Select(sale => sale.OrderId))).ToList();
+                foreach (var platform in zomatoReportsResult.GroupBy(record => MongoService.PayoutPlatform(record.Platform)))
+                {
+                    var existing = onlineSales.Where(sale => string.Equals(sale.Platform, platform.Key, StringComparison.OrdinalIgnoreCase))
+                        .Select(sale => sale.OrderId);
+                    onlineSales = onlineSales.Concat(ZomatoSalesPayoutInsightService.ToDashboardOnlineSales(
+                        platform.ToList(), zomatoStart, zomatoEndExclusive, existing, platform.Key)).ToList();
+                }
                 zomatoAdjustments = ZomatoSalesPayoutInsightService.ToDashboardAdjustments(zomatoReportsResult);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
-                logger.LogError(exception, "Unable to merge Zomato parser reports into the Manager dashboard");
-                unavailable.Add("Zomato parser reports");
+                logger.LogError(exception, "Unable to merge platform parser reports into the Manager dashboard");
+                unavailable.Add("Platform parser reports");
             }
         }
         return new(

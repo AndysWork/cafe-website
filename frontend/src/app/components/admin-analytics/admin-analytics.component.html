@@ -755,6 +755,7 @@
                   >🍕 Swiggy:
                   {{ formatCurrency(earningsData?.swiggyIncome || 0) }}</span
                 >
+                <span>Ownly: {{ formatCurrency(earningsData?.ownlyIncome || 0) }}</span>
                 <span
                   >🌐 Web Sales:
                   {{ formatCurrency(earningsData?.webSalesIncome || 0) }}</span
@@ -847,7 +848,7 @@
               <p class="amount expense">
                 {{ formatCurrency(earningsData?.platformCharges || 0) }}
               </p>
-              <span class="subtext">Zomato/Swiggy for date range</span>
+              <span class="subtext">Zomato/Swiggy/Ownly for date range</span>
             </div>
 
             <div class="breakdown-card">
@@ -936,6 +937,7 @@
         >
           🍕 Swiggy
         </button>
+        <button type="button" class="platform-btn" [class.active]="selectedPlatform === 'Ownly'" (click)="switchPlatform('Ownly')">Ownly</button>
         <button
           class="platform-btn"
           [class.active]="selectedPlatform === 'Web Sales'"
@@ -1042,7 +1044,7 @@
 
         <div class="summary-card" *ngIf="getActivePlatformData().reportAdjustment">
           <div class="card-content">
-            <h3>Zomato Report Adjustments</h3>
+            <h3>Platform Report Adjustments</h3>
             <p class="card-value">{{ formatCurrency(getActivePlatformData().reportAdjustment) }}</p>
             <span class="card-subtext">Additions less deductions for complete report periods</span>
           </div>
@@ -1169,6 +1171,16 @@
                   formatCurrency(onlineAnalytics.swiggy.totalFreebies)
                 }}</strong>
               </div>
+            </div>
+          </div>
+
+          <div class="comparison-card">
+            <h3>Ownly</h3>
+            <div class="comparison-stats">
+              <div class="stat-row"><span>Orders:</span><strong>{{ onlineAnalytics.ownly.totalOrders }}</strong></div>
+              <div class="stat-row"><span>Income:</span><strong>{{ formatCurrency(onlineAnalytics.ownly.totalIncome) }}</strong></div>
+              <div class="stat-row"><span>Avg/Order:</span><strong>{{ formatCurrency(onlineAnalytics.ownly.avgIncomePerOrder) }}</strong></div>
+              <div class="stat-row"><span>Commission deducted:</span><strong>₹0.00</strong></div>
             </div>
           </div>
 
@@ -1470,8 +1482,13 @@
             </p>
             <span class="preference-subtext">Customers</span>
           </div>
+          <div class="preference-card">
+            <h4>Ownly Only</h4>
+            <p class="preference-value">{{ customerAnalytics.platformCounts.Ownly || 0 }}</p>
+            <span class="preference-subtext">Customers</span>
+          </div>
           <div class="preference-card both-card">
-            <h4>🤝 Both Platforms</h4>
+            <h4>🤝 Multiple Platforms</h4>
             <p class="preference-value">
               {{ customerAnalytics.platformCounts.Both }}
             </p>
@@ -1950,7 +1967,7 @@
             <p class="amount">
               {{ formatCurrency(outletsOverview.onlineSales) }}
             </p>
-            <span class="subtext">Zomato + Swiggy + Web Sales net payout</span>
+            <span class="subtext">Zomato + Swiggy + Ownly + Web Sales net payout</span>
           </div>
 
           <div class="breakdown-card">

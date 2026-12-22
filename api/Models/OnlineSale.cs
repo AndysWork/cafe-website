@@ -5,7 +5,7 @@ using Cafe.Api.Helpers;
 
 namespace Cafe.Api.Models;
 
-// Online Sale Record (Zomato/Swiggy)
+// Online Sale Record (Zomato/Swiggy/Ownly)
 public class OnlineSale
 {
     [BsonId]
@@ -17,10 +17,10 @@ public class OnlineSale
     public string? OutletId { get; set; }
 
     [BsonElement("platform")]
-    public string Platform { get; set; } = string.Empty; // "Zomato" or "Swiggy"
+    public string Platform { get; set; } = string.Empty;
 
     [BsonElement("orderId")]
-    public string OrderId { get; set; } = string.Empty; // ZomatoOrderId or SwiggyOrderId
+    public string OrderId { get; set; } = string.Empty;
 
     [BsonElement("customerName")]
     public string? CustomerName { get; set; }
@@ -59,7 +59,7 @@ public class OnlineSale
     public decimal Payout { get; set; } // Key field for income calculation
 
     [BsonElement("platformDeduction")]
-    public decimal PlatformDeduction { get; set; } // ZomatoDeduction or SwiggyDeduction
+    public decimal PlatformDeduction { get; set; }
 
     [BsonElement("investment")]
     public decimal Investment { get; set; }
@@ -115,7 +115,7 @@ public class OrderedItem
 public class CreateOnlineSaleRequest
 {
     [Required(ErrorMessage = "Platform is required")]
-    [RegularExpression("^(Zomato|Swiggy)$", ErrorMessage = "Platform must be either 'Zomato' or 'Swiggy'")]
+    [RegularExpression("^(Zomato|Swiggy|Ownly)$", ErrorMessage = "Platform must be 'Zomato', 'Swiggy' or 'Ownly'")]
     public string Platform { get; set; } = string.Empty;
 
     [Required(ErrorMessage = "Order ID is required")]

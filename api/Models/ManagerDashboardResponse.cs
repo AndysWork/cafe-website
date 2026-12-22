@@ -13,7 +13,7 @@ public sealed record ManagerDashboardResponse(
 
 /// <summary>Report-level Zomato additional deductions/additions (e.g. ads) for one uploaded settlement period.</summary>
 public sealed record DashboardZomatoAdjustmentResponse(
-    string PeriodStart, string PeriodEnd, decimal AdditionalDeductions, decimal AdditionalAdditions);
+    string PeriodStart, string PeriodEnd, decimal AdditionalDeductions, decimal AdditionalAdditions, string Platform = "Zomato");
 
 /// <summary>Catalog identity and availability, including items hidden from customers.</summary>
 public sealed record DashboardMenuItemResponse(string Id, string Name, string CategoryId, string Category, decimal OnlinePrice, bool IsAvailable);

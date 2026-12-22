@@ -18,6 +18,7 @@ export interface DashboardOnlineSale {
 }
 
 export interface DashboardZomatoAdjustment {
+  platform?: string;
   periodStart: string;
   periodEnd: string;
   additionalDeductions: number;
@@ -39,6 +40,7 @@ export interface DashboardRevenueBreakdown {
     partialReports: number;
   };
   swiggyPayout: number;
+  ownly: DashboardRevenueBreakdown['zomato'];
   otherOnline: number;
   offlineSales: number;
   total: number;
@@ -58,18 +60,20 @@ export function calculateRevenueBreakdown(
   const inRange = (date: string) => date >= start && date <= end;
   const result: DashboardRevenueBreakdown = {
     webSales: 0, webOrders: 0, swiggyPayout: 0, otherOnline: 0, offlineSales: 0, total: 0,
-    zomato: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 }
+    zomato: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 },
+    ownly: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 }
   };
   for (const sale of onlineSales) {
     if (!inRange(dateKey(sale.orderAt))) continue;
     const payout = Number(sale.payout) || 0;
     const platform = (sale.platform || '').trim().toLowerCase();
     if (platform === 'web sales') { result.webSales += payout; result.webOrders++; }
-    else if (platform === 'zomato') {
-      result.zomato.orders++;
-      result.zomato.sales += Number(sale.billSubTotal) || 0;
-      result.zomato.orderPayout += payout;
-      result.zomato.platformDeductions += Number(sale.platformDeduction) || 0;
+    else if (platform === 'zomato' || platform === 'ownly') {
+      const target = platform === 'ownly' ? result.ownly : result.zomato;
+      target.orders++;
+      target.sales += Number(sale.billSubTotal) || 0;
+      target.orderPayout += payout;
+      target.platformDeductions += Number(sale.platformDeduction) || 0;
     } else if (platform === 'swiggy') result.swiggyPayout += payout;
     else result.otherOnline += payout;
   }
@@ -77,14 +81,16 @@ export function calculateRevenueBreakdown(
     if (inRange(dateKey(sale.date))) result.offlineSales += Number(sale.totalAmount) || 0;
   }
   for (const report of adjustments) {
+    const target = (report.platform || 'Zomato').toLowerCase() === 'ownly' ? result.ownly : result.zomato;
     if (report.periodStart >= start && report.periodEnd <= end) {
-      result.zomato.additionalDeductions += Number(report.additionalDeductions) || 0;
-      result.zomato.additionalAdditions += Number(report.additionalAdditions) || 0;
-      result.zomato.reportsApplied++;
-    } else if (report.periodStart <= end && report.periodEnd >= start) result.zomato.partialReports++;
+      target.additionalDeductions += Number(report.additionalDeductions) || 0;
+      target.additionalAdditions += Number(report.additionalAdditions) || 0;
+      target.reportsApplied++;
+    } else if (report.periodStart <= end && report.periodEnd >= start) target.partialReports++;
   }
   result.zomato.netPayout = result.zomato.orderPayout - result.zomato.additionalDeductions + result.zomato.additionalAdditions;
-  result.total = result.webSales + result.zomato.netPayout + result.swiggyPayout + result.otherOnline + result.offlineSales;
+  result.ownly.netPayout = result.ownly.orderPayout - result.ownly.additionalDeductions + result.ownly.additionalAdditions;
+  result.total = result.webSales + result.zomato.netPayout + result.ownly.netPayout + result.swiggyPayout + result.otherOnline + result.offlineSales;
   return result;
 }
 
@@ -150,7 +156,7 @@ const normalizeItemName = (name: string): string => (name || '').toLowerCase().r
 
 function platformLabel(platform: string): string {
   const value = (platform || '').trim().toLowerCase();
-  return value === 'zomato' ? 'Zomato' : value === 'swiggy' ? 'Swiggy' : '';
+  return value === 'zomato' ? 'Zomato' : value === 'swiggy' ? 'Swiggy' : value === 'ownly' ? 'Ownly' : '';
 }
 
 /** Converts parsed/recorded platform sales into order-shaped rows so item and hourly analytics include them. */
@@ -341,7 +347,8 @@ export function calculateDashboardOverview(
     { label: 'Swiggy', count: 0, color: '#ff9c00' },
     { label: 'Web sales', count: 0, color: '#258dff' },
     { label: 'Other online', count: 0, color: '#8b3cf4' },
-    { label: 'Recorded offline', count: 0, color: '#00aebf' }
+    { label: 'Recorded offline', count: 0, color: '#00aebf' },
+    { label: 'Ownly', count: 0, color: '#e05252' }
   ];
 
   const addItem = (name: string, quantity: number): void => {
@@ -384,7 +391,7 @@ export function calculateDashboardOverview(
     }
     if (period === 'current') {
       const platform = (sale.platform || '').trim().toLowerCase();
-      const index = platform === 'zomato' ? 0 : platform === 'swiggy' ? 1 : platform === 'web sales' ? 2 : 3;
+          const index = platform === 'zomato' ? 0 : platform === 'swiggy' ? 1 : platform === 'web sales' ? 2 : platform === 'ownly' ? 5 : 3;
       sources[index].count++;
       for (const item of sale.orderedItems || []) addItem(item.itemName, item.quantity);
     }

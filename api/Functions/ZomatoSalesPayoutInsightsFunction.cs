@@ -46,7 +46,7 @@ public class ZomatoSalesPayoutInsightsFunction
                 return badOutlet;
             }
 
-            var contentType = req.Headers.GetValues("Content-Type").FirstOrDefault() ?? string.Empty;
+            var contentType = req.Headers.TryGetValues("Content-Type", out var contentTypes) ? contentTypes.FirstOrDefault() ?? "" : "";
             if (!contentType.Contains("multipart/form-data", StringComparison.OrdinalIgnoreCase) ||
                 !contentType.Contains("boundary=", StringComparison.OrdinalIgnoreCase))
             {
@@ -67,7 +67,6 @@ public class ZomatoSalesPayoutInsightsFunction
             await req.Body.CopyToAsync(bodyStream);
             bodyStream.Position = 0;
             var parts = ParseMultipartFormData(bodyStream, boundary);
-
             if (!parts.TryGetValue("orderHistoryFile", out var orderHistoryPart) || orderHistoryPart.Data == null)
             {
                 var bad = req.CreateResponse(HttpStatusCode.BadRequest);
@@ -107,6 +106,19 @@ public class ZomatoSalesPayoutInsightsFunction
             using var orderHistoryStream = new MemoryStream(orderHistoryPart.Data);
             using var settlementStream = new MemoryStream(settlementPart.Data);
             var parsed = await _insightService.ParseReportAsync(orderHistoryStream, settlementStream);
+            return await SaveParsedReport(req, outletId, parsed, "Zomato");
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "Error parsing sales and payout reports.");
+            var error = req.CreateResponse(HttpStatusCode.InternalServerError);
+            await error.WriteAsJsonAsync(new { success = false, error = "Failed to parse reports." });
+            return error;
+        }
+    }
+
+    private async Task<HttpResponseData> SaveParsedReport(HttpRequestData req, string outletId, ParsedZomatoReport parsed, string platform)
+    {
             var insights = parsed.Insights;
             if (!IstDateHelper.TryParseIsoDate(insights.Period.StartDate, out var periodStartDate) ||
                 !IstDateHelper.TryParseIsoDate(insights.Period.EndDate, out var periodEndDate))
@@ -127,7 +139,7 @@ public class ZomatoSalesPayoutInsightsFunction
                 periodEndDate,
                 BsonDocument.Parse(JsonSerializer.Serialize(insights)),
                 userId ?? "system",
-                BsonDocument.Parse(JsonSerializer.Serialize(parsed.SourceData)));
+                BsonDocument.Parse(JsonSerializer.Serialize(parsed.SourceData)), platform);
 
             var response = req.CreateResponse(HttpStatusCode.OK);
             await response.WriteAsJsonAsync(new
@@ -144,14 +156,6 @@ public class ZomatoSalesPayoutInsightsFunction
                 }
             });
             return response;
-        }
-        catch (Exception ex)
-        {
-            _log.LogError(ex, "Error parsing Zomato sales and payout reports.");
-            var error = req.CreateResponse(HttpStatusCode.InternalServerError);
-            await error.WriteAsJsonAsync(new { success = false, error = "Failed to parse reports." });
-            return error;
-        }
     }
 
     [Function("GetZomatoSalesPayoutInsightSnapshots")]
@@ -242,7 +246,7 @@ public class ZomatoSalesPayoutInsightsFunction
                 return badRange;
             }
 
-            var records = await _mongo.GetZomatoSourceRecordsByPeriodAsync(outletId, startDate, endDate, cancellationToken);
+            var records = await _mongo.GetPlatformSourceRecordsByPeriodAsync(outletId, startDate, endDate, cancellationToken, "Zomato");
             ZomatoSalesPayoutInsightResult insights;
             try
             {

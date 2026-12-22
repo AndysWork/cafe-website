@@ -72,6 +72,10 @@
           <div class="rev-term"><span>Web Sales</span><strong>₹{{ revenueBreakdown.webSales | number:'1.0-0' }}</strong><small>{{ revenueBreakdown.webOrders }} app orders</small></div>
           <span class="rev-op" aria-hidden="true">+</span>
           <div class="rev-term zomato"><span>Zomato Net Payout</span><strong>₹{{ revenueBreakdown.zomato.netPayout | number:'1.0-0' }}</strong><small>{{ revenueBreakdown.zomato.orders }} orders</small></div>
+          <ng-container *ngIf="revenueBreakdown.ownly.orders">
+            <span class="rev-op" aria-hidden="true">+</span>
+            <div class="rev-term"><span>Ownly Net Payout</span><strong>₹{{ revenueBreakdown.ownly.netPayout | number:'1.0-0' }}</strong><small>{{ revenueBreakdown.ownly.orders }} orders</small></div>
+          </ng-container>
           <ng-container *ngIf="revenueBreakdown.swiggyPayout">
             <span class="rev-op" aria-hidden="true">+</span>
             <div class="rev-term"><span>Swiggy Payout</span><strong>₹{{ revenueBreakdown.swiggyPayout | number:'1.0-0' }}</strong></div>

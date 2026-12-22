@@ -98,6 +98,7 @@ export const routes: Routes = [
       { path: 'branch-comparison', loadComponent: () => import('./components/admin-branch-comparison/admin-branch-comparison.component').then(m => m.AdminBranchComparisonComponent) },
       { path: 'announcements', loadComponent: () => import('./components/admin-announcements/admin-announcements.component').then(m => m.AdminAnnouncementsComponent) },
       { path: 'zomato-sales-payout-parser', loadComponent: () => import('./components/zomato-sales-payout-parser/zomato-sales-payout-parser.component').then(m => m.ZomatoSalesPayoutParserComponent) },
+      { path: 'ownly-sales-payout-parser', loadComponent: () => import('./components/ownly-sales-payout-parser/ownly-sales-payout-parser.component').then(m => m.OwnlySalesPayoutParserComponent) },
       { path: 'hyperpure-purchase-parser', loadComponent: () => import('./components/hyperpure-purchase-parser/hyperpure-purchase-parser.component').then(m => m.HyperpurePurchaseParserComponent) },
       { path: '', redirectTo: 'dashboard', pathMatch: 'full' }
     ]

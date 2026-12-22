@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace Cafe.Api.Models;
 
-// Monthly charges for Zomato/Swiggy platforms
+// Monthly charges for delivery platforms
 public class PlatformCharge
 {
     [BsonId]
@@ -17,7 +17,7 @@ public class PlatformCharge
 
     [BsonElement("platform")]
     [Required]
-    public string Platform { get; set; } = string.Empty; // "Zomato" or "Swiggy"
+    public string Platform { get; set; } = string.Empty;
 
     [BsonElement("month")]
     [Required]
@@ -53,7 +53,7 @@ public class PlatformCharge
 public class CreatePlatformChargeRequest
 {
     [Required(ErrorMessage = "Platform is required")]
-    [RegularExpression("^(Zomato|Swiggy)$", ErrorMessage = "Platform must be either 'Zomato' or 'Swiggy'")]
+    [RegularExpression("^(Zomato|Swiggy|Ownly)$", ErrorMessage = "Platform must be 'Zomato', 'Swiggy' or 'Ownly'")]
     public string Platform { get; set; } = string.Empty;
 
     [Required(ErrorMessage = "Month is required")]

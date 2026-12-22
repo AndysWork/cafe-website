@@ -26,7 +26,11 @@ export class AdminAnalyticsCalculationService {
   }
 
   getZomatoReportAdjustment(adjustments: DashboardZomatoAdjustment[], range: DateRange) {
-    return calculateRevenueBreakdown([], [], adjustments, range.startDate, range.endDate).zomato;
+    return calculateRevenueBreakdown([], [], adjustments.filter(report => (report.platform || 'Zomato').toLowerCase() !== 'ownly'), range.startDate, range.endDate).zomato;
+  }
+
+  getOwnlyReportAdjustment(adjustments: DashboardZomatoAdjustment[], range: DateRange) {
+    return calculateRevenueBreakdown([], [], adjustments.filter(report => (report.platform || '').toLowerCase() === 'ownly'), range.startDate, range.endDate).ownly;
   }
 
   getOperationalCostBreakdown(expenses: OperationalExpense[], dateRange: DateRange): { label: string; total: number }[] {
@@ -196,7 +200,7 @@ export class AdminAnalyticsCalculationService {
       .filter((pc: any) => {
         const chargePlatform = (pc.platform || '').toLowerCase();
         if (platform === 'All') {
-          if (chargePlatform !== 'zomato' && chargePlatform !== 'swiggy') return false;
+          if (!['zomato', 'swiggy', 'ownly'].includes(chargePlatform)) return false;
         } else if (chargePlatform !== platform.toLowerCase()) return false;
         if (pc.year < startYear || pc.year > endYear) return false;
         if (pc.year === startYear && pc.year === endYear) {
@@ -209,8 +213,13 @@ export class AdminAnalyticsCalculationService {
       .reduce((sum: number, pc: any) => sum + this.calculateProportionalMonthlyExpense(
         pc.month, pc.year, pc.charges || 0, startDate, endDate), 0);
 
-    const applicableAdjustments = platform === 'All' || platform === 'Zomato' ? adjustments : [];
-    const reportAdjustment = this.getZomatoReportAdjustment(applicableAdjustments, dateRange);
+    const applicableAdjustments = platform === 'All' ? adjustments
+      : platform === 'Zomato' ? adjustments.filter(report => (report.platform || 'Zomato').toLowerCase() !== 'ownly')
+      : platform === 'Ownly' ? adjustments.filter(report => (report.platform || '').toLowerCase() === 'ownly') : [];
+    const zomatoAdjustment = this.getZomatoReportAdjustment(applicableAdjustments, dateRange);
+    const ownlyAdjustment = this.getOwnlyReportAdjustment(applicableAdjustments, dateRange);
+    const reportAdjustment = { netPayout: zomatoAdjustment.netPayout + ownlyAdjustment.netPayout,
+      partialReports: zomatoAdjustment.partialReports + ownlyAdjustment.partialReports };
     const totalIncome = sales.reduce((sum, sale) => sum + this.getOnlineSalePayout(sale), 0) - totalMonthlyCharges
       + reportAdjustment.netPayout;
     const dates = [...new Set(sales.map((s) => getIstInputDate(s.orderAt)))];
@@ -311,7 +320,7 @@ export class AdminAnalyticsCalculationService {
     platformCharges.forEach((charge: any) => {
       const chargePlatform = (charge.platform || '').toLowerCase();
       const matchesPlatform = platform === 'All'
-        ? ['zomato', 'swiggy'].includes(chargePlatform)
+        ? ['zomato', 'swiggy', 'ownly'].includes(chargePlatform)
         : chargePlatform === platform.toLowerCase();
       if (!matchesPlatform || !this.calculateProportionalMonthlyExpense(
         charge.month, charge.year, charge.charges || 0, startDate, endDate)) return;
@@ -335,7 +344,7 @@ export class AdminAnalyticsCalculationService {
           .filter((pc: any) => {
             const chargePlatform = (pc.platform || '').toLowerCase();
             const matchesPlatform = platform === 'All'
-              ? ['zomato', 'swiggy'].includes(chargePlatform)
+              ? ['zomato', 'swiggy', 'ownly'].includes(chargePlatform)
               : chargePlatform === platform.toLowerCase();
             return matchesPlatform && pc.year === parseInt(year) && pc.month === parseInt(month);
           })

@@ -185,7 +185,7 @@ public class OnlineSaleFunction
     [Function("GetOnlineSales")]
     [OpenApiOperation(operationId: "GetOnlineSales", tags: new[] { "OnlineSales" }, Summary = "Get online sales", Description = "Retrieves all online sales with optional platform filter (Admin only)")]
     [OpenApiSecurity("Bearer", SecuritySchemeType.Http, Scheme = OpenApiSecuritySchemeType.Bearer, BearerFormat = "JWT")]
-    [OpenApiParameter(name: "platform", In = ParameterLocation.Query, Required = false, Type = typeof(string), Description = "Platform filter (Zomato or Swiggy)")]
+    [OpenApiParameter(name: "platform", In = ParameterLocation.Query, Required = false, Type = typeof(string), Description = "Platform filter (Zomato, Swiggy or Ownly)")]
     [OpenApiParameter(name: "X-Outlet-Id", In = ParameterLocation.Header, Required = false, Type = typeof(string), Description = "Outlet ID")]
     [OpenApiResponseWithBody(statusCode: HttpStatusCode.OK, contentType: "application/json", bodyType: typeof(List<OnlineSale>), Description = "Successfully retrieved online sales")]
     [OpenApiResponseWithoutBody(statusCode: HttpStatusCode.Unauthorized, Description = "User not authenticated")]
@@ -282,10 +282,11 @@ public class OnlineSaleFunction
                 : await _mongo.GetOnlineSalesByDateRangeAsync(platform, startDate, endDate, outletId, includeWebSales);
             var adjustments = new List<DashboardZomatoAdjustmentResponse>();
             if (businessAnalytics && (string.IsNullOrWhiteSpace(platform)
-                || string.Equals(platform, "Zomato", StringComparison.OrdinalIgnoreCase)))
+                || string.Equals(platform, "Zomato", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(platform, "Ownly", StringComparison.OrdinalIgnoreCase)))
             {
                 var reports = await _mongo.GetZomatoSourceRecordsForAnalyticsAsync(
-                    outletId, startDate, endDate, cancellationToken);
+                    outletId, startDate, endDate, cancellationToken, platform);
                 sales = ZomatoSalesPayoutInsightService.MergeAnalyticsOnlineSales(
                     sales, reports, startDate.Date, endDate.Date.AddDays(1));
                 adjustments = reports.GroupBy(report => report.OutletId, StringComparer.OrdinalIgnoreCase)

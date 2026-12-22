@@ -14,6 +14,10 @@ public class ZomatoSalesPayoutInsightRecord
     [BsonRepresentation(BsonType.ObjectId)]
     public string OutletId { get; set; } = string.Empty;
 
+    [BsonElement("platform")]
+    [BsonIgnoreIfNull]
+    public string? Platform { get; set; }
+
     [BsonElement("periodStartDate")]
     public DateTime PeriodStartDate { get; set; }
 

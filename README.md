@@ -246,6 +246,21 @@ prompt. Upload the original CSV and XLSX for the missing dates and click
 **Parse Reports** before requesting that range again. Missing comparison data
 does not block current-period analytics.
 
+## Ownly Orders & Payouts
+
+Open **Tools → Ownly Sales & Payout Parser** to upload an Ownly **Past Orders**
+XLSX. It is separate from Zomato and Swiggy: it has its own API, saved reports,
+and upload screen; Zomato still requires its own CSV and settlement workbook.
+Ownly reports show orders, customers, item quantities, daily sales, and payouts.
+Item Gross Value is the cafe payout; platform commission is not deducted.
+Tax and customer totals are shown separately and are not added to payout.
+Item revenue is estimated proportionally when an order contains several items;
+the workbook does not provide individual item prices. The filename's date range
+is used when it covers the order dates; otherwise the order dates define the
+period. Custom ranges require uploaded coverage, and overlapping order IDs use
+the latest upload. Delivered Ownly orders also contribute to admin analytics
+and dashboard platform totals without mixing their snapshots with Zomato.
+
 ## Web Sales Control Center
 
 The Control Center defaults to today's IST date with the Today preset selected,

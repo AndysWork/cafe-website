@@ -912,6 +912,7 @@ public partial class ZomatoSalesPayoutInsightService
     }
 
     private static decimal Round2(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
+
 }
 
 public class ZomatoSalesPayoutInsightResult
@@ -1152,6 +1153,7 @@ public class LossOrderInsight
 public class OrderHistoryRow
 {
     public string OrderId { get; set; } = string.Empty;
+    public string? CustomerName { get; set; }
     public DateTime? PlacedAt { get; set; }
     public string Status { get; set; } = string.Empty;
     public string DeliveryType { get; set; } = string.Empty;

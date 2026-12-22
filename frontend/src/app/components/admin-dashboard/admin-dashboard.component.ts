@@ -57,6 +57,7 @@ interface MonthlyTrend {
   offlineSales: number;
   zomatoSales: number;
   swiggySales: number;
+  ownlySales: number;
   webSales: number;
   totalSales: number;
 }
@@ -143,7 +144,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
   actionCategory: 'All' | ActionCategory = 'All';
   readonly actionCategories = ['All', 'Operations', 'Payments', 'Inventory', 'Staff'] as const;
   readonly orderStatuses = ['', 'pending', 'confirmed', 'scheduled', 'preparing', 'ready', 'out-for-delivery', 'served', 'delivered', 'cancelled', 'rejected'];
-  readonly itemSources = ['Dine-In', 'Takeaway', 'Website', 'Phone', 'Partner', 'Zomato', 'Swiggy', 'Other'];
+  readonly itemSources = ['Dine-In', 'Takeaway', 'Website', 'Phone', 'Partner', 'Zomato', 'Swiggy', 'Ownly', 'Other'];
   expandedPanels = new Set<string>();
   isCompact = window.innerWidth <= 767;
   itemCategoryOptions: string[] = [];
@@ -190,7 +191,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
   get commandCards() {
     return [
-      { label: 'Total Revenue', icon: 'rupee', tone: 'green', value: this.revenueBreakdown.total, currency: true, change: this.revenueChange, detail: 'Web Sales + Zomato net payout' },
+      { label: 'Total Revenue', icon: 'rupee', tone: 'green', value: this.revenueBreakdown.total, currency: true, change: this.revenueChange, detail: 'Web Sales + platform net payouts' },
       { label: 'Sales Records', icon: 'cart', tone: 'blue', value: this.overview.current.orders, currency: false, change: this.changeFor('orders'), detail: 'Online + offline records' },
       { label: 'Avg. Sale Value', icon: 'basket', tone: 'purple', value: this.overview.current.average, currency: true, change: this.changeFor('average'), detail: 'Per recorded sale' },
       { label: 'Gross Contribution', icon: 'chart', tone: 'green', value: null, currency: true, change: null, detail: 'Historical costs not tracked' },
@@ -828,6 +829,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
         offlineSales: 0,
         zomatoSales: 0,
         swiggySales: 0,
+        ownlySales: 0,
         webSales: 0,
         totalSales: 0
       };
@@ -852,6 +854,8 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
           monthlyData[monthKey].zomatoSales += payout;
         } else if (sale.platform?.toLowerCase() === 'swiggy') {
           monthlyData[monthKey].swiggySales += payout;
+        } else if (sale.platform?.toLowerCase() === 'ownly') {
+          monthlyData[monthKey].ownlySales += payout;
         } else if (sale.platform?.toLowerCase() === 'web sales') {
           monthlyData[monthKey].webSales += payout;
         }
@@ -860,7 +864,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
 
     // Calculate totals
     Object.values(monthlyData).forEach(data => {
-      data.totalSales = data.offlineSales + data.zomatoSales + data.swiggySales + data.webSales;
+      data.totalSales = data.offlineSales + data.zomatoSales + data.swiggySales + data.ownlySales + data.webSales;
     });
 
     this.monthlyTrends = Object.values(monthlyData);
@@ -968,7 +972,7 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
     return 300 - (ratio * chartHeight);
   }
 
-  getLinePoints(type: 'offline' | 'zomato' | 'swiggy' | 'web' | 'total'): string {
+  getLinePoints(type: 'offline' | 'zomato' | 'swiggy' | 'ownly' | 'web' | 'total'): string {
     return this.monthlyTrends
       .map((trend, index) => {
         const x = this.getXPosition(index);
@@ -982,6 +986,9 @@ export class AdminDashboardComponent implements OnInit, OnDestroy {
             break;
           case 'swiggy':
             y = this.getYPosition(trend.swiggySales);
+            break;
+          case 'ownly':
+            y = this.getYPosition(trend.ownlySales);
             break;
           case 'web':
             y = this.getYPosition(trend.webSales);

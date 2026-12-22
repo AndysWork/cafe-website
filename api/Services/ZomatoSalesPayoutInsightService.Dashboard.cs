@@ -12,14 +12,15 @@ public partial class ZomatoSalesPayoutInsightService
         DateTime startDate, DateTime endExclusive)
     {
         var sales = new List<OnlineSale>(recordedSales);
-        foreach (var group in records.GroupBy(record => record.OutletId, StringComparer.OrdinalIgnoreCase))
+        foreach (var group in records.GroupBy(record => (record.OutletId, Platform: MongoService.PayoutPlatform(record.Platform))))
         {
+            var platform = group.Key.Platform;
             var existingIds = recordedSales
-                .Where(sale => string.Equals(sale.OutletId, group.Key, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(sale.Platform, "Zomato", StringComparison.OrdinalIgnoreCase))
+                .Where(sale => string.Equals(sale.OutletId, group.Key.OutletId, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(sale.Platform, platform, StringComparison.OrdinalIgnoreCase))
                 .Select(sale => sale.OrderId);
-            var reportSales = ToDashboardOnlineSales(group.ToList(), startDate, endExclusive, existingIds);
-            foreach (var sale in reportSales) sale.OutletId = group.Key;
+            var reportSales = ToDashboardOnlineSales(group.ToList(), startDate, endExclusive, existingIds, platform);
+            foreach (var sale in reportSales) sale.OutletId = group.Key.OutletId;
             sales.AddRange(reportSales);
         }
         return sales.OrderByDescending(sale => sale.OrderAt).ToList();
@@ -32,7 +33,7 @@ public partial class ZomatoSalesPayoutInsightService
     /// </summary>
     public static List<OnlineSale> ToDashboardOnlineSales(
         IReadOnlyList<ZomatoSalesPayoutInsightRecord> records, DateTime startDate, DateTime endExclusive,
-        IEnumerable<string> existingZomatoOrderIds)
+        IEnumerable<string> existingZomatoOrderIds, string platform = "Zomato")
     {
         var settings = new JsonWriterSettings { OutputMode = JsonOutputMode.RelaxedExtendedJson };
         var sources = records
@@ -66,8 +67,9 @@ public partial class ZomatoSalesPayoutInsightService
             settlements.TryGetValue(order.OrderId, out var settlement);
             result.Add(new OnlineSale
             {
-                Platform = "Zomato",
+                Platform = platform,
                 OrderId = order.OrderId,
+                CustomerName = order.CustomerName,
                 OrderAt = Ist(order.PlacedAt!.Value),
                 Distance = order.DistanceKm,
                 OrderedItems = ParseItems(order.ItemsInOrder)
@@ -99,7 +101,7 @@ public partial class ZomatoSalesPayoutInsightService
             if (!InRange(date)) continue;
             result.Add(new OnlineSale
             {
-                Platform = "Zomato",
+                Platform = platform,
                 OrderId = settlement.OrderId,
                 OrderAt = Ist(date!.Value),
                 BillSubTotal = settlement.Subtotal,
@@ -125,7 +127,7 @@ public partial class ZomatoSalesPayoutInsightService
             .Where(r => r.SourceData != null)
             .OrderByDescending(r => r.UpdatedAt)
             .ThenByDescending(r => r.Id, StringComparer.Ordinal)
-            .DistinctBy(r => (r.PeriodStartDate.Date, r.PeriodEndDate.Date))
+            .DistinctBy(r => (r.PeriodStartDate.Date, r.PeriodEndDate.Date, MongoService.PayoutPlatform(r.Platform)))
             .Select(r =>
             {
                 var data = JsonSerializer.Deserialize<ZomatoReportSourceData>(r.SourceData!.ToJson(settings))
@@ -137,7 +139,7 @@ public partial class ZomatoSalesPayoutInsightService
                     ?? data.AdditionalDeductions.Where(row => row.IsAddition == isAddition).Sum(row => row.AdjustedAmount);
                 return new DashboardZomatoAdjustmentResponse(
                     r.PeriodStartDate.ToString("yyyy-MM-dd"), r.PeriodEndDate.ToString("yyyy-MM-dd"),
-                    Round2(Adjusted(false)), Round2(Adjusted(true)));
+                    Round2(Adjusted(false)), Round2(Adjusted(true)), MongoService.PayoutPlatform(r.Platform));
             })
             .OrderBy(a => a.PeriodStart, StringComparer.Ordinal)
             .ToList();

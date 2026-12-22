@@ -72,9 +72,11 @@ interface PeriodSummary {
   totalPackaging: number;
   zomatoOrders: number;
   swiggyOrders: number;
+  ownlyOrders: number;
   webSalesOrders: number;
   zomatoPayout: number;
   swiggyPayout: number;
+  ownlyPayout: number;
   webSalesPayout: number;
   ordersWithCost: number;
   costCoveragePercent: number;
@@ -282,9 +284,11 @@ export class OnlineProfitTrackerComponent implements OnInit, OnDestroy {
       totalPackaging: 0,
       zomatoOrders: 0,
       swiggyOrders: 0,
+      ownlyOrders: 0,
       webSalesOrders: 0,
       zomatoPayout: 0,
       swiggyPayout: 0,
+      ownlyPayout: 0,
       webSalesPayout: 0,
       ordersWithCost: 0,
       costCoveragePercent: 0,
@@ -343,7 +347,7 @@ export class OnlineProfitTrackerComponent implements OnInit, OnDestroy {
     this.errorMessage = '';
 
     try {
-      const params: any = { startDate: this.startDate, endDate: this.endDate, includeWebSales: true };
+      const params: any = { startDate: this.startDate, endDate: this.endDate, includeWebSales: true, businessAnalytics: true };
       if (this.platform !== 'all') params.platform = this.platform;
 
       const [salesResult, recipesResult, varianceResult] = await Promise.all([
@@ -582,6 +586,9 @@ export class OnlineProfitTrackerComponent implements OnInit, OnDestroy {
       } else if (platformName.toLowerCase() === 'swiggy') {
         s.swiggyOrders += 1;
         s.swiggyPayout += revenue;
+      } else if (platformName.toLowerCase() === 'ownly') {
+        s.ownlyOrders += 1;
+        s.ownlyPayout += revenue;
       } else if (platformName.toLowerCase() === 'web sales') {
         s.webSalesOrders += 1;
         s.webSalesPayout += revenue;

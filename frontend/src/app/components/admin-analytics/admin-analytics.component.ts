@@ -117,7 +117,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
   onlineLoading = false;
   onlineError = false;
   private onlineRequestId = 0;
-  selectedPlatform: 'All' | 'Zomato' | 'Swiggy' | 'Web Sales' = 'All';
+  selectedPlatform: 'All' | 'Zomato' | 'Swiggy' | 'Ownly' | 'Web Sales' = 'All';
 
   // Customer Analytics
   customerAnalytics: any = null;
@@ -533,12 +533,14 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     const platformSales = {
       zomato: onlineSales.filter((sale) => (sale.platform || '').toLowerCase() === 'zomato'),
       swiggy: onlineSales.filter((sale) => (sale.platform || '').toLowerCase() === 'swiggy'),
+      ownly: onlineSales.filter((sale) => (sale.platform || '').toLowerCase() === 'ownly'),
       webSales: onlineSales.filter((sale) => (sale.platform || '').toLowerCase() === 'web sales'),
     };
 
     const rawMetrics: SalesChannelMetric[] = [
       this.buildOnlineChannelMetric('Zomato', platformSales.zomato),
       this.buildOnlineChannelMetric('Swiggy', platformSales.swiggy),
+      this.buildOnlineChannelMetric('Ownly', platformSales.ownly),
       this.buildOnlineChannelMetric('Web Sales', platformSales.webSales),
     ];
 
@@ -550,6 +552,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
 
   private buildOnlineChannelMetric(label: string, sales: any[]): SalesChannelMetric {
     const revenue = sales.reduce((sum, sale) => {
+      if (label === 'Ownly' && sale.payout != null) return sum + Number(sale.payout);
       const billSubTotal = Number(sale.billSubTotal || 0);
       const packagingCharges = Number(sale.packagingCharges || 0);
       const discountAmount = Number(sale.discountAmount || 0);
@@ -616,13 +619,13 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       });
   }
 
-  switchPlatform(platform: 'All' | 'Zomato' | 'Swiggy' | 'Web Sales') {
+  switchPlatform(platform: 'All' | 'Zomato' | 'Swiggy' | 'Ownly' | 'Web Sales') {
     this.selectedPlatform = platform;
   }
 
   calculateOnlineSalesAnalytics(sales: any[], platformCharges: PlatformCharge[], adjustments: DashboardZomatoAdjustment[] = []) {
     if (sales.length === 0 && !platformCharges.some(charge =>
-      ['zomato', 'swiggy'].includes((charge.platform || '').toLowerCase()) &&
+      ['zomato', 'swiggy', 'ownly'].includes((charge.platform || '').toLowerCase()) &&
       this.calculateProportionalMonthlyExpense(
         charge.month, charge.year, charge.charges,
         this.calcService.parseCalendarDate(this.dateRange.startDate),
@@ -637,6 +640,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     const swiggySales = sales.filter(
       (s) => s.platform?.toLowerCase() === 'swiggy'
     );
+    const ownlySales = sales.filter((s) => s.platform?.toLowerCase() === 'ownly');
     const webSales = sales.filter(
       (s) => s.platform?.toLowerCase() === 'web sales'
     );
@@ -645,6 +649,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       all: this.calcService.calculatePlatformMetrics(sales, 'All', platformCharges, this.dateRange, adjustments),
       zomato: this.calcService.calculatePlatformMetrics(zomatoSales, 'Zomato', platformCharges, this.dateRange, adjustments),
       swiggy: this.calcService.calculatePlatformMetrics(swiggySales, 'Swiggy', platformCharges, this.dateRange),
+      ownly: this.calcService.calculatePlatformMetrics(ownlySales, 'Ownly', platformCharges, this.dateRange, adjustments),
       webSales: this.calcService.calculatePlatformMetrics(webSales, 'Web Sales', platformCharges, this.dateRange),
     };
   }
@@ -690,6 +695,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     if (this.selectedPlatform === 'All') return this.onlineAnalytics.all;
     if (this.selectedPlatform === 'Zomato') return this.onlineAnalytics.zomato;
     if (this.selectedPlatform === 'Swiggy') return this.onlineAnalytics.swiggy;
+    if (this.selectedPlatform === 'Ownly') return this.onlineAnalytics.ownly;
     return this.onlineAnalytics.webSales;
   }
 
@@ -869,10 +875,11 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       .reduce((sum, s) => sum + s.totalAmount, 0);
 
     const platformSales = onlineSales.filter((s) =>
-      ['zomato', 'swiggy'].includes((s.platform || '').toLowerCase()));
+      ['zomato', 'swiggy', 'ownly'].includes((s.platform || '').toLowerCase()));
     const reportAdjustment = this.calcService.getZomatoReportAdjustment(adjustments, this.dateRange);
+    const ownlyAdjustment = this.calcService.getOwnlyReportAdjustment(adjustments, this.dateRange);
     const zomatoSwiggyIncome = platformSales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0)
-      + reportAdjustment.netPayout;
+      + reportAdjustment.netPayout + ownlyAdjustment.netPayout;
     const zomatoSwiggyOrders = platformSales.length;
     const zomatoSwiggyDeductions = platformSales.reduce(
       (sum, s) => sum + (s.platformDeduction || 0),
@@ -899,6 +906,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     const swiggySales = onlineSales.filter(
       (s) => s.platform?.toLowerCase() === 'swiggy'
     );
+    const ownlySales = onlineSales.filter((s) => s.platform?.toLowerCase() === 'ownly');
     const webSales = onlineSales.filter(
       (s) => s.platform?.toLowerCase() === 'web sales'
     );
@@ -907,6 +915,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     const zomatoIncome = zomatoSales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0)
       + reportAdjustment.netPayout;
     const swiggyIncome = swiggySales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0);
+    const ownlyIncome = ownlySales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0) + ownlyAdjustment.netPayout;
     const webSalesIncome = webSales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0);
     const webSalesOrders = webSales.length;
 
@@ -918,7 +927,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       const operational = this.calcService.getOperationalCostBreakdown(operationalExpenses, range)
         .reduce((sum, cost) => sum + cost.total, 0);
       const charges = platformCharges
-        .filter(charge => ['zomato', 'swiggy'].includes((charge.platform || '').toLowerCase()))
+        .filter(charge => ['zomato', 'swiggy', 'ownly'].includes((charge.platform || '').toLowerCase()))
         .reduce((sum, charge) => sum + this.calculateProportionalMonthlyExpense(
           charge.month, charge.year, charge.charges, start, end), 0);
       return { operational, charges };
@@ -1014,9 +1023,10 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       ) + previousMonthly.operational + previousMonthly.charges;
 
       const prevPlatformIncome = prevOnlineSales.filter((s) =>
-        ['zomato', 'swiggy', 'web sales'].includes((s.platform || '').toLowerCase()))
+        ['zomato', 'swiggy', 'ownly', 'web sales'].includes((s.platform || '').toLowerCase()))
         .reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0)
-        + this.calcService.getZomatoReportAdjustment(previousAdjustments, previousRange).netPayout;
+        + this.calcService.getZomatoReportAdjustment(previousAdjustments, previousRange).netPayout
+        + this.calcService.getOwnlyReportAdjustment(previousAdjustments, previousRange).netPayout;
 
       const prevTotalRevenue = prevSales.reduce((sum, sale) => sum + sale.totalAmount, 0) + prevPlatformIncome;
       const prevNetProfitLoss = prevTotalRevenue - prevTotalExpenses;
@@ -1047,6 +1057,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       zomatoSwiggyFreebies,
       zomatoIncome,
       swiggyIncome,
+      ownlyIncome,
       webSalesIncome,
       webSalesOrders,
       zomatoReportAdjustment: reportAdjustment.netPayout,
@@ -1250,6 +1261,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       Swiggy: customers.filter(
         (c) => c.platforms.length === 1 && c.platforms.includes('Swiggy')
       ).length,
+      Ownly: customers.filter((c) => c.platforms.length === 1 && c.platforms.includes('Ownly')).length,
       WebSales: customers.filter(
         (c) => c.platforms.length === 1 && c.platforms.includes('Web Sales')
       ).length,
