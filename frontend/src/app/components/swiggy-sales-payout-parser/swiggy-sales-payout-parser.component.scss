@@ -1,0 +1,12 @@
+.swiggy { padding: 24px; color: #172033; }
+header, .panel { margin-bottom: 20px; }
+.panel { display: flex; flex-wrap: wrap; gap: 14px; background: #fff; border: 1px solid #e2e8f0; padding: 16px; border-radius: 10px; }
+.panel h2, .panel p { width: 100%; margin: 0; }
+label { display: grid; gap: 5px; font-weight: 600; }
+input, select, button { padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; }
+button { cursor: pointer; } button:disabled { opacity: .5; cursor: not-allowed; }
+.stats { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+.stats article { background: #fff; border: 1px solid #e2e8f0; padding: 12px; border-radius: 8px; display: grid; gap: 6px; }
+nav { display: flex; gap: 8px; margin-bottom: 12px; } nav .active { background: #2563eb; color: #fff; }
+.table { width: 100%; overflow-x: auto; } table { width: 100%; border-collapse: collapse; }
+th, td { padding: 9px; border-bottom: 1px solid #e2e8f0; text-align: left; white-space: nowrap; }

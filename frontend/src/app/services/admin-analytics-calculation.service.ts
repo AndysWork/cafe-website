@@ -26,11 +26,15 @@ export class AdminAnalyticsCalculationService {
   }
 
   getZomatoReportAdjustment(adjustments: DashboardZomatoAdjustment[], range: DateRange) {
-    return calculateRevenueBreakdown([], [], adjustments.filter(report => (report.platform || 'Zomato').toLowerCase() !== 'ownly'), range.startDate, range.endDate).zomato;
+    return calculateRevenueBreakdown([], [], adjustments.filter(report => (report.platform || 'Zomato').toLowerCase() === 'zomato'), range.startDate, range.endDate).zomato;
   }
 
   getOwnlyReportAdjustment(adjustments: DashboardZomatoAdjustment[], range: DateRange) {
     return calculateRevenueBreakdown([], [], adjustments.filter(report => (report.platform || '').toLowerCase() === 'ownly'), range.startDate, range.endDate).ownly;
+  }
+
+  getSwiggyReportAdjustment(adjustments: DashboardZomatoAdjustment[], range: DateRange) {
+    return calculateRevenueBreakdown([], [], adjustments.filter(report => (report.platform || '').toLowerCase() === 'swiggy'), range.startDate, range.endDate).swiggy;
   }
 
   getOperationalCostBreakdown(expenses: OperationalExpense[], dateRange: DateRange): { label: string; total: number }[] {
@@ -214,12 +218,14 @@ export class AdminAnalyticsCalculationService {
         pc.month, pc.year, pc.charges || 0, startDate, endDate), 0);
 
     const applicableAdjustments = platform === 'All' ? adjustments
-      : platform === 'Zomato' ? adjustments.filter(report => (report.platform || 'Zomato').toLowerCase() !== 'ownly')
-      : platform === 'Ownly' ? adjustments.filter(report => (report.platform || '').toLowerCase() === 'ownly') : [];
+      : platform === 'Zomato' ? adjustments.filter(report => (report.platform || 'Zomato').toLowerCase() === 'zomato')
+      : platform === 'Ownly' ? adjustments.filter(report => (report.platform || '').toLowerCase() === 'ownly')
+      : platform === 'Swiggy' ? adjustments.filter(report => (report.platform || '').toLowerCase() === 'swiggy') : [];
     const zomatoAdjustment = this.getZomatoReportAdjustment(applicableAdjustments, dateRange);
     const ownlyAdjustment = this.getOwnlyReportAdjustment(applicableAdjustments, dateRange);
-    const reportAdjustment = { netPayout: zomatoAdjustment.netPayout + ownlyAdjustment.netPayout,
-      partialReports: zomatoAdjustment.partialReports + ownlyAdjustment.partialReports };
+    const swiggyAdjustment = this.getSwiggyReportAdjustment(applicableAdjustments, dateRange);
+    const reportAdjustment = { netPayout: zomatoAdjustment.netPayout + ownlyAdjustment.netPayout + swiggyAdjustment.netPayout,
+      partialReports: zomatoAdjustment.partialReports + ownlyAdjustment.partialReports + swiggyAdjustment.partialReports };
     const totalIncome = sales.reduce((sum, sale) => sum + this.getOnlineSalePayout(sale), 0) - totalMonthlyCharges
       + reportAdjustment.netPayout;
     const dates = [...new Set(sales.map((s) => getIstInputDate(s.orderAt)))];

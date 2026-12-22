@@ -2,6 +2,7 @@ using Cafe.Api.Models;
 using Cafe.Api.Repositories;
 using Cafe.Api.Helpers;
 using Microsoft.Extensions.Logging;
+using MongoDB.Bson;
 
 namespace Cafe.Api.Services;
 
@@ -57,6 +58,14 @@ public sealed class ManagerDashboardService(
             {
                 foreach (var platform in zomatoReportsResult.GroupBy(record => MongoService.PayoutPlatform(record.Platform)))
                 {
+                    if (platform.Key == "Swiggy")
+                    {
+                        var parsedIds = platform.SelectMany(r => r.SourceData == null ? [] :
+                            (System.Text.Json.JsonSerializer.Deserialize<ZomatoReportSourceData>(r.SourceData.ToJson(
+                                new MongoDB.Bson.IO.JsonWriterSettings { OutputMode = MongoDB.Bson.IO.JsonOutputMode.RelaxedExtendedJson }))?.Orders.Select(o => o.OrderId) ?? []))
+                            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        onlineSales.RemoveAll(sale => string.Equals(sale.Platform, "Swiggy", StringComparison.OrdinalIgnoreCase) && parsedIds.Contains(sale.OrderId));
+                    }
                     var existing = onlineSales.Where(sale => string.Equals(sale.Platform, platform.Key, StringComparison.OrdinalIgnoreCase))
                         .Select(sale => sale.OrderId);
                     onlineSales = onlineSales.Concat(ZomatoSalesPayoutInsightService.ToDashboardOnlineSales(

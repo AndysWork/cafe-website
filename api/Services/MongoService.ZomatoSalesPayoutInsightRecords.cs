@@ -7,7 +7,8 @@ namespace Cafe.Api.Services;
 public partial class MongoService
 {
     public static string PayoutPlatform(string? platform) =>
-        string.Equals(platform, "Ownly", StringComparison.OrdinalIgnoreCase) ? "Ownly" : "Zomato";
+        string.Equals(platform, "Ownly", StringComparison.OrdinalIgnoreCase) ? "Ownly" :
+        string.Equals(platform, "Swiggy", StringComparison.OrdinalIgnoreCase) ? "Swiggy" : "Zomato";
 
     private static FilterDefinition<ZomatoSalesPayoutInsightRecord> PlatformFilter(string? platform)
     {
@@ -93,7 +94,8 @@ public partial class MongoService
             .Project<ZomatoSalesPayoutInsightRecord>(Builders<ZomatoSalesPayoutInsightRecord>.Projection.Exclude(x => x.InsightsPayload))
             .ToListAsync(cancellationToken);
         var ownly = await GetOwnlyReportsAsync(outletId, startDate, endDate, cancellationToken);
-        return zomato.Concat(ownly.Select(OwnlyAnalyticsRecord)).ToList();
+        var swiggy = await GetSwiggyReportsAsync(outletId, startDate, endDate, cancellationToken);
+        return zomato.Concat(ownly.Select(OwnlyAnalyticsRecord)).Concat(swiggy.Select(SwiggyAnalyticsRecord)).ToList();
     }
 
     public async Task<List<ZomatoSalesPayoutInsightRecord>> GetZomatoSourceRecordsForAnalyticsAsync(
@@ -104,9 +106,12 @@ public partial class MongoService
             & builder.Gte(x => x.PeriodEndDate, startDate.Date);
         if (!string.IsNullOrWhiteSpace(outletId))
             filter &= builder.Eq(x => x.OutletId, outletId);
-        if (!string.IsNullOrWhiteSpace(platform) && !string.Equals(platform, "Ownly", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(platform) && !string.Equals(platform, "Ownly", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(platform, "Swiggy", StringComparison.OrdinalIgnoreCase))
             filter &= PlatformFilter("Zomato");
         else if (string.IsNullOrWhiteSpace(platform)) filter &= PlatformFilter("Zomato");
+        if (string.Equals(platform, "Swiggy", StringComparison.OrdinalIgnoreCase))
+            return (await GetSwiggyReportsAsync(outletId, startDate, endDate, cancellationToken)).Select(SwiggyAnalyticsRecord).ToList();
         if (string.Equals(platform, "Ownly", StringComparison.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(outletId))
@@ -123,7 +128,8 @@ public partial class MongoService
             & Builders<OwnlyReportRecord>.Filter.Lte(r => r.PeriodStartDate, endDate.Date);
         if (!string.IsNullOrWhiteSpace(outletId)) ownlyFilter &= Builders<OwnlyReportRecord>.Filter.Eq(r => r.OutletId, outletId);
         var ownly = await _ownlyReportRecords.Find(ownlyFilter).ToListAsync(cancellationToken);
-        return zomato.Concat(ownly.Select(OwnlyAnalyticsRecord)).ToList();
+        var swiggy = await GetSwiggyReportsAsync(outletId, startDate, endDate, cancellationToken);
+        return zomato.Concat(ownly.Select(OwnlyAnalyticsRecord)).Concat(swiggy.Select(SwiggyAnalyticsRecord)).ToList();
     }
 
     public async Task<List<ZomatoSalesPayoutInsightRecord>> GetPlatformSourceRecordsByPeriodAsync(
@@ -153,6 +159,31 @@ public partial class MongoService
                     OrderLevelPayout = order.Payout, SettlementStatus = "settled" });
         }
         return new ZomatoSalesPayoutInsightRecord { Id = record.Id, OutletId = record.OutletId, Platform = "Ownly",
+            PeriodStartDate = record.PeriodStartDate, PeriodEndDate = record.PeriodEndDate, UpdatedAt = record.UpdatedAt,
+            SourceData = BsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(source)) };
+    }
+
+    private static ZomatoSalesPayoutInsightRecord SwiggyAnalyticsRecord(SwiggyReportRecord record)
+    {
+        var data = System.Text.Json.JsonSerializer.Deserialize<SwiggyReport>(record.Data.ToJson(
+            new MongoDB.Bson.IO.JsonWriterSettings { OutputMode = MongoDB.Bson.IO.JsonOutputMode.RelaxedExtendedJson })) ?? new();
+        var source = new ZomatoReportSourceData();
+        foreach (var order in data.Orders)
+        {
+            var date = DateTime.Parse(order.Date);
+            source.Orders.Add(new OrderHistoryRow { OrderId = order.OrderId, PlacedAt = date, Status = order.Status,
+                DistanceKm = order.Distance, BillSubtotal = order.ItemTotal, Total = order.CustomerPaid,
+                ItemsInOrder = string.Join(", ", order.Items.Select(i => $"{i.Quantity} x {i.Name}")),
+                RestaurantDiscountOthers = order.Discount, PackagingCharges = order.Packaging });
+            if (order.Payout.HasValue)
+                source.Settlements.Add(new SettlementRow { OrderId = order.OrderId, OrderDate = date, OrderStatus = order.Status,
+                    Subtotal = order.ItemTotal, PackagingCharge = order.Packaging, OtherRestaurantDiscount = order.Discount,
+                    NetOrderValue = order.CustomerPaid, TotalCommissionableValue = order.CustomerPaid,
+                    OrderLevelPayout = order.Payout.Value, NetDeductions = order.Fees + order.TaxesDeducted, SettlementStatus = "settled" });
+        }
+        source.AdditionalTotals.Add(new AdditionalDeductionTotal { Label = "Total Deductions", AdjustedAmount = data.Summary.Deductions });
+        source.AdditionalTotals.Add(new AdditionalDeductionTotal { Label = "Total Additions", AdjustedAmount = data.Summary.Additions });
+        return new ZomatoSalesPayoutInsightRecord { Id = record.Id, OutletId = record.OutletId, Platform = "Swiggy",
             PeriodStartDate = record.PeriodStartDate, PeriodEndDate = record.PeriodEndDate, UpdatedAt = record.UpdatedAt,
             SourceData = BsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(source)) };
     }

@@ -19,6 +19,14 @@ public partial class ZomatoSalesPayoutInsightService
                 .Where(sale => string.Equals(sale.OutletId, group.Key.OutletId, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(sale.Platform, platform, StringComparison.OrdinalIgnoreCase))
                 .Select(sale => sale.OrderId);
+            if (platform == "Swiggy")
+            {
+                var parsedIds = group.SelectMany(r => r.SourceData == null ? [] : (JsonSerializer.Deserialize<ZomatoReportSourceData>(r.SourceData.ToJson(
+                    new JsonWriterSettings { OutputMode = JsonOutputMode.RelaxedExtendedJson }))?.Orders.Select(o => o.OrderId) ?? [])).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                sales.RemoveAll(sale => string.Equals(sale.OutletId, group.Key.OutletId, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(sale.Platform, platform, StringComparison.OrdinalIgnoreCase) && parsedIds.Contains(sale.OrderId));
+                existingIds = [];
+            }
             var reportSales = ToDashboardOnlineSales(group.ToList(), startDate, endExclusive, existingIds, platform);
             foreach (var sale in reportSales) sale.OutletId = group.Key.OutletId;
             sales.AddRange(reportSales);

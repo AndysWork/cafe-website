@@ -355,6 +355,7 @@ export class OnlineSaleTrackerComponent implements OnInit, OnDestroy {
         endDate: this.endDate,
       });
       params.append('includeWebSales', 'true');
+      if (this.selectedPlatform === 'Swiggy') params.append('businessAnalytics', 'true');
 
       const headers = new HttpHeaders().set('X-Outlet-Id', outletId);
 
@@ -463,7 +464,8 @@ export class OnlineSaleTrackerComponent implements OnInit, OnDestroy {
     // Calculate Total Net Payout = Item Subtotal + Packaging - Discount - Deduction - Monthly Charges
     // Note: If charges are negative (platform pays us), they will be added to payout (subtracting negative = adding)
     //       If charges are positive (we pay platform), they will be subtracted from payout
-    this.totalPayout = this.itemSubtotal + this.packagingCharge - this.totalDiscount - this.totalDeduction - this.totalMonthlyCharges;
+    this.totalPayout = (this.selectedPlatform === 'Swiggy' ? platformSales.reduce((sum, sale) => sum + (sale.payout ?? 0), 0)
+      : this.itemSubtotal + this.packagingCharge - this.totalDiscount - this.totalDeduction) - this.totalMonthlyCharges;
 
     const ratingsSum = platformData.reduce(
       (sum, d) => sum + (d.averageRating || 0),

@@ -264,6 +264,19 @@ period. Custom ranges require uploaded coverage, and overlapping order IDs use
 the latest upload. Delivered Ownly orders also contribute to admin analytics
 and dashboard platform totals without mixing their snapshots with Zomato.
 
+## Swiggy Orders & Payouts
+
+Open **Tools → Swiggy Sales & Payout Parser** and upload the Swiggy order
+CSV and payout annexure XLSX for the same period. These are stored separately
+from Zomato and Ownly. The parser reconciles order IDs, item totals, settlement
+fees and taxes, and report-level ads/other adjustments against the bank payout.
+It shows items and quantities from the CSV, order-level payouts from the
+annexure, and settlement date/UTR when provided. The CSV does not provide
+customer names. Delivered parser orders also feed dashboard and analytics
+platform totals; an uploaded parser order takes precedence over a matching
+legacy Swiggy record. Report-level deductions are applied only to ranges
+containing the complete report period and are never prorated.
+
 ## Web Sales Control Center
 
 The Control Center defaults to today's IST date with the Today preset selected,

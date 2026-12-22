@@ -64,6 +64,7 @@ var host = new HostBuilder()
         s.AddSingleton<FileUploadService>();
         s.AddSingleton<ZomatoSalesPayoutInsightService>();
         s.AddSingleton<OwnlySalesPayoutInsightService>();
+        s.AddSingleton<SwiggySalesPayoutInsightService>();
         s.AddSingleton<AuthService>();
         s.AddSingleton<CsrfTokenManager>();
         s.AddSingleton<IManagerDashboardService, ManagerDashboardService>();

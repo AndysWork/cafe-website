@@ -45,6 +45,21 @@ describe('admin dashboard overview', () => {
     expect(result.total).toBe(275);
   });
 
+  it('includes Swiggy order payouts and applies only Swiggy report deductions', () => {
+    const sales = [online('2026-11-04T12:00:00+05:30', 261.61, 'Swiggy', 'Guest')];
+    const adjustments = [
+      { platform: 'Swiggy', periodStart: '2026-11-01', periodEnd: '2026-11-07', additionalDeductions: 8.33, additionalAdditions: 0 },
+      { platform: 'Zomato', periodStart: '2026-11-01', periodEnd: '2026-11-07', additionalDeductions: 30, additionalAdditions: 0 }
+    ];
+    const result = calculateRevenueBreakdown(sales, [], adjustments, '2026-11-01', '2026-11-07');
+    expect(result.swiggy.netPayout).toBeCloseTo(253.28);
+    expect(result.total).toBeCloseTo(223.28);
+    expect(result.zomato.netPayout).toBe(-30);
+    const partial = calculateRevenueBreakdown(sales, [], adjustments, '2026-11-04', '2026-11-04');
+    expect(partial.swiggy.netPayout).toBe(261.61);
+    expect(partial.swiggy.partialReports).toBe(1);
+  });
+
   describe('admin dashboard item sales', () => {
     const order = (overrides: Partial<Order> = {}): Order => ({
       id: 'one', userId: 'user', username: 'Customer', subtotal: 100, tax: 0, total: 100,

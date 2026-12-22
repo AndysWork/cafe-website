@@ -283,6 +283,7 @@ public class OnlineSaleFunction
             var adjustments = new List<DashboardZomatoAdjustmentResponse>();
             if (businessAnalytics && (string.IsNullOrWhiteSpace(platform)
                 || string.Equals(platform, "Zomato", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(platform, "Swiggy", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(platform, "Ownly", StringComparison.OrdinalIgnoreCase)))
             {
                 var reports = await _mongo.GetZomatoSourceRecordsForAnalyticsAsync(

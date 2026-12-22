@@ -78,7 +78,7 @@
           </ng-container>
           <ng-container *ngIf="revenueBreakdown.swiggyPayout">
             <span class="rev-op" aria-hidden="true">+</span>
-            <div class="rev-term"><span>Swiggy Payout</span><strong>₹{{ revenueBreakdown.swiggyPayout | number:'1.0-0' }}</strong></div>
+            <div class="rev-term"><span>Swiggy Net Payout</span><strong>₹{{ revenueBreakdown.swiggyPayout | number:'1.0-0' }}</strong><small>{{ revenueBreakdown.swiggy.orders }} orders</small></div>
           </ng-container>
           <ng-container *ngIf="revenueBreakdown.otherOnline">
             <span class="rev-op" aria-hidden="true">+</span>

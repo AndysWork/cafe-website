@@ -40,6 +40,7 @@ export interface DashboardRevenueBreakdown {
     partialReports: number;
   };
   swiggyPayout: number;
+  swiggy: DashboardRevenueBreakdown['zomato'];
   ownly: DashboardRevenueBreakdown['zomato'];
   otherOnline: number;
   offlineSales: number;
@@ -61,7 +62,8 @@ export function calculateRevenueBreakdown(
   const result: DashboardRevenueBreakdown = {
     webSales: 0, webOrders: 0, swiggyPayout: 0, otherOnline: 0, offlineSales: 0, total: 0,
     zomato: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 },
-    ownly: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 }
+    ownly: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 },
+    swiggy: { orders: 0, sales: 0, orderPayout: 0, platformDeductions: 0, additionalDeductions: 0, additionalAdditions: 0, netPayout: 0, reportsApplied: 0, partialReports: 0 }
   };
   for (const sale of onlineSales) {
     if (!inRange(dateKey(sale.orderAt))) continue;
@@ -74,14 +76,18 @@ export function calculateRevenueBreakdown(
       target.sales += Number(sale.billSubTotal) || 0;
       target.orderPayout += payout;
       target.platformDeductions += Number(sale.platformDeduction) || 0;
-    } else if (platform === 'swiggy') result.swiggyPayout += payout;
+    } else if (platform === 'swiggy') {
+      result.swiggyPayout += payout; result.swiggy.orders++; result.swiggy.sales += Number(sale.billSubTotal) || 0;
+      result.swiggy.orderPayout += payout; result.swiggy.platformDeductions += Number(sale.platformDeduction) || 0;
+    }
     else result.otherOnline += payout;
   }
   for (const sale of offlineSales) {
     if (inRange(dateKey(sale.date))) result.offlineSales += Number(sale.totalAmount) || 0;
   }
   for (const report of adjustments) {
-    const target = (report.platform || 'Zomato').toLowerCase() === 'ownly' ? result.ownly : result.zomato;
+    const platform = (report.platform || 'Zomato').toLowerCase();
+    const target = platform === 'ownly' ? result.ownly : platform === 'swiggy' ? result.swiggy : result.zomato;
     if (report.periodStart >= start && report.periodEnd <= end) {
       target.additionalDeductions += Number(report.additionalDeductions) || 0;
       target.additionalAdditions += Number(report.additionalAdditions) || 0;
@@ -90,6 +96,8 @@ export function calculateRevenueBreakdown(
   }
   result.zomato.netPayout = result.zomato.orderPayout - result.zomato.additionalDeductions + result.zomato.additionalAdditions;
   result.ownly.netPayout = result.ownly.orderPayout - result.ownly.additionalDeductions + result.ownly.additionalAdditions;
+  result.swiggy.netPayout = result.swiggy.orderPayout - result.swiggy.additionalDeductions + result.swiggy.additionalAdditions;
+  result.swiggyPayout = result.swiggy.netPayout;
   result.total = result.webSales + result.zomato.netPayout + result.ownly.netPayout + result.swiggyPayout + result.otherOnline + result.offlineSales;
   return result;
 }

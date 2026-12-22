@@ -311,6 +311,11 @@ export class AdminLayoutComponent implements OnDestroy {
           route: '/admin/ownly-sales-payout-parser'
         },
         {
+          icon: '🧾',
+          label: 'Swiggy Sales & Payout Parser',
+          route: '/admin/swiggy-sales-payout-parser'
+        },
+        {
           icon: '📦',
           label: 'Hyperpure Purchase Parser',
           route: '/admin/hyperpure-purchase-parser'

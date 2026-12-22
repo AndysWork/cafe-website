@@ -84,6 +84,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
     private readonly IMongoCollection<OnlineSale> _onlineSales;
     private readonly IMongoCollection<ZomatoSalesPayoutInsightRecord> _zomatoSalesPayoutInsightRecords;
     private readonly IMongoCollection<OwnlyReportRecord> _ownlyReportRecords;
+    private readonly IMongoCollection<SwiggyReportRecord> _swiggyReportRecords;
     private readonly IMongoCollection<OperationalExpense> _operationalExpenses;
     private readonly IMongoCollection<PlatformCharge> _platformCharges;
     private readonly IMongoCollection<PriceForecast> _priceForecasts;
@@ -214,6 +215,7 @@ public partial class MongoService : IMenuRepository, IUserRepository, IOrderRepo
         _onlineSales = db.GetCollection<OnlineSale>("OnlineSales");
         _zomatoSalesPayoutInsightRecords = db.GetCollection<ZomatoSalesPayoutInsightRecord>("ZomatoSalesPayoutInsightRecords");
         _ownlyReportRecords = db.GetCollection<OwnlyReportRecord>("OwnlyReportRecords");
+        _swiggyReportRecords = db.GetCollection<SwiggyReportRecord>("SwiggyReportRecords");
         _operationalExpenses = db.GetCollection<OperationalExpense>("OperationalExpenses");
         _platformCharges = db.GetCollection<PlatformCharge>("PlatformCharges");
         _priceForecasts = db.GetCollection<PriceForecast>("PriceForecasts");

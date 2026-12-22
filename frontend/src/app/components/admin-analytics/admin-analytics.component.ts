@@ -648,7 +648,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
     this.onlineAnalytics = {
       all: this.calcService.calculatePlatformMetrics(sales, 'All', platformCharges, this.dateRange, adjustments),
       zomato: this.calcService.calculatePlatformMetrics(zomatoSales, 'Zomato', platformCharges, this.dateRange, adjustments),
-      swiggy: this.calcService.calculatePlatformMetrics(swiggySales, 'Swiggy', platformCharges, this.dateRange),
+      swiggy: this.calcService.calculatePlatformMetrics(swiggySales, 'Swiggy', platformCharges, this.dateRange, adjustments),
       ownly: this.calcService.calculatePlatformMetrics(ownlySales, 'Ownly', platformCharges, this.dateRange, adjustments),
       webSales: this.calcService.calculatePlatformMetrics(webSales, 'Web Sales', platformCharges, this.dateRange),
     };
@@ -878,8 +878,9 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
       ['zomato', 'swiggy', 'ownly'].includes((s.platform || '').toLowerCase()));
     const reportAdjustment = this.calcService.getZomatoReportAdjustment(adjustments, this.dateRange);
     const ownlyAdjustment = this.calcService.getOwnlyReportAdjustment(adjustments, this.dateRange);
+    const swiggyAdjustment = this.calcService.getSwiggyReportAdjustment(adjustments, this.dateRange);
     const zomatoSwiggyIncome = platformSales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0)
-      + reportAdjustment.netPayout + ownlyAdjustment.netPayout;
+      + reportAdjustment.netPayout + ownlyAdjustment.netPayout + swiggyAdjustment.netPayout;
     const zomatoSwiggyOrders = platformSales.length;
     const zomatoSwiggyDeductions = platformSales.reduce(
       (sum, s) => sum + (s.platformDeduction || 0),
@@ -914,7 +915,7 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
 
     const zomatoIncome = zomatoSales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0)
       + reportAdjustment.netPayout;
-    const swiggyIncome = swiggySales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0);
+    const swiggyIncome = swiggySales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0) + swiggyAdjustment.netPayout;
     const ownlyIncome = ownlySales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0) + ownlyAdjustment.netPayout;
     const webSalesIncome = webSales.reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0);
     const webSalesOrders = webSales.length;
@@ -1026,7 +1027,8 @@ export class AdminAnalyticsComponent implements OnInit, OnDestroy {
         ['zomato', 'swiggy', 'ownly', 'web sales'].includes((s.platform || '').toLowerCase()))
         .reduce((sum, s) => sum + this.calcService.getOnlineSalePayout(s), 0)
         + this.calcService.getZomatoReportAdjustment(previousAdjustments, previousRange).netPayout
-        + this.calcService.getOwnlyReportAdjustment(previousAdjustments, previousRange).netPayout;
+        + this.calcService.getOwnlyReportAdjustment(previousAdjustments, previousRange).netPayout
+        + this.calcService.getSwiggyReportAdjustment(previousAdjustments, previousRange).netPayout;
 
       const prevTotalRevenue = prevSales.reduce((sum, sale) => sum + sale.totalAmount, 0) + prevPlatformIncome;
       const prevNetProfitLoss = prevTotalRevenue - prevTotalExpenses;
