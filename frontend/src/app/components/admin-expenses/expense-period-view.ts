@@ -11,6 +11,7 @@ export interface ExpenseViewRecord {
   type: string;
   amount: number;
   paymentMethod: string;
+  recordedBy?: string;
   notes?: string;
 }
 
@@ -52,7 +53,7 @@ export function buildExpensePeriodView(
     addRecord({
       id: `expense-${expense.id}`, source: expenseSource, date,
       type, amount: expense.amount, paymentMethod: expense.paymentMethod,
-      notes: expense.notes
+      recordedBy: expense.recordedBy, notes: expense.notes
     });
   }
 

@@ -2,6 +2,7 @@ import { Component, OnInit, OnDestroy, inject } from '@angular/core';
 import { downloadFile } from '../../utils/file-download';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { A11yModule } from '@angular/cdk/a11y';
 import { ExpenseService, Expense, CreateExpenseRequest, ExpenseSummary, HierarchicalExpense, MonthExpense, WeekExpense } from '../../services/expense.service';
 import { OfflineExpenseTypeService, OfflineExpenseType } from '../../services/offline-expense-type.service';
 import { OnlineExpenseTypeService, OnlineExpenseType } from '../../services/online-expense-type.service';
@@ -17,12 +18,12 @@ import { UIStore } from '../../store/ui.store';
 import { Subscription } from 'rxjs';
 import { filter } from 'rxjs/operators';
 import { getIstDateString, formatIstDate, convertToIst, getIstNow, extractIstDateString } from '../../utils/date-utils';
-import { buildExpensePeriodView, ExpensePeriodView, ExpenseViewSource } from './expense-period-view';
+import { buildExpensePeriodView, ExpensePeriodView, ExpenseViewRecord, ExpenseViewSource } from './expense-period-view';
 
 @Component({
   selector: 'app-admin-expenses',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [A11yModule, CommonModule, FormsModule],
   templateUrl: './admin-expenses.component.html',
   styleUrl: './admin-expenses.component.scss'
 })
@@ -50,6 +51,9 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
   expenseViewRange = { startDate: `${getIstDateString().slice(0, 7)}-01`, endDate: getIstDateString() };
   expenseViewSource: ExpenseViewSource = 'All';
   appliedExpenseViewRange: { startDate: string; endDate: string } | null = null;
+  showExpenseDetails = false;
+  expenseDetailsType: string | null = null;
+  private expenseDetailsTrigger: HTMLElement | null = null;
 
   // Grouping - matching sales management
   groupedExpenses: { [year: string]: { [month: string]: { [week: string]: Expense[] } } } = {};
@@ -302,11 +306,37 @@ export class AdminExpensesComponent implements OnInit, OnDestroy {
   }
 
   clearExpensePeriodView() {
+    this.closeExpenseDetails();
     this.expenseViewSubscription?.unsubscribe();
     this.expenseViewLoading = false;
     this.expenseViewError = '';
     this.expenseView = null;
     this.appliedExpenseViewRange = null;
+  }
+
+  get expenseDetailsRecords(): ExpenseViewRecord[] {
+    const records = this.expenseView?.records ?? [];
+    const type = this.expenseDetailsType?.toLowerCase();
+    return type ? records.filter(record => record.type.toLowerCase() === type) : records;
+  }
+
+  get expenseDetailsTotal(): number {
+    return this.expenseDetailsRecords.reduce((sum, record) => sum + record.amount, 0);
+  }
+
+  openExpenseDetails(type: string | null, trigger?: EventTarget | null): void {
+    this.expenseDetailsType = type;
+    this.expenseDetailsTrigger = trigger instanceof HTMLElement ? trigger : null;
+    this.showExpenseDetails = true;
+  }
+
+  closeExpenseDetails(): void {
+    if (!this.showExpenseDetails) return;
+    this.showExpenseDetails = false;
+    this.expenseDetailsType = null;
+    const trigger = this.expenseDetailsTrigger;
+    this.expenseDetailsTrigger = null;
+    if (trigger?.isConnected) queueMicrotask(() => trigger.focus());
   }
 
   loadExpensePeriodView() {

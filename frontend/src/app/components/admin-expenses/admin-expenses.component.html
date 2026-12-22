@@ -152,7 +152,7 @@
       </p>
       <div class="period-metrics">
         <div><span>Total expenses</span><strong>{{ formatCurrency(view.total) }}</strong></div>
-        <div><span>Records</span><strong>{{ view.records.length }}</strong></div>
+        <div><span>Records</span><strong><button type="button" class="period-count" (click)="openExpenseDetails(null, $event.currentTarget)" [disabled]="!view.records.length" [attr.aria-label]="'View all ' + view.records.length + ' expense entries'">{{ view.records.length }}</button></strong></div>
         <div><span>Daily average</span><strong>{{ formatCurrency(view.dailyAverage) }}</strong></div>
         <div><span>Highest expense type</span><strong>{{ view.categories.length && view.categories[0].total > 0 ? view.categories[0].type : 'None' }}</strong></div>
       </div>
@@ -165,7 +165,7 @@
             <tbody>
               <tr *ngFor="let category of view.categories; trackBy: trackByIndex">
                 <td>{{ category.type }}</td>
-                <td>{{ category.count }}</td>
+                <td><button type="button" class="period-count" (click)="openExpenseDetails(category.type, $event.currentTarget)" [attr.aria-label]="'View ' + category.count + ' ' + category.type + ' expense entries'">{{ category.count }}</button></td>
                 <td>{{ formatCurrency(category.total) }}</td>
                 <td>{{ category.percentage | number:'1.1-1' }}%</td>
               </tr>
@@ -191,6 +191,27 @@
       </ng-container>
     </ng-container>
   </section>
+
+  <div *ngIf="showExpenseDetails" class="modal-overlay expense-details-overlay" (click)="closeExpenseDetails()" (keydown.escape)="closeExpenseDetails(); $event.stopPropagation()">
+    <section class="modal-content expense-details-modal" role="dialog" aria-modal="true" aria-labelledby="expense-details-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true" (click)="$event.stopPropagation()">
+      <div class="modal-header">
+        <div>
+          <h2 id="expense-details-title">{{ expenseDetailsType || 'All expense entries' }}</h2>
+          <p>{{ expenseDetailsRecords.length }} {{ expenseDetailsRecords.length === 1 ? 'entry' : 'entries' }} · {{ formatCurrency(expenseDetailsTotal) }}</p>
+        </div>
+        <button type="button" class="btn-close" aria-label="Close expense details" cdkFocusInitial (click)="closeExpenseDetails()">×</button>
+      </div>
+      <div class="modal-body">
+        <article *ngFor="let record of expenseDetailsRecords; trackBy: trackByObjId" class="period-record">
+          <div class="period-record-header"><strong>{{ record.type }}</strong><strong>{{ formatCurrency(record.amount) }}</strong></div>
+          <p>{{ record.source }} · {{ formatDate(record.date) }} · {{ record.paymentMethod }}</p>
+          <p *ngIf="record.recordedBy"><strong>Recorded by:</strong> {{ record.recordedBy }}</p>
+          <p class="period-note"><strong>Notes:</strong> {{ record.notes || 'No notes' }}</p>
+        </article>
+      </div>
+    </section>
+  </div>
 
   <!-- Expenses List -->
   <div class="expenses-list" *ngIf="!showExpenseView && currentExpenseSource !== 'Operational'">

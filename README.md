@@ -313,6 +313,14 @@ stay unchanged. Historical corrections do not issue automatic refunds.
 Replacing a welcome coupon preserves its successful-use history.
 Existing orders default to no family discount and need no data migration.
 
+## Expense Management
+
+In **View Expenses**, select the entry count beside an expense type to open
+that type's records for the selected dates and source. The popup shows each
+entry's amount, date, source, payment method, recorder (when available), and
+notes. Select the **Records** count to see all entries in the current view.
+Operational costs are excluded from this view.
+
 ## Recipe Calculator summary
 
 The calculator ends with Overall Profitability. The separate detailed cost

@@ -17,7 +17,7 @@ describe('View Expenses tab', () => {
   let selectedOutlet: Subject<{ id: string }>;
   const rows: Expense[] = [
     { id: '1', date: '2026-02-10T00:00:00+05:30', expenseType: 'Rent', expenseSource: 'Offline',
-      amount: 50, paymentMethod: 'Cash', notes: 'Offline note', recordedBy: '', createdAt: '', updatedAt: '' },
+      amount: 50, paymentMethod: 'Cash', notes: 'Offline note', recordedBy: 'Admin', createdAt: '', updatedAt: '' },
     { id: '2', date: '2026-02-16T00:00:00+05:30', expenseType: 'rent', expenseSource: 'Online',
       amount: 30, paymentMethod: 'UPI', notes: 'Online note', recordedBy: '', createdAt: '', updatedAt: '' },
     { id: '3', date: '2026-02-17T00:00:00+05:30', expenseType: 'Milk', expenseSource: 'Offline',
@@ -85,6 +85,57 @@ describe('View Expenses tab', () => {
     component.loadExpensePeriodView();
     expect(component.expenseView?.total).toBe(50);
     expect(operational.getAllOperationalExpenses).not.toHaveBeenCalled();
+  });
+
+  it('opens only the clicked category entries and shows their notes and recorded-by details', () => {
+    fixture.detectChanges();
+    component.expenseViewRange.endDate = '2026-02-17';
+    component.openExpensePeriodView();
+    fixture.detectChanges();
+    const rent = Array.from(fixture.nativeElement.querySelectorAll('.period-count')) as HTMLButtonElement[];
+    const trigger = rent.find(button => button.getAttribute('aria-label')?.includes('Rent'))!;
+    trigger.click();
+    fixture.detectChanges();
+
+    const dialog = fixture.nativeElement.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.querySelector('h2')?.textContent).toBe('Rent');
+    expect(dialog.querySelectorAll('.period-record').length).toBe(2);
+    expect(dialog.textContent).toContain('Offline note');
+    expect(dialog.textContent).toContain('Online note');
+    expect(dialog.textContent).toContain('Recorded by: Admin');
+    expect(dialog.textContent).toContain('₹80.00');
+    expect(dialog.textContent).not.toContain('Milk');
+
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(component.showExpenseDetails).toBeFalse();
+    expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('shows no-notes explicitly, supports all records, and closes on the backdrop', () => {
+    fixture.detectChanges();
+    component.expenseViewRange.endDate = '2026-02-17';
+    component.openExpensePeriodView();
+    fixture.detectChanges();
+    const buttons = Array.from(fixture.nativeElement.querySelectorAll('.period-count')) as HTMLButtonElement[];
+    buttons.find(button => button.getAttribute('aria-label')?.includes('Milk'))!.click();
+    fixture.detectChanges();
+    let dialog = fixture.nativeElement.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog.querySelectorAll('.period-record').length).toBe(1);
+    expect(dialog.textContent).toContain('No notes');
+    expect(dialog.textContent).not.toContain('Offline note');
+    dialog.querySelector<HTMLButtonElement>('.btn-close')!.click();
+    fixture.detectChanges();
+
+    buttons.find(button => button.getAttribute('aria-label')?.includes('all'))!.click();
+    fixture.detectChanges();
+    dialog = fixture.nativeElement.querySelector('[role="dialog"]') as HTMLElement;
+    expect(dialog.querySelectorAll('.period-record').length).toBe(3);
+    expect(dialog.textContent).toContain('Milk');
+    fixture.nativeElement.querySelector('.expense-details-overlay').click();
+    fixture.detectChanges();
+    expect(component.showExpenseDetails).toBeFalse();
   });
 
   it('rejects invalid ranges and reports errors without showing partial totals', () => {
